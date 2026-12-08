@@ -112,7 +112,7 @@ function renderOverview() {
   $('overview-heading').textContent = overview.title;
   $('system-purpose').textContent = state.audience === 'developer' ? overview.purpose : overview.operator_purpose || overview.purpose;
   $('system-workflow').textContent = state.audience === 'developer' ? overview.workflow : overview.operator_workflow || overview.workflow;
-  $('writing-update-note').hidden = Boolean(overview.operator_workflow && state.graph.writing_policy && state.graph.prompt_version === 'gitdiagram-adapted-ja-v3-developer-verification');
+  $('writing-update-note').hidden = Boolean(overview.operator_workflow && state.graph.writing_policy && state.graph.prompt_version === 'gitdiagram-adapted-ja-v4-developer-verification');
 }
 function setExplanation(audience) {
   // 保存形式のoperatorは概要表示を指す。記録者の役割とは連動させない。

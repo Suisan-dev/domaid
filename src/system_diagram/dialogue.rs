@@ -5,7 +5,7 @@ use std::io::Write;
 mod dify;
 pub use dify::Config as DifyConfig;
 
-const VERIFICATION_SCOPE: &str = "医療システムを提供する開発者の技術的な検証。対象の版・コード・障害条件・観測方法・結果・未確認事項を対応づける。説明の詳しさは記録者の役割と独立し、利用者の試用・感想・合意を前提にしない。法令やガイドラインへの適合全体を保証しない。";
+const VERIFICATION_SCOPE: &str = "システムを提供する開発者の技術的な検証。対象の版・コード・障害条件・観測方法・結果・未確認事項を対応づける。説明の詳しさは記録者の役割と独立し、利用者の試用・感想・合意を前提にしない。法令やガイドラインへの適合全体を保証しない。";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

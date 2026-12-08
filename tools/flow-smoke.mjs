@@ -58,7 +58,7 @@ try {
         finding('アプリケーションログイン時の二要素認証', citation('provider-security', '合成の提供事業者ガイドライン', '37', '多要素認証を可能な限り早期に採用すべきである。'), 'high'),
         finding('アクセス記録の保存', citation('ppc-medical-guidance', '合成の医療・介護ガイダンス', '42', '個人データに対するアクセス記録の保存'), 'medium', 'stored_file'),
         finding('運用の手順書を整える', citation('mhlw-security', '合成の安全管理ガイドライン', '5', '手順書'), 'low', 'document_review'),
-      ], questions: [{ id: 'q1', text: '院外から使いますか', why: '外部接続の項目に使う', options: ['はい', 'いいえ'] }], sources: [{ source_id: 'mhlw-security', title: '合成の安全管理ガイドライン', status: 'used', status_label: '断片をモデルに渡した', documents: [] }], not_covered: [],
+      ], questions: [{ id: 'q1', text: '院外から使いますか', why: '外部接続の項目に使う', options: ['はい', 'いいえ'] }], sources: [{ source_id: 'ppc-medical-guidance', title: '合成の一覧に載った医療・介護ガイダンス', status: 'used', status_label: '断片をモデルに渡した', documents: [] }, { source_id: 'mhlw-security', title: '合成の安全管理ガイドライン', status: 'used', status_label: '断片をモデルに渡した', documents: [] }], not_covered: [],
       priority_rule: '優先度は決まった規則で付ける（合成）', model_call: { response_id: 'fake-scan', response_model: 'fake' } }) });
   });
   await page.route('**/api/v1/agent/ask', route => {
@@ -145,7 +145,9 @@ try {
   // 2 照合とヒアリング：試験で確かめられる項目だけをガイドライン別に出す。
   await page.locator('[data-screen=scan]').waitFor();
   assert.deepEqual(requests.scan[1].confirm, { payload_sha256: 'e'.repeat(64), synthetic_only: true });
-  assert.deepEqual(await page.locator('[data-section]').evaluateAll(s => s.map(x => x.getAttribute('data-section'))), ['g3', 'pi']);
+  // 区分はAIエージェントが返した文書ごと。並びと名前は応答の sources に従い、一覧にない文書は引用の文書名で後ろに並べる。
+  assert.deepEqual(await page.locator('[data-section]').evaluateAll(s => s.map(x => x.getAttribute('data-section'))), ['ppc-medical-guidance', 'provider-security']);
+  assert.deepEqual(await page.locator('[data-section] .card-head').allInnerTexts(), ['合成の一覧に載った医療・介護ガイダンス', '合成の提供事業者ガイドライン']);
   assert.doesNotMatch(await page.locator('[data-section]').allInnerTexts().then(t => t.join()), /運用の手順書/, '試験で確かめられない項目は出さない');
   assert.match(await page.locator('[data-scan-count]').innerText(), /試験で確かめられる \d+件/);
   assert.equal(await page.locator('[data-planned-source]').count(), 0, '準備中の特許の行は照合の画面に出さない');

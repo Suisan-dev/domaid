@@ -27,8 +27,6 @@ const short = (/** @type {string} */ c) => (c || '').slice(0, 7);
 const sleep = (/** @type {number} */ ms) => new Promise(r => setTimeout(r, ms));
 const count = (/** @type {number|null|undefined} */ n) => typeof n === 'number' ? n.toLocaleString('ja-JP') : '不明';
 
-const SECTION_OF = { 'provider-security': 'g3', 'mhlw-security': 'g3', 'mhlw-cyber-checklist': 'g3', 'ppc-medical-guidance': 'pi', 'ppc-general': 'pi', 'ipa-websecurity': 'web', 'owasp-top10': 'web', 'owasp-asvs': 'web', 'nist-800-53': 'nist', 'nist-csf': 'nist', 'mhlw-samd': 'dev', 'mhlw-device-cyber': 'dev' };
-const SECTIONS = [['g3', '3省2ガイドライン'], ['pi', '個人情報保護法のガイドライン'], ['web', 'Webアプリケーションの技術基準'], ['dev', '医療機器'], ['nist', 'NISTの基準（参考）'], ['concern', 'コードから出た懸念'], ['other', 'その他']];
 const PRIO = { high: '高', medium: '中', low: '低' };
 const PRIO_ORDER = { high: 0, medium: 1, low: 2 };
 const STEPS = ['照合の準備', '照合とヒアリング', '検証案の了承', '結果', '修正用のプロンプト'];
@@ -395,7 +393,7 @@ async function confirmScanScreen() {
     path: '/api/v1/agent/flow-scan', body: { repository: state.source.repository, commit: state.source.commit, files: r.files, summary: r.summary || '', answers, ...screenOf(r) },
     rows: [['ファイル', fileList(r.files)], ['確かめ方', howToCheck()], ['説明', r.summary || '（なし）'], answers.length ? ['回答', answers.map(a => `${a.question}：${a.answer}`).join('／')] : null],
     send: '照合を始める', back: () => go('describe'),
-    wait: { sub: '2 照合とヒアリング', title: 'ガイドラインと照らし合わせています', lead: 'AIエージェントが、コードと医療情報システムの運用ガイドラインを照らし合わせています。',
+    wait: { sub: '2 照合とヒアリング', title: 'ガイドラインと照らし合わせています', lead: 'AIエージェントが、コードとガイドラインを照らし合わせています。',
       items: ['送る内容をAIエージェントに送る', 'ガイドラインとの照らし合わせを待つ', '結果を記録する'], note: '応答までに1分ほどかかることがあります。' },
     done: async s => { applyScan(r, s, answers, at); await saveRecord(); return { lead: `確認候補が${(s.findings || []).length}件見つかりました。`, next: 'scan' }; },
   });
@@ -532,13 +530,31 @@ function resultItems() {
   const concerns = planIsCurrent(r) ? (r.plan.concerns || []) : [];
   return [...testable(), ...concerns.map((/** @type {any} */ c) => ({ id: c.id, requirement: concernRequirement(c), concern: c }))];
 }
-function sectionOf(/** @type {any} */ f) {
-  if (f.concern) return 'concern';
-  const ids = (f.citations || []).map((/** @type {any} */ c) => /** @type {any} */ (SECTION_OF)[c.source_id] || 'other');
-  return SECTIONS.map(([k]) => k).find(k => ids.includes(k)) || 'other';
-}
-function bySection(/** @type {any[]} */ items) {
-  return SECTIONS.map(([k, name]) => ({ key: k, name, rows: items.filter(f => sectionOf(f) === k).sort((a, b) => (/** @type {any} */ (PRIO_ORDER)[a.priority] ?? 3) - (/** @type {any} */ (PRIO_ORDER)[b.priority] ?? 3)) })).filter(s => s.rows.length);
+/**
+ * 照合の候補を、AIエージェントが出典に挙げた文書ごとに分ける。分野の文書の一覧と名前は AIエージェント（mugiurushi-ai）が持ち、
+ * 麦漆は応答の sources の順と title に従う。sources にない文書は、引用に書かれた文書名で出現の順に並べる。
+ * @param {any[]} items
+ * @param {any[]} [sources]
+ * @returns {{ key: string, name: string, rows: any[] }[]}
+ */
+function bySection(items, sources) {
+  /** @type {Map<string, { key: string, name: string, rows: any[] }>} */
+  const groups = new Map();
+  const group = (/** @type {string} */ id, /** @type {string} */ key, /** @type {string} */ name) => {
+    if (!groups.has(id)) groups.set(id, { key, name, rows: [] });
+    return /** @type {{ key: string, name: string, rows: any[] }} */ (groups.get(id));
+  };
+  for (const s of sources || []) if (typeof s?.source_id === 'string' && s.source_id) group('source:' + s.source_id, s.source_id, s.title || s.source_id);
+  const concerns = [], others = [];
+  for (const f of items) {
+    if (f.concern) { concerns.push(f); continue; }
+    const c = (f.citations || []).find((/** @type {any} */ c) => typeof c?.source_id === 'string' && c.source_id);
+    if (c) group('source:' + c.source_id, c.source_id, c.source || c.document || c.source_id).rows.push(f);
+    else others.push(f);
+  }
+  const byPriority = (/** @type {any} */ a, /** @type {any} */ b) => (/** @type {any} */ (PRIO_ORDER)[a.priority] ?? 3) - (/** @type {any} */ (PRIO_ORDER)[b.priority] ?? 3);
+  return [...groups.values(), { key: 'concern', name: 'コードから出た懸念', rows: concerns }, { key: 'other', name: 'その他', rows: others }]
+    .filter(s => s.rows.length).map(s => ({ ...s, rows: [...s.rows].sort(byPriority) }));
 }
 /** 抜粋の表示用に、Markdownの強調記号と余分な空白を外す。 */
 function plain(/** @type {string} */ text) { return (text || '').replace(/\*\*/g, '').replace(/(^|\s)\*(?=\s|$)/g, '$1・').replace(/\s+・?\s*$/, '').replace(/\s+/g, ' ').trim(); }
@@ -558,7 +574,7 @@ async function scanScreen() {
   const found = testable();
   const askConcerns = (r.investigation?.result?.concerns || []).filter((/** @type {any} */ c) => c.check?.by === 'ask');
   const hasQuestions = (r.scan?.questions || []).length > 0 || askConcerns.length > 0;
-  const list = r.scan ? (found.length ? bySection(found).map(s => card({ class: 'flush', 'data-section': s.key }, h('div', { class: 'card-head' }, h('strong', {}, s.name)),
+  const list = r.scan ? (found.length ? bySection(found, r.scan.sources).map(s => card({ class: 'flush', 'data-section': s.key }, h('div', { class: 'card-head' }, h('strong', {}, s.name)),
     h('ul', { class: 'candidates' }, s.rows.map((/** @type {any} */ f) => h('li', { 'data-finding': f.id },
       h('span', { class: 'lead-badge' }, prio(f.priority)),
       h('div', {}, h('p', { class: 'item-title' }, f.requirement),

@@ -29,14 +29,14 @@ env:
   MUGIURUSHI_SOURCE_REVISION: ${{ github.sha }}
 jobs:
   format:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt
       - run: cargo fmt --check
   rust:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -47,9 +47,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-rust-1.99-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-rust-1.99-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-rust-1.99-
+            ${{ runner.os }}-${{ runner.arch }}-rust-1.99-
       - run: rustup toolchain install 1.99.0 --profile minimal --component clippy
       - run: cargo check --locked
       - run: cargo test --locked
@@ -72,7 +72,7 @@ jobs:
   e2e:
     if: github.event_name != 'push'
     needs: rust
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -103,7 +103,7 @@ jobs:
         id: playwright
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install-deps chromium
       - if: steps.playwright.outputs.cache-hit != 'true'
         run: npx playwright install chromium

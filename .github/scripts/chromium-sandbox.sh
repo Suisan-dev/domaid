@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# GitHubの一時Ubuntu runner上で、固定したChromiumのOS sandboxを使えるようにする。
+# GitHubの一時Ubuntu runner、またはMac miniのUbuntu VMの実行環境（docs/self-hosted-runner.md）で、
+# 固定したChromiumのOS sandboxを使えるようにする。
 set -euo pipefail
 sandbox_helper=/opt/google/chrome/chrome-sandbox
 if [[ -u "$sandbox_helper" ]] && [[ "$(stat -c %u "$sandbox_helper")" = 0 ]]; then

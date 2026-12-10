@@ -1494,8 +1494,9 @@ fn guideline_flow_reads_chosen_files_and_validates_plans_and_answers() {
                 "/v1/scan",
                 200,
                 serde_json::json!({"findings": [{"requirement": "二要素認証", "relevance": "likely", "citations": [citation.clone()], "system_refs": ["app/auth.py"],
-                "verification": {"method": "browser_text", "how": "ログイン画面を見る"}, "unknowns": [], "patient_data": true, "priority": "high"}],
-                "questions": [{"id": "q1", "text": "院外から使いますか", "why": "外部接続の項目に使う", "options": ["はい", "いいえ"]}], "sources": [], "not_covered": [], "model_call": {"response_id": "fake-scan"}}),
+                "verification": {"method": "browser_text", "how": "ログイン画面を見る"}, "unknowns": [], "personal_data": true, "priority": "high"}],
+                "questions": [{"id": "q1", "text": "院外から使いますか", "why": "外部接続の項目に使う", "options": ["はい", "いいえ"]}], "sources": [], "not_covered": [], "model_call": {"response_id": "fake-scan"},
+                "groups": [{"id": "web", "label": "Webの基準"}, {"id": "web", "label": "重複"}, {"id": "", "label": "空のid"}, {"id": "privacy", "label": "個人情報"}]}),
             ),
             (
                 "/v1/plan",
@@ -1574,7 +1575,12 @@ fn guideline_flow_reads_chosen_files_and_validates_plans_and_answers() {
     )
     .unwrap();
     assert_eq!(scanned["findings"][0]["priority"], "high");
-    assert_eq!(scanned["findings"][0]["patient_data"], true);
+    assert_eq!(scanned["findings"][0]["personal_data"], true);
+    // 分類は AIエージェントの応答の順のまま渡し、重複した id と空の id は捨てる。
+    assert_eq!(
+        scanned["groups"],
+        serde_json::json!([{"id": "web", "label": "Webの基準"}, {"id": "privacy", "label": "個人情報"}])
+    );
     assert_eq!(
         scanned["findings"][0]["verification"]["executable_check"],
         true
@@ -1780,7 +1786,7 @@ fn screens_join_the_scan_input_only_when_chosen_and_unsent_screen_references_are
     let citation = serde_json::json!({"passage_id": "p:1", "source_id": "provider-security", "document": "架空の指針", "page": "37", "sha256": sha, "origin": "x", "excerpt": "多要素認証"});
     let finding = |refs: serde_json::Value| {
         serde_json::json!({"findings": [{"requirement": "二要素認証", "relevance": "likely", "citations": [citation.clone()], "system_refs": refs,
-            "verification": {"method": "browser_attribute", "how": "入力欄の種類を見る"}, "unknowns": [], "patient_data": true, "priority": "high"}],
+            "verification": {"method": "browser_attribute", "how": "入力欄の種類を見る"}, "unknowns": [], "personal_data": true, "priority": "high"}],
             "questions": [], "sources": [], "not_covered": [], "model_call": {"response_id": "fake-scan"}})
     };
     let request = |confirm| FlowScanRequest {

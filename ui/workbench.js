@@ -1367,7 +1367,7 @@ function confirmAndSend(out, path, body, onSent) {
       h('p', {}, h('strong', {}, '送り先: '), preview.destination),
       h('p', { class: 'ref-unverified' }, preview.note),
       h('details', { open: true }, h('summary', {}, `送る内容（${preview.bytes} バイト）`), h('pre', { class: 'agent-payload' }, JSON.stringify(preview.payload, null, 2))),
-      h('label', {}, agree, ' この内容は架空のデータだけで、実患者の情報・認証情報・生のログを含まないことを確かめた'),
+      h('label', {}, agree, ' この内容は架空のデータだけで、実在の人の個人情報・認証情報・生のログを含まないことを確かめた'),
       h('div', { class: 'journey-actions' }, send)));
   });
 }
@@ -1411,7 +1411,7 @@ function agentProposals(check, drafts, render) {
 const RELEVANCE = { likely: '該当しうる（見込みが高い）', possible: '該当する可能性がある', unclear: '該当するか分からない' };
 function guidelineScan() {
   if (state.agent?.status !== 'configured') return null;
-  const summary = textarea({ rows: 4, maxlength: 8000, value: state.scanSummary || '', placeholder: '例: 架空の診療所で使う予約システム。患者の氏名と予約日時をサーバーのDBに保存し、受付の職員がブラウザで一覧を見る。' });
+  const summary = textarea({ rows: 4, maxlength: 8000, value: state.scanSummary || '', placeholder: '例: 架空の教室で使う予約システム。生徒の氏名と予約日時をサーバーのDBに保存し、受付の職員がブラウザで一覧を見る。' });
   summary.control.addEventListener('input', () => { state.scanSummary = summary.control.value; });
   const out = h('div', { 'data-scan-result': '' });
   const show = r => { state.scanResult = r; fill(out, scanView(r)); };

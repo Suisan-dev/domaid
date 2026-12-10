@@ -212,7 +212,7 @@ fn preview_or_check(
             "payload": payload,
             "payload_sha256": sha,
             "bytes": bytes.len(),
-            "note": "これがそのまま送られる内容です。実患者の情報・認証情報・生のログが含まれていないことを確かめてください。domaidは内容の安全性を判断しません。初回の接続とデモは架空のデータの事例だけで行います。",
+            "note": "これがそのまま送られる内容です。実在の人の個人情報・認証情報・生のログが含まれていないことを確かめてください。domaidは内容の安全性を判断しません。初回の接続とデモは架空のデータの事例だけで行います。",
         })));
     };
     if !confirm.synthetic_only {
@@ -523,7 +523,7 @@ fn scan_result(
                 "how": item["verification"]["how"],
             },
             "unknowns": strings(&item["unknowns"]),
-            "patient_data": item["patient_data"].as_bool().unwrap_or(false),
+            "personal_data": item["personal_data"].as_bool().unwrap_or(false),
             "priority": item["priority"]
                 .as_str()
                 .filter(|p| matches!(*p, "high" | "medium" | "low"))
@@ -553,9 +553,32 @@ fn scan_result(
         "priority_rule": answer["priority_rule"],
         "not_covered": strings(&answer["not_covered"]),
         "sources": answer["sources"].as_array().cloned().unwrap_or_default(),
+        "groups": groups_of(&answer["groups"]),
         "model_call": answer["model_call"],
         "note": "照合の候補です。適合・準拠・安全性の判断ではなく、確認項目にも判定にも使いません。該当するかと確かめ方は人が確かめます。",
     }))
+}
+
+/// 画面が照合の候補を並べる分類（名前と順番）。分類は AIエージェントの照合の一覧が決め、domaid は文書ごとの分類を持たない。
+/// id と表示名がそろわない項目と、重複した id は捨てる。
+fn groups_of(value: &Value) -> Vec<Value> {
+    let mut seen = std::collections::BTreeSet::new();
+    value
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|g| {
+            let id = g["id"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let label = g["label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            seen.insert(id.to_owned())
+                .then(|| json!({"id": id, "label": label}))
+        })
+        .take(40)
+        .collect()
 }
 
 /// ヒアリングの回答。照合と試験の案に使う。

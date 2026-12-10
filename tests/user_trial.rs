@@ -1,5 +1,5 @@
 mod support;
-use mugiurushi::{
+use domaid::{
     profile,
     recording::new_run_directory,
     user_trial::{Label, Outcome, PlanInput, Variant},
@@ -13,7 +13,7 @@ use std::{
 struct Case(PathBuf);
 impl Case {
     fn new() -> Self {
-        let root = new_run_directory(&std::env::temp_dir().join("mugiurushi-user-trial-tests"))
+        let root = new_run_directory(&std::env::temp_dir().join("domaid-user-trial-tests"))
             .unwrap()
             .0;
         let path = root.join("case");
@@ -213,7 +213,7 @@ fn evidence_links_must_match_the_tried_commit() {
         source: source("a"),
     })
     .unwrap();
-    let mut trace = support::trace(&[mugiurushi::execution::ObservationOutcome::Pass]);
+    let mut trace = support::trace(&[domaid::execution::ObservationOutcome::Pass]);
     trace.source = Some(source("a"));
     let imported = support::import(&case.0, trace);
     let evidence_id = imported.workspace.evidence[0].id.clone();

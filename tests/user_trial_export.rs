@@ -1,4 +1,4 @@
-use mugiurushi::{backup, recording::new_run_directory, review_report, workspace::*};
+use domaid::{backup, recording::new_run_directory, review_report, workspace::*};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
@@ -24,7 +24,7 @@ impl Drop for Case {
 }
 
 fn recorded_case() -> Case {
-    let root = new_run_directory(&std::env::temp_dir().join("mugiurushi-trial-export"))
+    let root = new_run_directory(&std::env::temp_dir().join("domaid-trial-export"))
         .unwrap()
         .0;
     let case = Case(root.join("case"));

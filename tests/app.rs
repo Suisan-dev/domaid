@@ -1,5 +1,5 @@
 //! 理解と試験の画面が使う記録・照合・AI接続の振る舞いを、架空のデータで確かめる。
-use mugiurushi::{
+use domaid::{
     ai,
     execution::Criterion,
     recording::new_run_directory,
@@ -619,7 +619,7 @@ fn ai_candidates_use_the_real_transport_and_do_not_write_or_confirm_the_case() {
 
 #[test]
 fn native_system_diagram_generation_persists_auditable_models_and_reopens_without_ai() {
-    use mugiurushi::system_diagram::{self, Request};
+    use domaid::system_diagram::{self, Request};
     let sandbox = Sandbox::new();
     let base = sandbox.0.join("diagrams");
     fs::create_dir_all(base.join("example/record-system")).unwrap();
@@ -746,7 +746,7 @@ fn operator_cli_initializes_once_and_requires_complete_server_settings() {
     use std::process::Command;
     let sandbox = Sandbox::new();
     let cli = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mugiurushi"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_domaid"));
         for name in ["EEL_AI_BASE_URL", "EEL_AI_MODEL", "EEL_AI_API_KEY_FILE"] {
             command.env_remove(name);
         }

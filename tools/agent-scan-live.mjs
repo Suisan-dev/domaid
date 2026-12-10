@@ -1,9 +1,9 @@
-// 実際の AIエージェント（mugiurushi-ai）と実際のモデルで、麦漆の画面からガイドラインとの照合を1回通して記録する。
+// 実際の AIエージェント（mugiurushi-ai）と実際のモデルで、domaidの画面からガイドラインとの照合を1回通して記録する。
 // 画面は公開リポジトリ sjl/t の事例で開くが、送るのは人が書く架空のシステムの説明だけ（コード・記録は送らない）。
 // mugiurushi-ai 側で文書を取り込んでおく（uv run mugiurushi-ai ingest --all）。
 // 必要なもの: GitHubへのgit接続、Python 3、Playwrightのブラウザ、mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR）と、
 // 運営者が設定するモデル名（MUGIURUSHI_AI_MODEL）・認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）。
-// 実際のモデルの応答は毎回変わるため、候補の中身は記録するだけで、形（出典・状態・麦漆の判定可否）を検査する。
+// 実際のモデルの応答は毎回変わるため、候補の中身は記録するだけで、形（出典・状態・domaidの判定可否）を検査する。
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, stat, rm } from 'node:fs/promises';
@@ -14,7 +14,7 @@ import { createServer } from 'node:net';
 import { chromium } from 'playwright';
 
 const root = resolve(import.meta.dirname, '..');
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 const agentDir = process.env.MUGIURUSHI_AI_DIR;
 assert(agentDir, 'MUGIURUSHI_AI_DIR（mugiurushi-ai のチェックアウト）を指定してください');
 assert(process.env.MUGIURUSHI_AI_MODEL, 'MUGIURUSHI_AI_MODEL を指定してください');
@@ -57,12 +57,12 @@ try {
   await writeFile(join(data, 'snapshots', REPO, commit + '.json'), JSON.stringify({ schema: 1, fullName: REPO, reference: commit, commit, inventory, files, omitted: [] }));
   record.commit = commit;
 
-  // 3. 麦漆の画面版を、AIエージェントの設定つきで起動する。AIの認証は麦漆本体の子プロセスの環境から外す。
+  // 3. domaidの画面版を、AIエージェントの設定つきで起動する。AIの認証はdomaid本体の子プロセスの環境から外す。
   const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
   const app = spawn(binary, ['app', data, '--port', '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
-  const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, '麦漆');
-  stage('麦漆を起動（AIエージェントの設定つき）');
+  const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  stage('domaidを起動（AIエージェントの設定つき）');
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -86,7 +86,7 @@ try {
   await page.screenshot({ path: join(output, 'agent-scan-live-preview.png'), fullPage: true });
   await preview.locator('[data-agent-synthetic]').check();
   await preview.getByRole('button', { name: 'この内容を送る' }).click();
-  // 麦漆からAIエージェントへの要求は300秒で打ち切る。失敗なら画面の警告と応答を記録して止める。
+  // domaidからAIエージェントへの要求は300秒で打ち切る。失敗なら画面の警告と応答を記録して止める。
   const sentAt = Date.now();
   await Promise.race([scan.locator('[data-scan-sources]').waitFor({ timeout: 330000 }), page.locator('#alert .dads-notification-banner').waitFor({ timeout: 330000 })]);
   record.scan_seconds = Math.round((Date.now() - sentAt) / 1000);
@@ -98,7 +98,7 @@ try {
   stage('照合：実際のAIから候補を受け取り、画面に表示した', {
     findings: findings.length, executable: findings.filter(f => f.verification.executable_check).length,
     sources: Object.fromEntries(sent.body.sources.map(s => [s.source_id, s.status])), model_call: sent.body.model_call });
-  // 形の検査：出典は文書・ページ・SHA-256つき、麦漆の判定可否は観測の種類の一覧どおり、照合で事例は変わらない。
+  // 形の検査：出典は文書・ページ・SHA-256つき、domaidの判定可否は観測の種類の一覧どおり、照合で事例は変わらない。
   assert(findings.length > 0, '照合の候補が無い');
   for (const f of findings) {
     assert(f.citations.length > 0 && f.citations.every(c => c.document && c.page && /^[0-9a-f]{64}$/.test(c.sha256)), '出典の欠けた候補');

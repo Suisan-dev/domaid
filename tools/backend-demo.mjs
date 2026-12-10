@@ -4,7 +4,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {mkdir,readFile,writeFile,stat,rm} from 'node:fs/promises';
 import {resolve,join,dirname} from 'node:path';
 import net from 'node:net';
-const root=resolve(import.meta.dirname,'..'), binary=process.env.REVIEW_BINARY||join(root,'target/debug/mugiurushi');
+const root=resolve(import.meta.dirname,'..'), binary=process.env.REVIEW_BINARY||join(root,'target/debug/domaid');
 const output=resolve(process.argv[2]||join(root,'evaluations','backend-'+Date.now()));
 await mkdir(dirname(output),{recursive:true});
 await mkdir(output,{recursive:false});

@@ -1,8 +1,8 @@
-// 実際の AIエージェント（mugiurushi-ai）と実際のモデルで、麦漆の画面から一往復を通して記録する。
+// 実際の AIエージェント（mugiurushi-ai）と実際のモデルで、domaidの画面から一往復を通して記録する。
 // 対象は公開リポジトリ sjl/t（架空のタスクを追加して一覧で読み直す）。送るのは架空のデータだけ。
 // 必要なもの: GitHubへのgit接続、Python 3、Playwrightのブラウザ、mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR）と、
 // 運営者が設定するモデル名（MUGIURUSHI_AI_MODEL）・認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）。
-// 実際のモデルの応答は毎回変わるため、このスクリプトは麦漆の判定を変えず、通った段階と結果を記録する。
+// 実際のモデルの応答は毎回変わるため、このスクリプトはdomaidの判定を変えず、通った段階と結果を記録する。
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, stat, rm } from 'node:fs/promises';
@@ -13,7 +13,7 @@ import { createServer } from 'node:net';
 import { chromium } from 'playwright';
 
 const root = resolve(import.meta.dirname, '..');
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 const agentDir = process.env.MUGIURUSHI_AI_DIR;
 assert(agentDir, 'MUGIURUSHI_AI_DIR（mugiurushi-ai のチェックアウト）を指定してください');
 assert(process.env.MUGIURUSHI_AI_MODEL, 'MUGIURUSHI_AI_MODEL を指定してください');
@@ -56,13 +56,13 @@ try {
   await writeFile(join(data, 'snapshots', REPO, commit + '.json'), JSON.stringify({ schema: 1, fullName: REPO, reference: commit, commit, inventory, files, omitted: [] }));
   record.commit = commit;
 
-  // 3. 麦漆の画面版を、AIエージェントの設定つきで起動する。
-  // AIの認証（OPENAI_API_KEY など）はAIサービスの起動環境だけに渡し、麦漆本体の子プロセスの環境からは外す。
+  // 3. domaidの画面版を、AIエージェントの設定つきで起動する。
+  // AIの認証（OPENAI_API_KEY など）はAIサービスの起動環境だけに渡し、domaid本体の子プロセスの環境からは外す。
   const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
   const app = spawn(binary, ['app', data, '--port', '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
-  const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, '麦漆');
-  stage('麦漆を起動（AIエージェントの設定つき）');
+  const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  stage('domaidを起動（AIエージェントの設定つき）');
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -132,13 +132,13 @@ try {
   const checkView = (await view()).checks.find(c => c.check_id === checkId);
   record.trial = { verdict: checkView.verdict, verification_passed: checkView.verification_passed, coverage: checkView.coverage.status, aspects: checkView.coverage.aspects.map(a => ({ id: a.id, status: a.status })) };
   stage('既存の判定条件で試験を実行した', record.trial);
-  // 結果は麦漆の判定をそのまま記録し、通した扱いにするのは、判定・通過・部分の観測がそろった場合だけ。
+  // 結果はdomaidの判定をそのまま記録し、通した扱いにするのは、判定・通過・部分の観測がそろった場合だけ。
   assert.equal(checkView.verdict, 'satisfied', '試験の判定が「満たす」ではない');
   assert.equal(checkView.verification_passed, true, '確認項目が通過していない');
   assert.deepEqual(record.trial.aspects, [{ id: first.id, status: 'observed' }], '採用した部分が「観測した」ではない');
   await page.screenshot({ path: join(output, 'agent-live-result.png'), fullPage: true });
 
-  // 7. 結果の説明：送る内容を確認 → 送る → 麦漆の状態とAIの説明を分けて表示。
+  // 7. 結果の説明：送る内容を確認 → 送る → domaidの状態とAIの説明を分けて表示。
   const coverage = page.locator('[data-coverage]');
   await coverage.getByRole('button', { name: /AIに結果を説明してもらう/ }).click();
   const explainPreview = coverage.locator('[data-agent-preview]'); await explainPreview.waitFor();
@@ -150,8 +150,8 @@ try {
   const explained = agentResponses.at(-1);
   assert.equal(explained.status, 200, JSON.stringify(explained.body));
   record.explain = explained.body;
-  assert.deepEqual(explained.body.aspects.map(a => a.status), record.trial.aspects.map(a => a.status), '説明の状態は麦漆の値');
-  stage('説明：実際のAIから受け取り、麦漆の状態と分けて表示した', { model_call: explained.body.model_call });
+  assert.deepEqual(explained.body.aspects.map(a => a.status), record.trial.aspects.map(a => a.status), '説明の状態はdomaidの値');
+  stage('説明：実際のAIから受け取り、domaidの状態と分けて表示した', { model_call: explained.body.model_call });
   await page.screenshot({ path: join(output, 'agent-live-explanation.png'), fullPage: true });
   assert.deepEqual(errors, []);
   record.completed = true;

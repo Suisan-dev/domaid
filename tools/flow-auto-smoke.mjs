@@ -40,7 +40,7 @@ await mkdir(join(data, 'repositories', 'example'), { recursive: true });
 execFileSync('git', ['clone', '-q', '--bare', repo, join(data, 'repositories', REPO)]);
 execFileSync('git', ['-C', join(data, 'repositories', REPO), 'remote', 'set-url', 'origin', `https://github.com/${REPO}.git`]);
 
-const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi'), ['app', data, '--port', '0', '--execution-mode', 'local'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/domaid'), ['app', data, '--port', '0', '--execution-mode', 'local'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 try {
   const url = await new Promise((ok, no) => {
@@ -58,7 +58,7 @@ try {
   await page.addInitScript(() => sessionStorage.setItem('eel-person', JSON.stringify({ name: '合成の開発者', role: 'developer' })));
   const shot = name => page.screenshot({ path: join(output, `flow-auto-${name}.png`), fullPage: true });
 
-  // 偽のAIエージェント。送る前の確認（preview）と、確認後の応答を返す。試験の案には、麦漆が検査した形の試験の設定を入れる。
+  // 偽のAIエージェント。送る前の確認（preview）と、確認後の応答を返す。試験の案には、domaidが検査した形の試験の設定を入れる。
   const requests = { scan: [], plan: [] };
   const preview = (body, payload) => ({ stage: 'preview', destination: '合成のAIエージェント', bytes: 42, payload_sha256: 'e'.repeat(64), note: '合成', payload });
   await page.route('**/api/v1/agent', route => route.fulfill({ json: { status: 'configured', endpoint: 'http://127.0.0.1:8787', model: 'fake-model', model_error: null, message: '合成' } }));

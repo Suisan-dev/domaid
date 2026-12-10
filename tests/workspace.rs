@@ -1,5 +1,5 @@
 mod support;
-use mugiurushi::{
+use domaid::{
     execution::ObservationOutcome, model::*, recording::*, reported::ReportedTrace, review,
     workspace::*,
 };
@@ -237,7 +237,7 @@ fn unknown_and_failed_checks_block_release_without_relabelling_the_observation()
     );
     assert_eq!(
         passed.checks[0].coverage.status,
-        mugiurushi::coverage::CoverageStatus::NotDeclared
+        domaid::coverage::CoverageStatus::NotDeclared
     );
     assert!(release().is_err());
     let passed = apply(&case, support::readback_aspects("save"));
@@ -247,10 +247,10 @@ fn unknown_and_failed_checks_block_release_without_relabelling_the_observation()
         "他の未確認条件を選択から外しても利用開始できない"
     );
     assert!(release().is_err());
-    let report = mugiurushi::review_report::build(load(&case).unwrap()).unwrap();
+    let report = domaid::review_report::build(load(&case).unwrap()).unwrap();
     assert!(!report.verification_passed);
     assert!(
-        mugiurushi::review_report::html(&report)
+        domaid::review_report::html(&report)
             .unwrap()
             .contains("検証未通過")
     );
@@ -615,11 +615,10 @@ fn observation_kinds_require_auth_and_aspect_links_are_validated_over_http() {
             None,
         )
     };
-    let fingerprint =
-        mugiurushi::coverage::criterion_fingerprint(&mugiurushi::execution::Criterion {
-            assertion: "readback".into(),
-            subject: "record-1".into(),
-        });
+    let fingerprint = domaid::coverage::criterion_fingerprint(&domaid::execution::Criterion {
+        assertion: "readback".into(),
+        subject: "record-1".into(),
+    });
     let link = format!(r#"{{"id":"readback","fingerprint":"{fingerprint}"}}"#);
     let rejected = request(&format!(
         r#"[{{"id":"a","text":"読める","origin":"合成","observation":"network_payload","trial_checks":[{link}]}}]"#

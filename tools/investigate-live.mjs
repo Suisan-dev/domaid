@@ -3,7 +3,7 @@
 // 必要なもの: GitHubへのgit接続、mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR）と uv、
 // 運営者が設定するモデル名（MUGIURUSHI_AI_MODEL）・認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）。
 // 対象と操作は引数のJSONファイルで渡す（例: examples/investigate-live/openelis.json）。
-// 送る前に、人が範囲を了承する。1回目は、麦漆が組み立てた範囲の全体とSHA-256を示すだけで、何も送らずに終わる。
+// 送る前に、人が範囲を了承する。1回目は、domaidが組み立てた範囲の全体とSHA-256を示すだけで、何も送らずに終わる。
 // 範囲を確かめた人が、そのSHA-256を EEL_APPROVED_SCOPES（カンマ区切り）に入れて実行し直したときだけ、その範囲を送る。
 // 送るのは、公開リポジトリの固定したコミットのコードのうち、AIが求めた範囲だけである。実患者の情報・認証情報・ログは送らない。
 import assert from 'node:assert/strict';
@@ -23,7 +23,7 @@ assert(planFile, '対象と操作のJSONファイルを指定してください'
 const plan = JSON.parse(await readFile(planFile, 'utf8'));
 const only = process.argv[3] ? Number(process.argv[3]) : null;
 const approved = new Set((process.env.EEL_APPROVED_SCOPES || '').split(',').map(s => s.trim()).filter(Boolean));
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 const out = join(root, 'test-results');
 await mkdir(out, { recursive: true });
 
@@ -44,13 +44,13 @@ try {
   const agent = spawn('uv', ['run', '--directory', agentDir, 'mugiurushi-ai', 'serve', '--port', String(port)], { env: { ...process.env, MUGIURUSHI_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(agent);
   const [, agentUrl] = await waitFor(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi-ai');
-  const commits = { mugiurushi: execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), agent: execFileSync('git', ['-C', agentDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() };
-  // AIの認証は、麦漆本体の環境から外す。
+  const commits = { domaid: execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), agent: execFileSync('git', ['-C', agentDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() };
+  // AIの認証は、domaid本体の環境から外す。
   const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
   const data = join(temp, 'app');
   const app = spawn(binary, ['app', data, '--port', '0'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
-  const [, url] = await waitFor(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, '麦漆');
+  const [, url] = await waitFor(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
   const page = await (await fetch(url + '/flow')).text();
   const review = /name="review-token" content="([^"]+)"/.exec(page)?.[1];
   assert(review, '操作のトークンを画面から読めない');

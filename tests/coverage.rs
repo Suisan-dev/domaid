@@ -1,7 +1,7 @@
 //! 確認項目のどの部分を試験が確かめたかの対応づけを、架空の小さな記録アプリで確かめる。
 //! 試験の合否（判定条件がすべて通ったか）と、確認項目に答えたかを分ける。
 mod support;
-use mugiurushi::{
+use domaid::{
     coverage::{Aspect, AspectStatus, CoverageStatus, LinkDefinition, ObservationKind, TrialLink},
     execution::*,
     model::*,
@@ -814,7 +814,7 @@ fn changed_trial_shows_what_changed_and_keeps_the_recorded_basis_until_relinked(
     assert_eq!(aspect.status, AspectStatus::DefinitionChanged);
     assert_eq!(aspect.link_changes.len(), 1);
     let change = &aspect.link_changes[0];
-    assert_eq!(change.state, mugiurushi::coverage::LinkState::Changed);
+    assert_eq!(change.state, domaid::coverage::LinkState::Changed);
     assert_eq!(change.changes.len(), 1, "{change:?}");
     assert_eq!(change.changes[0].section, "引数");
     assert!(
@@ -834,10 +834,9 @@ fn changed_trial_shows_what_changed_and_keeps_the_recorded_basis_until_relinked(
     assert!(!v.checks[0].verification_passed);
     assert!(f.release().is_err());
     // 確認資料には変わった区分の名前だけを載せ、値（操作対象・入力）は載せない。
-    let report = mugiurushi::review_report::html(
-        &mugiurushi::review_report::build(load(&f.case).unwrap()).unwrap(),
-    )
-    .unwrap();
+    let report =
+        domaid::review_report::html(&domaid::review_report::build(load(&f.case).unwrap()).unwrap())
+            .unwrap();
     assert!(
         report.contains("対応づけた時点から変わった設定：引数"),
         "{report}"
@@ -848,18 +847,18 @@ fn changed_trial_shows_what_changed_and_keeps_the_recorded_basis_until_relinked(
     assert!(at.is_none(), "{at:?}");
 
     // 画面が実行前に使う比較（同じ処理）でも、同じ違いを示す。
-    let request = mugiurushi::coverage::LinkChangesRequest {
+    let request = domaid::coverage::LinkChangesRequest {
         check_id: "concern".into(),
         recipe: patient_b.clone(),
     };
-    let listed = mugiurushi::coverage::link_changes(&load(&f.case).unwrap(), &request).unwrap();
+    let listed = domaid::coverage::link_changes(&load(&f.case).unwrap(), &request).unwrap();
     assert_eq!(listed, aspect.link_changes);
-    let request = mugiurushi::coverage::LinkChangesRequest {
+    let request = domaid::coverage::LinkChangesRequest {
         check_id: "concern".into(),
         recipe: patient_a.clone(),
     };
-    let listed = mugiurushi::coverage::link_changes(&load(&f.case).unwrap(), &request).unwrap();
-    assert_eq!(listed[0].state, mugiurushi::coverage::LinkState::Unchanged);
+    let listed = domaid::coverage::link_changes(&load(&f.case).unwrap(), &request).unwrap();
+    assert_eq!(listed[0].state, domaid::coverage::LinkState::Unchanged);
 
     // 別の部分を足して保存する。既存の対応づけは内容を送らず、利用者が説明を書き換えても保存済みの説明と記録を保つ。
     let mut kept = v.workspace.checks[0].aspects.clone();
@@ -921,7 +920,7 @@ fn legacy_fingerprint_only_links_use_a_matching_trial_or_say_they_cannot_be_comp
             basis: None,
         }],
     };
-    let fingerprint = mugiurushi::coverage::trial_check_fingerprint(&written, &patient_a);
+    let fingerprint = domaid::coverage::trial_check_fingerprint(&written, &patient_a);
     let v = f.apply(Change::SetAspects {
         check_id: "concern".into(),
         aspects: vec![legacy(fingerprint)],
@@ -1052,18 +1051,18 @@ impl FakeAgent {
             received,
         }
     }
-    fn config(&self) -> mugiurushi::agent::Config {
-        mugiurushi::agent::Config::new(&self.url, self.token_file.clone()).unwrap()
+    fn config(&self) -> domaid::agent::Config {
+        domaid::agent::Config::new(&self.url, self.token_file.clone()).unwrap()
     }
 }
 
 /// 画面と同じく、まず送らずに内容を確かめ、その SHA-256 と架空のデータの確認を添えて送る。
 fn propose_confirmed(
-    config: &mugiurushi::agent::Config,
+    config: &domaid::agent::Config,
     case: &Path,
     request: Option<&str>,
 ) -> std::io::Result<serde_json::Value> {
-    use mugiurushi::agent::{Confirm, ProposeRequest, propose};
+    use domaid::agent::{Confirm, ProposeRequest, propose};
     let ask = |confirm| ProposeRequest {
         check_id: "concern".into(),
         request: request.map(str::to_owned),
@@ -1090,10 +1089,10 @@ fn proposal(text: &str, observation: Option<&str>, links: serde_json::Value) -> 
     })
 }
 
-/// AIの案を人が選んで追加し、既存の部分と対応づけを保ったまま、既存の判定条件で試験し、麦漆の結果をAIに説明させる。
-/// 返す状態は麦漆の値で、AIの文は説明だけ。
+/// AIの案を人が選んで追加し、既存の部分と対応づけを保ったまま、既存の判定条件で試験し、domaidの結果をAIに説明させる。
+/// 返す状態はdomaidの値で、AIの文は説明だけ。
 #[test]
-fn agent_proposals_are_adopted_by_a_person_and_results_are_explained_with_mugiurushi_statuses() {
+fn agent_proposals_are_adopted_by_a_person_and_results_are_explained_with_domaid_statuses() {
     let f = Fixture::new("追加したメモは保存され、後から読み出せる");
     let v = f.apply(Change::SetAspects {
         check_id: "concern".into(),
@@ -1133,10 +1132,10 @@ fn agent_proposals_are_adopted_by_a_person_and_results_are_explained_with_mugiur
     );
     let config = agent.config();
     // 確認だけでは送らない。
-    let preview = mugiurushi::agent::propose(
+    let preview = domaid::agent::propose(
         Some(&config),
         load(&f.case).unwrap(),
-        mugiurushi::agent::ProposeRequest {
+        domaid::agent::ProposeRequest {
             check_id: "concern".into(),
             request: None,
             confirm: None,
@@ -1201,10 +1200,10 @@ fn agent_proposals_are_adopted_by_a_person_and_results_are_explained_with_mugiur
     assert_eq!(status(&v, "stored"), AspectStatus::Observed);
     assert!(v.checks[0].verification_passed);
 
-    let explained = mugiurushi::agent::explain(
+    let explained = domaid::agent::explain(
         Some(&config),
         load(&f.case).unwrap(),
-        mugiurushi::agent::ExplainRequest {
+        domaid::agent::ExplainRequest {
             check_id: "concern".into(),
             confirm: None,
         },
@@ -1216,12 +1215,12 @@ fn agent_proposals_are_adopted_by_a_person_and_results_are_explained_with_mugiur
     );
     assert_eq!(agent.received.lock().unwrap().len(), 1);
     let sha = explained["payload_sha256"].as_str().unwrap().to_owned();
-    let explained = mugiurushi::agent::explain(
+    let explained = domaid::agent::explain(
         Some(&config),
         load(&f.case).unwrap(),
-        mugiurushi::agent::ExplainRequest {
+        domaid::agent::ExplainRequest {
             check_id: "concern".into(),
-            confirm: Some(mugiurushi::agent::Confirm {
+            confirm: Some(domaid::agent::Confirm {
                 payload_sha256: sha,
                 synthetic_only: true,
             }),
@@ -1272,12 +1271,12 @@ fn without_a_working_agent_existing_verification_still_works() {
             &["written"],
         )],
     });
-    let request = || mugiurushi::agent::ProposeRequest {
+    let request = || domaid::agent::ProposeRequest {
         check_id: "concern".into(),
         request: None,
         confirm: None,
     };
-    assert!(mugiurushi::agent::propose(None, load(&f.case).unwrap(), request()).is_err());
+    assert!(domaid::agent::propose(None, load(&f.case).unwrap(), request()).is_err());
     let failing = FakeAgent::start(
         &f.directory,
         vec![(
@@ -1312,16 +1311,16 @@ fn without_a_working_agent_existing_verification_still_works() {
     assert!(f.release().is_ok(), "AIなしで採用の判断を記録できる");
     assert!(load(&f.case).unwrap().revision > before);
     assert!(
-        mugiurushi::agent::Config::new("http://example.com", f.directory.join("t")).is_err(),
+        domaid::agent::Config::new("http://example.com", f.directory.join("t")).is_err(),
         "外部への http は使わない"
     );
 }
 
-/// ガイドラインとの照合。送るのは人が書いた説明だけで、まず送らずに内容を返す。麦漆の試験で確かめられるかは、
-/// AIの値ではなく麦漆の観測の種類の一覧で決める。出典の欠けた候補は受け取らない。
+/// ガイドラインとの照合。送るのは人が書いた説明だけで、まず送らずに内容を返す。domaidの試験で確かめられるかは、
+/// AIの値ではなくdomaidの観測の種類の一覧で決める。出典の欠けた候補は受け取らない。
 #[test]
-fn guideline_scan_sends_only_the_written_description_and_uses_mugiurushi_support() {
-    use mugiurushi::agent::{Confirm, ScanRequest, scan};
+fn guideline_scan_sends_only_the_written_description_and_uses_domaid_support() {
+    use domaid::agent::{Confirm, ScanRequest, scan};
     let f = Fixture::new("追加したメモは保存される");
     let sha = "a".repeat(64);
     let citation = serde_json::json!({"passage_id": "doc:p3:1", "source": "架空の指針", "publisher": "架空の公開元",
@@ -1469,7 +1468,7 @@ fn guideline_scan_sends_only_the_written_description_and_uses_mugiurushi_support
 /// 新しい流れ：選んだファイルの抜粋を送る照合、ヒアリングの質問と優先度、試験の案の検査、流れの記録。
 #[test]
 fn guideline_flow_reads_chosen_files_and_validates_plans_and_answers() {
-    use mugiurushi::agent::{
+    use domaid::agent::{
         AskRequest, Confirm, FlowSave, FlowScanRequest, PlanFinding, PlanRequest, ask, flow_read,
         flow_save, flow_scan, plan,
     };
@@ -1485,7 +1484,7 @@ fn guideline_flow_reads_chosen_files_and_validates_plans_and_answers() {
         .to_string(),
     )
     .unwrap();
-    let store = mugiurushi::understanding::Store::new(snapshots).unwrap();
+    let store = domaid::understanding::Store::new(snapshots).unwrap();
     let sha = "b".repeat(64);
     let citation = serde_json::json!({"passage_id": "p:1", "source_id": "provider-security", "document": "架空の指針", "page": "37", "sha256": sha, "origin": "x", "excerpt": "多要素認証"});
     let agent = FakeAgent::start(
@@ -1698,12 +1697,17 @@ fn guideline_flow_reads_chosen_files_and_validates_plans_and_answers() {
 
 /// AIエージェント（mugiurushi-ai）との受け渡しを固定したファイルと比べる。
 /// 同じファイルを mugiurushi-ai の `tests/contract/mugiurushi/` に置き、そちらの試験が入力として使う。
-/// 内容を変えた場合は `MUGIURUSHI_UPDATE_CONTRACT=1` で書き直し、mugiurushi-ai の側も同じ内容に更新する。
+/// 内容を変えた場合は `DOMAID_UPDATE_CONTRACT=1` で書き直し、mugiurushi-ai の側も同じ内容に更新する。
 fn contract(name: &str, actual: &serde_json::Value) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/contract/agent")
         .join(name);
-    if std::env::var_os("MUGIURUSHI_UPDATE_CONTRACT").is_some() {
+    // 旧名（2026-12 に domaid へ改名）は読み替えない。書き直したつもりで比べるだけになるのを防ぐため止める。
+    assert!(
+        std::env::var_os("MUGIURUSHI_UPDATE_CONTRACT").is_none(),
+        "MUGIURUSHI_UPDATE_CONTRACT は DOMAID_UPDATE_CONTRACT に変わりました"
+    );
+    if std::env::var_os("DOMAID_UPDATE_CONTRACT").is_some() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, serde_json::to_string_pretty(actual).unwrap() + "\n").unwrap();
     }
@@ -1720,7 +1724,7 @@ fn contract(name: &str, actual: &serde_json::Value) {
 /// 観測の種類の名前と扱いは、AIエージェントの側の一覧（`src/mugiurushi_ai/kinds.py`）と同じでなければならない。
 #[test]
 fn observation_kinds_match_the_list_shared_with_the_agent() {
-    let kinds: Vec<serde_json::Value> = mugiurushi::coverage::catalog()
+    let kinds: Vec<serde_json::Value> = domaid::coverage::catalog()
         .iter()
         .map(|k| serde_json::json!({"id": k.id, "support": k.support}))
         .collect();
@@ -1730,8 +1734,8 @@ fn observation_kinds_match_the_list_shared_with_the_agent() {
 /// 画面の記録は、選んだときだけ照合の入力に入る。渡していない画面を指す候補は受け取らない。
 #[test]
 fn screens_join_the_scan_input_only_when_chosen_and_unsent_screen_references_are_rejected() {
-    use mugiurushi::agent::{Confirm, FlowScanRequest, ScreenInput, flow_scan};
-    use mugiurushi::screen::{ScreenFile, validate};
+    use domaid::agent::{Confirm, FlowScanRequest, ScreenInput, flow_scan};
+    use domaid::screen::{ScreenFile, validate};
     let f = Fixture::new("画面の記録を添える照合");
     let commit = "a".repeat(40);
     let snapshots = f.directory.join("snapshots");
@@ -1744,7 +1748,7 @@ fn screens_join_the_scan_input_only_when_chosen_and_unsent_screen_references_are
         .to_string(),
     )
     .unwrap();
-    let store = mugiurushi::understanding::Store::new(snapshots).unwrap();
+    let store = domaid::understanding::Store::new(snapshots).unwrap();
     // 架空の画面の記録。ハッシュは基盤が計算する。
     let content = serde_json::json!({"path": "/login", "title": "架空のログイン", "truncated": false,
         // 上限で後半を切り捨てたヘッダーは、名前を別に送る。受け渡しの固定ファイルにも、この形を残す。
@@ -1834,17 +1838,17 @@ fn screens_join_the_scan_input_only_when_chosen_and_unsent_screen_references_are
     // AIエージェントへ送る内容を、両方のリポジトリが同じファイルで確かめる。
     contract("scan-with-screens.json", &with["payload"]);
     contract("scan-without-screens.json", &without["payload"]);
-    let planned = mugiurushi::agent::plan(
+    let planned = domaid::agent::plan(
         Some(&config),
         &store,
-        mugiurushi::agent::PlanRequest {
+        domaid::agent::PlanRequest {
             repository: "example/clinic".into(),
             run: false,
             commit: commit.clone(),
             files: vec!["app/auth.py".into()],
             summary: String::new(),
             answers: vec![],
-            findings: vec![mugiurushi::agent::PlanFinding {
+            findings: vec![domaid::agent::PlanFinding {
                 id: "f-1".into(),
                 requirement: "二要素認証".into(),
                 how: "入力欄の種類を見る".into(),
@@ -1935,7 +1939,7 @@ fn screens_join_the_scan_input_only_when_chosen_and_unsent_screen_references_are
 /// どこにも入らなかった候補は理由を補わずに未分類として残し、渡していない候補や重複を含む案は受け取らない。
 #[test]
 fn plan_accounts_for_every_candidate_without_guessing_reasons() {
-    use mugiurushi::agent::{Confirm, PlanFinding, PlanRequest, plan};
+    use domaid::agent::{Confirm, PlanFinding, PlanRequest, plan};
     let f = Fixture::new("試験の案の候補の行き先");
     let commit = "a".repeat(40);
     let snapshots = f.directory.join("snapshots");
@@ -1948,7 +1952,7 @@ fn plan_accounts_for_every_candidate_without_guessing_reasons() {
         .to_string(),
     )
     .unwrap();
-    let store = mugiurushi::understanding::Store::new(snapshots).unwrap();
+    let store = domaid::understanding::Store::new(snapshots).unwrap();
     let test = |ids: &[&str]| serde_json::json!({"id": "t-1", "name": "一覧", "kind": "cli", "finding_ids": ids, "steps": ["職員Bで一覧を読む"], "pass": ["出ない"], "observation": "readback_output"});
     let held = |id: &str| serde_json::json!({"finding_id": id, "reason": "本番の構成による"});
     let run = |answer: serde_json::Value| {
@@ -2039,7 +2043,7 @@ fn plan_accounts_for_every_candidate_without_guessing_reasons() {
 
 #[test]
 fn a_concern_candidate_is_sent_to_the_plan_with_its_source() {
-    use mugiurushi::agent::{EvidenceRange, FindingSource, PlanFinding, PlanRequest, plan};
+    use domaid::agent::{EvidenceRange, FindingSource, PlanFinding, PlanRequest, plan};
     let f = Fixture::new("懸念の候補を試験の案へ");
     let commit = "a".repeat(40);
     let snapshots = f.directory.join("snapshots");
@@ -2052,7 +2056,7 @@ fn a_concern_candidate_is_sent_to_the_plan_with_its_source() {
         .to_string(),
     )
     .unwrap();
-    let store = mugiurushi::understanding::Store::new(snapshots.clone()).unwrap();
+    let store = domaid::understanding::Store::new(snapshots.clone()).unwrap();
     let agent = FakeAgent::start(&f.directory, vec![]);
     let config = agent.config();
     let candidate = |id: &str, source| PlanFinding {

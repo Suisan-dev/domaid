@@ -367,8 +367,8 @@ mod tests {
     struct Case(std::path::PathBuf);
     impl Case {
         fn new(name: &str) -> Self {
-            let path = std::env::temp_dir()
-                .join(format!("mugiurushi-sqlite-{}-{name}", std::process::id()));
+            let path =
+                std::env::temp_dir().join(format!("domaid-sqlite-{}-{name}", std::process::id()));
             Self(path)
         }
         fn initialize(&self) {
@@ -499,10 +499,8 @@ mod concurrent_tests {
     use super::*;
     #[test]
     fn readers_observe_one_committed_revision_during_updates() {
-        let path = std::env::temp_dir().join(format!(
-            "mugiurushi-sqlite-concurrent-{}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("domaid-sqlite-concurrent-{}", std::process::id()));
         crate::workspace::initialize(
             &path,
             crate::workspace::empty_workspace("test".into(), "合成の並行更新".into()),

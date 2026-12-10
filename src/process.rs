@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn descendants_are_stopped_after_normal_exit_and_early_drop() {
-        let temp = std::env::temp_dir().join(format!("mugiurushi-process-{}", std::process::id()));
+        let temp = std::env::temp_dir().join(format!("domaid-process-{}", std::process::id()));
         fs::create_dir_all(&temp).unwrap();
         for normal_exit in [true, false] {
             let marker = temp.join(if normal_exit { "normal" } else { "timeout" });

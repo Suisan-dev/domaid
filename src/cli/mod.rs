@@ -1,10 +1,10 @@
-use mugiurushi::error::invalid;
+use domaid::error::invalid;
 mod case;
 mod environment;
-use mugiurushi::review;
+use domaid::review;
 use std::{collections::BTreeMap, io, path::PathBuf};
 
-const HELP: &str = "mugiurushi
+const HELP: &str = "domaid
   app DATA_DIR [--port 8765] [--execution-mode local|bubblewrap]
   ai init|test [--data-dir data/app]
   api CASE_DIR --token-file NEW_FILE [--port 8765] [--repository-root DIR --execution-mode local|bubblewrap]
@@ -67,7 +67,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
         return review::serve_app(
             PathBuf::from("data/app"),
             8765,
-            mugiurushi::execution::ExecutionMode::Local,
+            domaid::execution::ExecutionMode::Local,
         );
     };
     match command.as_str() {
@@ -79,13 +79,13 @@ pub fn run(args: &[String]) -> io::Result<()> {
                 .map_or_else(|| PathBuf::from("data/app"), PathBuf::from);
             let path = data.join("ai.json");
             if args[1] == "init" {
-                mugiurushi::ai::initialize_connection(&path)?;
+                domaid::ai::initialize_connection(&path)?;
                 println!(
                     "運営者用の設定ファイルを作成しました: {}\nモデル名とAPIキーをこのファイルへ記入し、ai testで接続を確認してください。",
                     path.display()
                 );
             } else {
-                let config = mugiurushi::ai::Config::for_app(&data)?.ok_or_else(|| {
+                let config = domaid::ai::Config::for_app(&data)?.ok_or_else(|| {
                     invalid("AI未設定です。ai initで運営者用の設定ファイルを作成してください")
                 })?;
                 let result = config.test_connection()?;
@@ -95,9 +95,9 @@ pub fn run(args: &[String]) -> io::Result<()> {
         "case" => case::run(&args[1..])?,
         // 試験用のネットワークの中で、対象とDBの間の中継として動く。設定は環境変数で受け取る。
         "relay" if args.len() == 1 => {
-            let config = std::env::var(mugiurushi::relay::CONFIG_VARIABLE)
+            let config = std::env::var(domaid::relay::CONFIG_VARIABLE)
                 .map_err(|_| invalid("中継の設定がありません"))?;
-            mugiurushi::relay::serve(serde_json::from_str(&config).map_err(io::Error::other)?)?
+            domaid::relay::serve(serde_json::from_str(&config).map_err(io::Error::other)?)?
         }
         "environment" => environment::run(&args[1..])?,
         "api" if args.len() >= 2 => {
@@ -127,8 +127,8 @@ pub fn run(args: &[String]) -> io::Result<()> {
             )?;
         }
         "repo" if args.len() == 4 && args[1] == "prepare" => {
-            let recipe = mugiurushi::recording::read_json(&PathBuf::from(&args[3]))?;
-            mugiurushi::execution::prepare_repository(&PathBuf::from(&args[2]), &recipe)?;
+            let recipe = domaid::recording::read_json(&PathBuf::from(&args[3]))?;
+            domaid::execution::prepare_repository(&PathBuf::from(&args[2]), &recipe)?;
             println!(
                 "固定コミットを取得しました: {}。checkoutと対象コードの実行は行っていません。",
                 args[2]
@@ -139,9 +139,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
             let port = port(&opts)?;
             let mode = opts
                 .get("--execution-mode")
-                .map_or(Ok(mugiurushi::execution::ExecutionMode::Local), |m| {
-                    m.parse()
-                })?;
+                .map_or(Ok(domaid::execution::ExecutionMode::Local), |m| m.parse())?;
             review::serve_app(PathBuf::from(&args[1]), port, mode)?;
         }
         _ => return Err(invalid(format!("引数を確認してください\n{HELP}"))),

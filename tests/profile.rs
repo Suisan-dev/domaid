@@ -1,5 +1,5 @@
 mod support;
-use mugiurushi::{
+use domaid::{
     backup,
     model::*,
     profile::{self, Domain},

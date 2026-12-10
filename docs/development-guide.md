@@ -34,7 +34,7 @@ cargo run -- --help
 
 コンテナ1つの準備を待つ上限（`ready_timeout_ms`）は、最大1800000ミリ秒（30分）です。初回の起動でDBのスキーマを作る対象は、数分では準備できないことがあります。復旧後の待機上限（`trial.recovery.ready_timeout_ms`）は最大300000ミリ秒です。実行記録に残すログの抜粋は、標準出力と標準エラーを合わせて、対象が書いた順の最後の80行です。試行の後、基盤はコンテナ・ネットワーク・ボリュームを消します。イメージが`VOLUME`で宣言した場所にできる、設定に書いていないボリュームも消し、その名前を`containers.image_volumes`に残します。消えずに残った資源は`containers.leftovers`に記録し、試行の診断に出します。
 
-Cargoパッケージ名とバイナリ名は`mugiurushi`です。旧名称はexecution-evidence-lab、kintsugiです。
+Cargoパッケージ名とバイナリ名は`domaid`です。旧名称はmugiurushi（2026-12-10まで）、execution-evidence-lab、kintsugiです。
 
 証拠不足の判定はUnknownとして残し、画面・API・確認資料で検証未通過と示します。確認事項が空の場合や未確認・未達の条件がある場合は、「採用する」という判断の記録をサーバー側で拒否します。記録した全条件の通過も、実運用の許可や医療安全性の保証を意味しません。
 
@@ -116,6 +116,6 @@ PRではRustの検査と、合成データ・固定フィクスチャによる�
 
 画面版の操作トークンはHTMLにも含まれ、別サイトからの操作を防ぐために使います。同じ端末の別プロセスや利用者を認証する仕組みではありません。API専用モードはトークン付きHTMLを配信せず、所有者だけが読めるトークンファイルで操作します。
 
-開発ビルドはUIをチェックアウト内のファイルから配信するため、JS・CSSの変更にRustの再ビルドは不要です。配布時は`cargo build --release --locked`を使い、UIを実行ファイルへ埋め込みます。試行の`source_fingerprint`は起動した実行ファイルのSHA-256です。ソースの署名ではありません。ソースのコミットも記録する場合は、ビルド時に`MUGIURUSHI_SOURCE_REVISION`へ40桁のSHAを設定します。未設定なら`unrecorded`と記録します。
+開発ビルドはUIをチェックアウト内のファイルから配信するため、JS・CSSの変更にRustの再ビルドは不要です。配布時は`cargo build --release --locked`を使い、UIを実行ファイルへ埋め込みます。試行の`source_fingerprint`は起動した実行ファイルのSHA-256です。ソースの署名ではありません。ソースのコミットも記録する場合は、ビルド時に`DOMAID_SOURCE_REVISION`へ40桁のSHAを設定します。未設定なら`unrecorded`と記録します。
 
 HTTP受付、処理ジョブ、UI資材、事例の永続化はそれぞれ`src/review/`・`src/workspace/storage.rs`へ分けています。UIのHTTP操作と画面部品も別モジュールにしています。`npm run lint`はUI全体、`npm run typecheck`は共通HTTPモジュールを検査します。従来の画面コード全体の型移行は完了していません。

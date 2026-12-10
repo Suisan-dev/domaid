@@ -1,10 +1,10 @@
 //! 固定したコミットの検索と読み取りを、GitHubの公開リポジトリで確かめる。ネットワークを使うので、通常の試験とは分ける。
-use mugiurushi::code_tree::{CodeTree, Exclusions};
+use domaid::code_tree::{CodeTree, Exclusions};
 use std::{fs, time::Instant};
 
 fn base(name: &str) -> std::path::PathBuf {
     let base = std::env::temp_dir().join(format!(
-        "mugiurushi-code-tree-live-{name}-{}",
+        "domaid-code-tree-live-{name}-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&base);

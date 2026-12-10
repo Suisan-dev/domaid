@@ -1,4 +1,4 @@
-// レシピを1つ受け取り、事例を作って麦漆の実行器で1回実行する。対象ごとの処理は持たない。
+// レシピを1つ受け取り、事例を作ってdomaidの実行器で1回実行する。対象ごとの処理は持たない。
 // 使い方: node tools/recipe-live.mjs <レシピ> <出力先の名前> [--track | --track-only] [--command=<サービス名>=<JSONの配列>] [--limit-ms=<ミリ秒>]
 //   --track       入力した値を追跡し、入力の手順ごとに異なる値を使う。等値で書いた手書きの判定条件は一致しなくなる。
 //   --track-only  入力した値を追跡するが、値は手順ごとに変えない。手書きの判定条件もそのまま評価する。
@@ -15,7 +15,7 @@ import {spawnSync, execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {count} from './recipe-count.mjs';
 import {adopt} from './recipe-adopt.mjs';
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), bin = process.env.REVIEW_BINARY || path.join(root, 'target/debug/mugiurushi');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), bin = process.env.REVIEW_BINARY || path.join(root, 'target/debug/domaid');
 const [recipeFile, name, ...flags] = process.argv.slice(2);
 assert(recipeFile && /^[a-z0-9][a-z0-9-]{0,63}$/.test(name || ''), '使い方: node tools/recipe-live.mjs <レシピ> <出力先の名前（英小文字・数字・ハイフン）> [--track | --track-only] [--command=<サービス名>=<JSONの配列>] [--limit-ms=<ミリ秒>]');
 const output = path.join(root, 'evaluations', name);

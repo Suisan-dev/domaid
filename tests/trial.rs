@@ -1,6 +1,6 @@
 //! 試験案（判定条件・故障・基盤による保存先の読み出し）を、架空の小さな記録アプリで確かめる。
 mod support;
-use mugiurushi::{execution::*, model::*, recording::*, trial::*, workspace::*};
+use domaid::{execution::*, model::*, recording::*, trial::*, workspace::*};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -469,8 +469,8 @@ fn database_read(
     performed: bool,
     exit_code: Option<i32>,
     text: &str,
-) -> mugiurushi::browser::DatabaseRead {
-    mugiurushi::browser::DatabaseRead {
+) -> domaid::browser::DatabaseRead {
+    domaid::browser::DatabaseRead {
         id: id.into(),
         performed,
         exit_code,
@@ -537,26 +537,26 @@ fn recovery_is_only_allowed_for_faults_that_can_be_undone() {
     spec.recovery = Some(Recovery {
         ready_timeout_ms: 1000,
     });
-    assert!(mugiurushi::trial::validate(&spec, false, true, false, |_| Ok(())).is_err());
+    assert!(domaid::trial::validate(&spec, false, true, false, |_| Ok(())).is_err());
     let mut database = saved(TrialFault::DatabaseStopped, false);
     database.recovery = Some(Recovery {
         ready_timeout_ms: 0,
     });
-    assert!(mugiurushi::trial::validate(&database, false, true, true, |_| Ok(())).is_err());
+    assert!(domaid::trial::validate(&database, false, true, true, |_| Ok(())).is_err());
     database.recovery = Some(Recovery {
         ready_timeout_ms: 1000,
     });
-    assert!(mugiurushi::trial::validate(&database, false, true, true, |_| Ok(())).is_ok());
+    assert!(domaid::trial::validate(&database, false, true, true, |_| Ok(())).is_ok());
     // 復旧後の待機上限は、初回の起動を待つ上限とは別に、300秒のままにしている。
     database.recovery = Some(Recovery {
         ready_timeout_ms: 300_000,
     });
-    assert!(mugiurushi::trial::validate(&database, false, true, true, |_| Ok(())).is_ok());
+    assert!(domaid::trial::validate(&database, false, true, true, |_| Ok(())).is_ok());
     database.recovery = Some(Recovery {
         ready_timeout_ms: 300_001,
     });
     assert!(
-        mugiurushi::trial::validate(&database, false, true, true, |_| Ok(()))
+        domaid::trial::validate(&database, false, true, true, |_| Ok(()))
             .unwrap_err()
             .to_string()
             .contains("1〜300000ミリ秒")
@@ -576,9 +576,9 @@ fn recovery_is_only_allowed_for_faults_that_can_be_undone() {
 /// 最後まで読めていない場合は「含まない」を期待どおりにしない。
 #[test]
 fn container_log_checks_use_the_whole_log_and_never_pass_absence_on_a_partial_read() {
-    use mugiurushi::trial::{Observed, Outputs, evaluate};
+    use domaid::trial::{Observed, Outputs, evaluate};
     let phase = |text: &str, complete: bool| {
-        let mut phase: mugiurushi::container::ContainerPhase = serde_json::from_value(serde_json::json!({
+        let mut phase: domaid::container::ContainerPhase = serde_json::from_value(serde_json::json!({
             "engine": "合成", "network": "合成", "volumes": [], "leftovers": [],
             "database_query": null, "http": null, "detail": "",
             "services": [{"name": "app", "role": "app", "image": "合成", "digest": "", "container": "c",
@@ -606,7 +606,7 @@ fn container_log_checks_use_the_whole_log_and_never_pass_absence_on_a_partial_re
             relation: None,
         }],
     };
-    let judge = |phase: &mugiurushi::container::ContainerPhase, expect: Expectation| {
+    let judge = |phase: &domaid::container::ContainerPhase, expect: Expectation| {
         let out = Outputs {
             exit_code: None,
             completed: true,
@@ -673,7 +673,7 @@ fn container_log_checks_use_the_whole_log_and_never_pass_absence_on_a_partial_re
     browser.steps[0].phase = "action".into();
     assert_eq!(judge(&acted, Expectation::NotContains), Observed::Pass);
     // 記録から読み直した場合（全文は残さない）も、「含まない」を期待どおりにはしない。
-    let reloaded: mugiurushi::container::ContainerPhase =
+    let reloaded: domaid::container::ContainerPhase =
         serde_json::from_str(&serde_json::to_string(&clean).unwrap()).unwrap();
     assert!(reloaded.services[0].log_text.is_empty() && !reloaded.services[0].log_complete);
     assert_eq!(

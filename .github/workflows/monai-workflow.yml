@@ -9,7 +9,7 @@ concurrency:
 permissions:
   contents: read
 env:
-  MUGIURUSHI_SOURCE_REVISION: ${{ github.sha }}
+  DOMAID_SOURCE_REVISION: ${{ github.sha }}
 jobs:
   monai:
     runs-on: ubuntu-latest

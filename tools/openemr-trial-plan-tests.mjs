@@ -95,7 +95,7 @@ test('environment must be ready and match source, URL and tested image', () => {
 });
 
 test('JSON case input and CLI preserve evidence and never overwrite output', t => {
-  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'mugiurushi-trial-plan-'));
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'domaid-trial-plan-'));
   t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
   const {input,workspace}=fixtures();
   const casePath=path.join(directory,'workspace.json');fs.writeFileSync(casePath,JSON.stringify(workspace));
@@ -109,9 +109,9 @@ test('JSON case input and CLI preserve evidence and never overwrite output', t =
 });
 
 test('directory input reads new and migrated SQLite cases through the Rust CLI', t => {
-  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'mugiurushi-trial-plan-store-'));
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'domaid-trial-plan-store-'));
   t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
-  const binary=process.env.REVIEW_BINARY||path.join(root,'target/debug/mugiurushi');
+  const binary=process.env.REVIEW_BINARY||path.join(root,'target/debug/domaid');
   const cli=(...args)=>{const r=spawnSync(binary,args,{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout);};
   const casePath=path.join(directory,'case');
   cli('case','init',casePath,'--template','general','--id','test','--title','合成の保存試験','--actor','合成','--reason','初期化');

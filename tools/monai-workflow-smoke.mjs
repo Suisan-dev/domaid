@@ -4,7 +4,7 @@ import path from 'node:path';
 import {spawnSync,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 
-const root=path.resolve(import.meta.dirname,'..'),bin=process.env.REVIEW_BINARY||path.join(root,'target/debug/mugiurushi');
+const root=path.resolve(import.meta.dirname,'..'),bin=process.env.REVIEW_BINARY||path.join(root,'target/debug/domaid');
 const original=path.join(root,'examples/monai-workflow/recipe.json'),recipe=JSON.parse(fs.readFileSync(original));
 const repository=path.join(root,'evaluations/ci-environments/monai-cpu/repository');
 const output=path.join(root,'evaluations/ci-monai-workflow');fs.mkdirSync(output);

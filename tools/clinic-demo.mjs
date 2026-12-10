@@ -16,7 +16,7 @@ import { chromium } from 'playwright';
 import { checkIdOf } from '../ui/flow-record.js';
 
 const root = resolve(import.meta.dirname, '..');
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 const agentDir = process.env.MUGIURUSHI_AI_DIR;
 assert(agentDir, 'MUGIURUSHI_AI_DIR（mugiurushi-ai のチェックアウト）を指定してください');
 assert(process.env.MUGIURUSHI_AI_MODEL, 'MUGIURUSHI_AI_MODEL を指定してください');
@@ -55,7 +55,7 @@ try {
   record.commit = commit;
   stage('架空の診療所アプリのリポジトリを手元に作った', { commit });
 
-  // 2. 実際の mugiurushi-ai と、mugiurushi の画面版（local方式で実行）を起動する。
+  // 2. 実際の mugiurushi-ai と、domaid の画面版（local方式で実行）を起動する。
   const token = randomBytes(24).toString('hex'), tokenFile = join(temp, 'agent-token');
   await writeFile(tokenFile, token, { mode: 0o600 });
   const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -66,8 +66,8 @@ try {
   const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
   const app = spawn(binary, ['app', data, '--port', '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
-  const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi');
-  stage('mugiurushi-ai と mugiurushi を起動した', { agent_commit: record.agent_commit });
+  const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  stage('mugiurushi-ai と domaid を起動した', { agent_commit: record.agent_commit });
 
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 }); page.setDefaultTimeout(30000);

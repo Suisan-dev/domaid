@@ -1,7 +1,7 @@
 //! ダイジェスト付きの公式イメージで、試験専用コンテナの起動・HTTP操作・故障・掃除を確かめる。
 //! Dockerのエンジンがない環境では省略し、成功とは書かない。
 mod support;
-use mugiurushi::{container::*, execution::*, model::*, recording::*, trial::*, workspace::*};
+use domaid::{container::*, execution::*, model::*, recording::*, trial::*, workspace::*};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -935,7 +935,7 @@ fn browser_observes_nginx_and_preserves_screenshots() {
         report.screens_note
     );
     let browser_directory = result.directory.join("browser");
-    let screens = mugiurushi::screen::load(&browser_directory)
+    let screens = domaid::screen::load(&browser_directory)
         .unwrap()
         .expect("画面の記録");
     assert_eq!(screens.run_id, report.run_id);
@@ -948,11 +948,7 @@ fn browser_observes_nginx_and_preserves_screenshots() {
     assert_eq!(first.path, "/");
     assert_eq!(first.document.as_ref().map(|d| d.status), Some(200));
     // 操作器が書いた検査前のファイルは残さない。
-    assert!(
-        !browser_directory
-            .join(mugiurushi::screen::RAW_FILE)
-            .exists()
-    );
+    assert!(!browser_directory.join(domaid::screen::RAW_FILE).exists());
 }
 
 #[test]
@@ -1011,37 +1007,35 @@ fn openemr_browser_registers_patient_and_reads_back_visit() {
         let trace: ExecutionTrace = read_json(&result.directory.join("execution.json")).unwrap();
         // 実際の正常・DB停止の記録を、同じ固定版の構成へ対応づける。
         let case = Path::new("evaluations/ci-openemr").join(label).join("case");
-        let mut w = mugiurushi::workspace::empty_workspace(
-            "openemr".into(),
-            "OpenEMRの構成と実試験".into(),
-        );
+        let mut w =
+            domaid::workspace::empty_workspace("openemr".into(), "OpenEMRの構成と実試験".into());
         w.architecture_models.push(
             serde_json::from_str(include_str!(
                 "../examples/openemr-browser/architecture.json"
             ))
             .unwrap(),
         );
-        w.checks.push(mugiurushi::workspace::Check {
+        w.checks.push(domaid::workspace::Check {
             id: "openemr".into(),
             version: 1,
             text: result.manifest.condition.text.clone(),
             origin: result.manifest.condition.origin.clone(),
             source: Some(original.source.clone()),
             observation: Some(original.criterion.clone()),
-            rule: mugiurushi::workspace::Rule::ObservedAssertion,
+            rule: domaid::workspace::Rule::ObservedAssertion,
             dependencies: vec!["execution-openemr".into()],
             questions: vec![],
             aspects: vec![],
             link_settings: vec![],
         });
-        mugiurushi::workspace::initialize(&case, w, "CI", "実試験と構成の対応づけ").unwrap();
-        let mut w = mugiurushi::workspace::change(
+        domaid::workspace::initialize(&case, w, "CI", "実試験と構成の対応づけ").unwrap();
+        let mut w = domaid::workspace::change(
             &case,
-            mugiurushi::workspace::ChangeRequest {
+            domaid::workspace::ChangeRequest {
                 expected_revision: 1,
                 actor: "CI".into(),
                 reason: "実際の試行を取り込む".into(),
-                action: mugiurushi::workspace::Change::Import {
+                action: domaid::workspace::Change::Import {
                     check_id: "openemr".into(),
                     run_directory: result.directory.to_string_lossy().into_owned(),
                     use_run_context: true,
@@ -1057,19 +1051,19 @@ fn openemr_browser_registers_patient_and_reads_back_visit() {
                 CheckMethod::DatabaseRows => "db",
                 _ => unreachable!(),
             };
-            w = mugiurushi::workspace::change(
+            w = domaid::workspace::change(
                 &case,
-                mugiurushi::workspace::ChangeRequest {
+                domaid::workspace::ChangeRequest {
                     expected_revision: w.revision,
                     actor: "CI".into(),
                     reason: "観測条件を構成要素へ対応づける".into(),
-                    action: mugiurushi::workspace::Change::AddArchitectureLink {
-                        link: mugiurushi::architecture::Link {
+                    action: domaid::workspace::Change::AddArchitectureLink {
+                        link: domaid::architecture::Link {
                             id: check.id.clone(),
                             model_id: "openemr-trial".into(),
                             model_version: 1,
                             object_id: object.into(),
-                            target: mugiurushi::architecture::Target::Evidence {
+                            target: domaid::architecture::Target::Evidence {
                                 evidence_id: w.evidence[0].id.clone(),
                                 observation_id: check.id.clone(),
                             },
@@ -1080,7 +1074,7 @@ fn openemr_browser_registers_patient_and_reads_back_visit() {
             .unwrap()
             .workspace;
         }
-        let links = mugiurushi::architecture::links(&w);
+        let links = domaid::architecture::links(&w);
         assert_eq!(
             links.len(),
             trace.recipe.trial.as_ref().unwrap().checks.len()
@@ -1094,7 +1088,7 @@ fn openemr_browser_registers_patient_and_reads_back_visit() {
                     .all(|l| l.observed == Some(Observed::NotObserved))
             );
         }
-        mugiurushi::backup::validate(&mugiurushi::backup::snapshot(&case).unwrap()).unwrap();
+        domaid::backup::validate(&domaid::backup::snapshot(&case).unwrap()).unwrap();
         let phase = trace.containers.as_ref().unwrap();
         let browser = phase.browser.as_ref().expect("ブラウザ記録");
         println!("{}",serde_json::to_string(&serde_json::json!({"condition":label,"directory":result.directory,"browser":browser,"database_reads":phase.database_reads,"results":trace.trial.as_ref().unwrap().results,"containers":phase.services.iter().map(|s|(&s.name,s.ready,&s.detail)).collect::<Vec<_>>()})).unwrap());
@@ -1199,7 +1193,7 @@ fn container_log_checks_include_the_targets_standard_error() {
 const POSTGRES: &str =
     "postgres:17-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac";
 
-fn postgres(engine: mugiurushi::database::DatabaseEngine) -> ContainerSpec {
+fn postgres(engine: domaid::database::DatabaseEngine) -> ContainerSpec {
     let mut env = std::collections::BTreeMap::new();
     env.insert("POSTGRES_USER".into(), "clinic".into());
     env.insert("POSTGRES_PASSWORD".into(), "eel-pg-trial".into());
@@ -1267,11 +1261,8 @@ fn psql(container: &str, sql: &str) {
     );
 }
 
-fn visit_probe(
-    match_column: &str,
-    match_value: Option<&str>,
-) -> mugiurushi::browser::DatabaseProbe {
-    mugiurushi::browser::DatabaseProbe {
+fn visit_probe(match_column: &str, match_value: Option<&str>) -> domaid::browser::DatabaseProbe {
+    domaid::browser::DatabaseProbe {
         id: "visit".into(),
         service: "db".into(),
         database: "records".into(),
@@ -1288,7 +1279,7 @@ fn visit_probe(
 #[test]
 #[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
 fn postgres_rows_are_read_when_the_engine_is_declared() {
-    use mugiurushi::database::DatabaseEngine;
+    use domaid::database::DatabaseEngine;
     if !docker_available() {
         return;
     }
@@ -1323,19 +1314,19 @@ fn postgres_rows_are_read_when_the_engine_is_declared() {
         &container,
         "CREATE TABLE contact (patient integer, name text); INSERT INTO contact VALUES (7, ''), (8, 'other')",
     );
-    let contact = mugiurushi::browser::DatabaseProbe {
+    let contact = domaid::browser::DatabaseProbe {
         id: "contact".into(),
         table: "contact".into(),
         match_column: "patient".into(),
         columns: vec!["patient".into(), "name".into()],
-        match_from: Some(mugiurushi::browser::MatchFrom {
+        match_from: Some(domaid::browser::MatchFrom {
             read: "visit".into(),
             column: 1,
         }),
         ..visit_probe("patient", None)
     };
     let reads =
-        mugiurushi::browser::read_all([&visit_probe("reason", None), &contact], value, |q, v| {
+        domaid::browser::read_all([&visit_probe("reason", None), &contact], value, |q, v| {
             session.read_database(q, v)
         });
     assert_eq!(reads[1].exit_code, Some(0), "{}", reads[1].detail);
@@ -1384,7 +1375,7 @@ fn postgres_rows_are_read_when_the_engine_is_declared() {
 #[test]
 #[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
 fn a_postgres_container_without_the_engine_setting_is_not_read_as_zero_rows() {
-    use mugiurushi::database::DatabaseEngine;
+    use domaid::database::DatabaseEngine;
     if !docker_available() {
         return;
     }
@@ -1420,8 +1411,8 @@ fn a_postgres_container_without_the_engine_setting_is_not_read_as_zero_rows() {
     assert_eq!(session.cleanup().unwrap(), Vec::<String>::new());
 }
 
-fn tracked(slot: &str, value: &str) -> mugiurushi::tracking::TrackedValue {
-    mugiurushi::tracking::TrackedValue {
+fn tracked(slot: &str, value: &str) -> domaid::tracking::TrackedValue {
+    domaid::tracking::TrackedValue {
         slot: slot.into(),
         value: value.into(),
         step: None,
@@ -1430,7 +1421,7 @@ fn tracked(slot: &str, value: &str) -> mugiurushi::tracking::TrackedValue {
 }
 
 /// 探索の結果を、表・列・値の出所・含む行の数・等しい行の数の組にする。
-fn found(scan: &mugiurushi::tracking::DatabaseScan) -> Vec<(String, String, String, u64, u64)> {
+fn found(scan: &domaid::tracking::DatabaseScan) -> Vec<(String, String, String, u64, u64)> {
     let mut hits: Vec<_> = scan
         .hits
         .iter()
@@ -1451,7 +1442,7 @@ fn found(scan: &mugiurushi::tracking::DatabaseScan) -> Vec<(String, String, Stri
 #[test]
 #[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
 fn postgres_scan_finds_where_a_value_went_without_being_told_the_schema() {
-    use mugiurushi::database::DatabaseEngine;
+    use domaid::database::DatabaseEngine;
     if !docker_available() {
         return;
     }
@@ -1504,10 +1495,7 @@ fn postgres_scan_finds_where_a_value_went_without_being_told_the_schema() {
             ("visit".into(), "reason".into(), "test_value".into(), 1, 1),
         ]
     );
-    assert_eq!(
-        mugiurushi::tracking::new_hits(Some(&before), &after).len(),
-        5
-    );
+    assert_eq!(domaid::tracking::new_hits(Some(&before), &after).len(), 5);
     // DBを止めた後は探索を実行できず、値がなかったとは記録しない。
     assert!(session.stop_database().unwrap());
     let stopped = session.scan_database(&values);
@@ -1667,7 +1655,7 @@ fn scan_stops_in_time(
     hold_lock: &mut dyn FnMut() -> std::process::Child,
     leftover: &dyn Fn() -> String,
 ) {
-    use mugiurushi::tracking::ScanStop;
+    use domaid::tracking::ScanStop;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
     let values = [tracked("test_value", "EEL-TEST-SCAN-9")];
@@ -1684,7 +1672,7 @@ fn scan_stops_in_time(
             "{scene}: 探索の照会がDBに残っている"
         );
     };
-    let partial = |scene: &str, scan: &mugiurushi::tracking::DatabaseScan, blocked: &str| {
+    let partial = |scene: &str, scan: &domaid::tracking::DatabaseScan, blocked: &str| {
         assert!(scan.truncated, "{scene}: {}", scan.detail);
         assert!(!scan.examined(schema, blocked), "{scene}: {}", scan.detail);
         assert!(!scan.examined(schema, "z_last"), "{scene}: {}", scan.detail);
@@ -1713,11 +1701,11 @@ fn scan_stops_in_time(
     nothing_left("遅い照会");
     // 途中で止めた探索を操作の前の探索として使うと、調べていない表での出現は、新しい出現として扱われない。
     let mut later = slow.clone();
-    later.hits.push(mugiurushi::tracking::ScanHit {
+    later.hits.push(domaid::tracking::ScanHit {
         table: "z_last".into(),
         ..slow.hits[0].clone()
     });
-    let added = mugiurushi::tracking::new_hits(Some(&slow), &later);
+    let added = domaid::tracking::new_hits(Some(&slow), &later);
     assert_eq!(added.len(), 1);
     assert!(added[0].baseline_unknown && added[0].table == "z_last");
 
@@ -1817,7 +1805,7 @@ fn mariadb_scan_returns_within_its_budget_and_leaves_no_query_behind() {
 #[test]
 #[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
 fn postgres_scan_returns_within_its_budget_and_leaves_no_query_behind() {
-    use mugiurushi::database::DatabaseEngine;
+    use domaid::database::DatabaseEngine;
     if !docker_available() {
         return;
     }
@@ -1872,18 +1860,17 @@ fn postgres_scan_returns_within_its_budget_and_leaves_no_query_behind() {
             .expect("docker exec")
     };
     let leftover = || {
-        let output = client(
-            "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'mugiurushi-scan'",
-        )
-        .output()
-        .expect("docker exec");
+        let output =
+            client("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'domaid-scan'")
+                .output()
+                .expect("docker exec");
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
     scan_stops_in_time(&session, &container, "public", &mut hold, &leftover);
     assert_eq!(session.cleanup().unwrap(), Vec::<String>::new());
 }
 
-fn mariadb_with_relay(cut: Option<mugiurushi::relay::CutPoint>) -> ContainerSpec {
+fn mariadb_with_relay(cut: Option<domaid::relay::CutPoint>) -> ContainerSpec {
     let mut env = std::collections::BTreeMap::new();
     env.insert("MYSQL_ROOT_PASSWORD".into(), "eel-root-trial".into());
     ContainerSpec {
@@ -1915,7 +1902,7 @@ fn mariadb_with_relay(cut: Option<mugiurushi::relay::CutPoint>) -> ContainerSpec
         egress: Egress::Blocked,
         relay: Some(RelaySetting {
             service: "db".into(),
-            protocol: mugiurushi::relay::Protocol::Mysql,
+            protocol: domaid::relay::Protocol::Mysql,
             cut,
         }),
     }
@@ -1942,18 +1929,18 @@ fn maria(container: &str, through_relay: bool, statement: &str) -> std::process:
 fn use_built_binary_as_relay() {
     // 試験の実行ファイルではなく、ビルドした基盤の実行ファイルを中継として動かす。
     // SAFETY: この試験ファイルの中で、同じ値を設定するだけである。
-    unsafe { std::env::set_var("EEL_RELAY_BINARY", env!("CARGO_BIN_EXE_mugiurushi")) };
+    unsafe { std::env::set_var("EEL_RELAY_BINARY", env!("CARGO_BIN_EXE_domaid")) };
 }
 
 #[test]
 #[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
 fn relay_records_what_the_target_sent_to_the_database() {
-    use mugiurushi::relay::StatementClass;
+    use domaid::relay::StatementClass;
     if !docker_available() {
         return;
     }
     use_built_binary_as_relay();
-    let values = vec![mugiurushi::relay::Tracked {
+    let values = vec![domaid::relay::Tracked {
         slot: "note".into(),
         value: "EEL-TEST-RELAY-1".into(),
     }];
@@ -2056,7 +2043,7 @@ fn relay_records_what_the_target_sent_to_the_database() {
     assert_eq!((inserts[0].occurrence, inserts[1].occurrence), (1, 2));
     assert_eq!(
         inserts[0].shape,
-        mugiurushi::relay::shape("INSERT INTO clinic.visit (note) VALUES ('anything')")
+        domaid::relay::shape("INSERT INTO clinic.visit (note) VALUES ('anything')")
     );
     // SQLの本文と値は、記録に残らない。
     let text = serde_json::to_string(&phase.statements).unwrap();
@@ -2081,13 +2068,13 @@ fn relay_records_what_the_target_sent_to_the_database() {
 #[test]
 #[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
 fn relay_cuts_at_the_chosen_point_and_the_database_state_depends_on_the_point() {
-    use mugiurushi::relay::{CutPhase, CutPoint};
+    use domaid::relay::{CutPhase, CutPoint};
     if !docker_available() {
         return;
     }
     use_built_binary_as_relay();
     let insert = "INSERT INTO clinic.visit (note) VALUES ('cut-here')";
-    let shape = mugiurushi::relay::shape(insert);
+    let shape = domaid::relay::shape(insert);
     // 時点ごとに、対象から見た結果と、DBに残った行の数を確かめる。
     for (label, phase, client_succeeds, rows) in [
         // DBへ送る前に切る。対象は失敗を受け取り、DBには残らない。

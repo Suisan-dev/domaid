@@ -1,9 +1,9 @@
 // 実際の mugiurushi-ai とモデルで、コードをたどって出た懸念から試験の案を作り、結果を記録する（#230）。
 // 往復の調べはたどり直さず、tools/investigate-live.mjs が書いた結果（test-results/investigate-live-<番号>.json）を使う。
-// 画面と同じく、確かめ方が「麦漆で動かす」の懸念を、要求の文「その懸念が起きていないこと」の候補にし、根拠の行を添える。
+// 画面と同じく、確かめ方が「domaidで動かす」の懸念を、要求の文「その懸念が起きていないこと」の候補にし、根拠の行を添える。
 // 送る前に、人が送る内容を確かめる。1回目は、送る内容の要約とSHA-256を示すだけで、何も送らずに終わる。
 // 内容を確かめた人が、そのSHA-256を EEL_APPROVED_PLAN に入れて実行し直したときだけ送る。
-// 必要なもの: 対象のコミットを含むgitのリポジトリ（EEL_SOURCE_GIT。根拠のファイルを読んで麦漆の読取記録を作る）、
+// 必要なもの: 対象のコミットを含むgitのリポジトリ（EEL_SOURCE_GIT。根拠のファイルを読んでdomaidの読取記録を作る）、
 // mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR）と uv、モデル名（MUGIURUSHI_AI_MODEL）と認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）。
 // 送るのは公開リポジトリのコードの根拠の行と懸念だけで、実患者の情報・認証情報・ログは送らない。
 import assert from 'node:assert/strict';
@@ -26,8 +26,8 @@ assert(input, 'tools/investigate-live.mjs が書いた結果のファイルを�
 const saved = JSON.parse(await readFile(input, 'utf8'));
 const { repository, commit, summary } = saved.scope;
 const concerns = (saved.result?.concerns || []).filter(c => c.check?.by === 'run');
-assert(concerns.length, '確かめ方が「麦漆で動かす」の懸念がありません');
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+assert(concerns.length, '確かめ方が「domaidで動かす」の懸念がありません');
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 const out = join(root, 'test-results');
 await mkdir(out, { recursive: true });
 
@@ -42,7 +42,7 @@ const waitFor = (child, pattern, label) => new Promise((ok, no) => {
 const temp = await mkdtemp(join(tmpdir(), 'eel-concern-plan-live-'));
 const children = [];
 try {
-  // 麦漆の読取記録を、根拠のファイルだけで作る（この環境ではGitHubのAPIで大きなリポジトリを読めないため）。
+  // domaidの読取記録を、根拠のファイルだけで作る（この環境ではGitHubのAPIで大きなリポジトリを読めないため）。
   const paths = [...new Set(concerns.flatMap(c => c.evidence.map(e => e.path)))];
   const files = Object.fromEntries(paths.map(p => [p, execFileSync('git', ['-C', sourceGit, 'show', `${commit}:${p}`], { encoding: 'utf8', maxBuffer: 16 << 20 })]));
   const data = join(temp, 'app');
@@ -58,7 +58,7 @@ try {
   const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
   const app = spawn(binary, ['app', data, '--port', '0'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
-  const [, url] = await waitFor(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, '麦漆');
+  const [, url] = await waitFor(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
   const review = /name="review-token" content="([^"]+)"/.exec(await (await fetch(url + '/flow')).text())?.[1];
   assert(review, '操作のトークンを画面から読めない');
   const headers = { 'X-Review-Token': review, 'Content-Type': 'application/json' };

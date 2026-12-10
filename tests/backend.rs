@@ -1,4 +1,4 @@
-use mugiurushi::{
+use domaid::{
     backup,
     comparison::{self, CompareRequest},
     execution::{Criterion, ObservationOutcome},
@@ -16,7 +16,7 @@ impl Drop for Case {
 }
 fn case() -> Case {
     let (dir, _) =
-        mugiurushi::recording::new_run_directory(&std::env::temp_dir().join("eel-backend-tests"))
+        domaid::recording::new_run_directory(&std::env::temp_dir().join("eel-backend-tests"))
             .unwrap();
     let dir = dir.join("case");
     initialize(
@@ -157,7 +157,7 @@ fn reported_import_rejects_foreign_ids_stale_conditions_and_duplicates_without_m
     let w = load(&c.0).unwrap();
     let mut t = trace("foreign", &[ObservationOutcome::Pass]);
     t.observations[0].correlation.attempt_id = "other".into();
-    assert!(mugiurushi::reported::validate(&t).is_err());
+    assert!(domaid::reported::validate(&t).is_err());
     let cond = Condition {
         id: w.checks[0].id.clone(),
         version: w.checks[0].version - 1,

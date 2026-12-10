@@ -16,7 +16,7 @@ if [[ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] &&
   [[ -x "$browser_path" && "$browser_path" =~ ^/[a-zA-Z0-9_./-]+$ ]]
   command -v apparmor_parser >/dev/null
   umask 077
-  profile_file="$RUNNER_TEMP/mugiurushi-chromium.apparmor"
-  printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile mugiurushi-chromium "%s" flags=(unconfined) {\n  userns,\n}\n' "$browser_path" > "$profile_file"
+  profile_file="$RUNNER_TEMP/domaid-chromium.apparmor"
+  printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile domaid-chromium "%s" flags=(unconfined) {\n  userns,\n}\n' "$browser_path" > "$profile_file"
   sudo apparmor_parser -r "$profile_file"
 fi

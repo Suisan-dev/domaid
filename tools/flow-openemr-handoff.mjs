@@ -1,7 +1,7 @@
 // 新しい流れ（/flow）から、既存の同梱OpenEMR試験（examples/openemr-browser の固定レシピ）へ受け渡す試験。
 // 照合 → 試験の案 → 了承して確認項目に登録 → 設定画面で同梱の試験を人が選ぶ → 照合の候補を判定条件に人が対応づける →
 // 実行（通常は実行直前で止める合成試験。--live では実OpenEMRを起動する）→ /flow の結果。
-// AIエージェントは偽物のHTTPサーバー（応答は麦漆のサーバーが検査する）。新しい架空アプリの試験ではない。
+// AIエージェントは偽物のHTTPサーバー（応答はdomaidのサーバーが検査する）。新しい架空アプリの試験ではない。
 // 後半は、/flow を別のコミットで開いてから同梱の試験（固定した版）を選ぶと、結果を照合したコミットの結果として数えないことを確かめる。
 // --live の前提：Docker、レシピの固定したイメージ、Chromium 151.0.7922.34（EEL_BROWSER_EXECUTABLE）、
 // 試験用アカウントのファイル（EEL_BROWSER_SECRETS_FILE）。実行器はChromiumのOSサンドボックスを使うため root でない利用者で動かす。
@@ -50,7 +50,7 @@ await new Promise(ok => agent.once('listening', ok));
 // 同梱の試験の一覧は、運営者が EEL_RECIPE_DIR で指定したディレクトリから読む。指定しないと一覧は空になる。
 const env = { ...process.env, EEL_AGENT_URL: `http://127.0.0.1:${agent.address().port}`, EEL_AGENT_TOKEN_FILE: tokenFile, EEL_RECIPE_DIR: join(root, 'examples') };
 if (!live) { const secrets = join(temp, 'secrets.json'); await writeFile(secrets, JSON.stringify({ username: 'eel-operator', password: 'eel-pass-trial' }), { mode: 0o600 }); env.EEL_BROWSER_SECRETS_FILE = secrets; }
-const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi'), ['app', data, '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env });
+const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/domaid'), ['app', data, '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env });
 let browser;
 try {
   const url = await new Promise((ok, no) => {

@@ -90,7 +90,7 @@ def prepare(directory, before_path, after_path, allow_identical=False):
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     credentials = {"username": "trial-operator", "password": secrets.token_hex(16)}
     root_password, db_password = secrets.token_hex(16), secrets.token_hex(16)
-    project = "mugiurushi-trial-" + secrets.token_hex(6)
+    project = "domaid-trial-" + secrets.token_hex(6)
     compose = {"services": {}, "volumes": {}, "networks": {}}
     variants = []
     for label, (value, digest) in zip(["a", "b"], inputs):
@@ -144,7 +144,7 @@ def prepare(directory, before_path, after_path, allow_identical=False):
 
 def load(directory):
     manifest = json.loads((directory / "trial.json").read_text())
-    if not re.fullmatch(r"mugiurushi-trial-[0-9a-f]{12}", manifest["project"]):
+    if not re.fullmatch(r"domaid-trial-[0-9a-f]{12}", manifest["project"]):
         raise ValueError("試用プロジェクト名が不正です")
     actual = hashlib.sha256((directory / "compose.json").read_bytes()).hexdigest()
     if actual != manifest["compose_sha256"]:

@@ -3,7 +3,7 @@
 //! 確認項目・試験・判定は今までどおり使える。AIの出力は人が採用するまで下書きで、判定には使わない。
 //! 送る内容はサーバーが事例から組み立て、まず送らずに内容と SHA-256 を返す（確認）。人が内容を見て、架空のデータ
 //! だけであることを確かめたうえで、同じ SHA-256 を添えて送る。組み立て直した内容が確認したものと違えば送らない。
-//! 確認項目や自由記入欄に何が書かれているかは麦漆には判断できないため、送ってよいかは人が確かめる。
+//! 確認項目や自由記入欄に何が書かれているかはdomaidには判断できないため、送ってよいかは人が確かめる。
 use crate::coverage::ObservationKind;
 use crate::error::invalid;
 use crate::workspace::{self, Workspace};
@@ -212,7 +212,7 @@ fn preview_or_check(
             "payload": payload,
             "payload_sha256": sha,
             "bytes": bytes.len(),
-            "note": "これがそのまま送られる内容です。実患者の情報・認証情報・生のログが含まれていないことを確かめてください。麦漆は内容の安全性を判断しません。初回の接続とデモは架空のデータの事例だけで行います。",
+            "note": "これがそのまま送られる内容です。実患者の情報・認証情報・生のログが含まれていないことを確かめてください。domaidは内容の安全性を判断しません。初回の接続とデモは架空のデータの事例だけで行います。",
         })));
     };
     if !confirm.synthetic_only {
@@ -260,7 +260,7 @@ pub fn propose(
     }
     // 対象のリポジトリ・コミット・パスは案に必要ないため送らない。
     let system =
-        "麦漆の確認項目から試験の範囲を決める。対象システムの説明・コード・実行記録は送らない";
+        "domaidの確認項目から試験の範囲を決める。対象システムの説明・コード・実行記録は送らない";
     let messages: Vec<Value> = if extra.trim().is_empty() {
         vec![]
     } else {
@@ -284,7 +284,7 @@ pub fn propose(
         .ok_or_else(|| invalid("AIエージェントの案の形が不正です"))?
     {
         let aspect = &item["aspect"];
-        // 判定条件への対応づけは人が麦漆で選ぶ。AIの案に含まれていれば受け取らない。
+        // 判定条件への対応づけは人がdomaidで選ぶ。AIの案に含まれていれば受け取らない。
         if aspect["trial_checks"]
             .as_array()
             .is_none_or(|l| !l.is_empty())
@@ -293,7 +293,7 @@ pub fn propose(
         }
         let observation: Option<ObservationKind> =
             serde_json::from_value(aspect["observation"].clone())
-                .map_err(|_| invalid("麦漆にない観測の種類を含むAIの案は受け取りません"))?;
+                .map_err(|_| invalid("domaidにない観測の種類を含むAIの案は受け取りません"))?;
         let text = aspect["text"]
             .as_str()
             .unwrap_or_default()
@@ -355,7 +355,7 @@ pub struct ExplainRequest {
 }
 
 /// 結果の説明。確認項目の文（Check）と、判定・部分ごとの状態（CheckView）をサーバーが組み合わせて送る。
-/// 返す判定・状態は麦漆の値で、AIの文は explanation だけ。
+/// 返す判定・状態はdomaidの値で、AIの文は explanation だけ。
 pub fn explain(
     config: Option<&Config>,
     workspace: Workspace,
@@ -408,7 +408,7 @@ pub fn explain(
         explained.push(json!({
             "id": aspect.id,
             "text": aspect.text,
-            // 状態は麦漆の値。AIの応答に状態があっても使わない。
+            // 状態はdomaidの値。AIの応答に状態があっても使わない。
             "status": aspect.status,
             "status_label": aspect.status_label,
             "detail": aspect.detail,
@@ -417,7 +417,7 @@ pub fn explain(
     }
     if written.len() != explained.len() {
         return Err(invalid(
-            "麦漆の結果にない部分の説明を含む応答は受け取りません",
+            "domaidの結果にない部分の説明を含む応答は受け取りません",
         ));
     }
     Ok(json!({
@@ -430,7 +430,7 @@ pub fn explain(
         "aspects": explained,
         "next_steps": strings(&answer["next_steps"]),
         "model_call": answer["model_call"],
-        "note": "判定と部分ごとの状態は麦漆の結果です。説明の文はAIによるもので、追加の確認ではありません。",
+        "note": "判定と部分ごとの状態はdomaidの結果です。説明の文はAIによるもので、追加の確認ではありません。",
     }))
 }
 
@@ -463,7 +463,7 @@ pub fn scan(config: Option<&Config>, request: ScanRequest) -> io::Result<Value> 
     scan_result(&answer, &std::collections::BTreeSet::new())
 }
 
-/// 照合の応答を確かめて、麦漆の観測の種類の一覧で試験できるかを付け直す。
+/// 照合の応答を確かめて、domaidの観測の種類の一覧で試験できるかを付け直す。
 fn scan_result(
     answer: &Value,
     sent_screens: &std::collections::BTreeSet<String>,
@@ -492,7 +492,7 @@ fn scan_result(
             ));
         }
         let method = item["verification"]["method"].as_str().unwrap_or_default();
-        // 麦漆の試験で確かめられるかは、麦漆の観測の種類の一覧で決める。AIの応答の値は使わない。
+        // domaidの試験で確かめられるかは、domaidの観測の種類の一覧で決める。AIの応答の値は使わない。
         let kind: Option<ObservationKind> = serde_json::from_value(json!(method)).ok();
         let (support, method_label) = match kind {
             Some(k) => (Some(k.support()), k.label().to_owned()),
@@ -667,7 +667,7 @@ fn basis_of(
         .collect())
 }
 
-/// 利用者が選んだファイルを、固定コミットの読取記録から読んで抜粋にする。読むのは麦漆に保存した記録だけ。
+/// 利用者が選んだファイルを、固定コミットの読取記録から読んで抜粋にする。読むのはdomaidに保存した記録だけ。
 /// 抜粋を、切ったことを示す注記を含めて MAX_FILE_CHARS 文字以内にする（AIエージェントの抜粋の上限と同じ）。
 /// 注記を足した後で上限を超えると、AIエージェントが要求ごと受け付けない。
 fn clip_excerpt(text: &str) -> (String, String) {
@@ -884,13 +884,13 @@ pub struct PlanRequest {
     /// ファイル丸ごとではなく根拠の行だけを添えるので、照合で読むファイルの上限と取り合わない。
     #[serde(default)]
     pub evidence: Vec<EvidenceRange>,
-    /// 試験の設定（起動のしかた・判定の条件）も求めるか。麦漆が読み取ったコードから動かせると判定した場合だけ求める
+    /// 試験の設定（起動のしかた・判定の条件）も求めるか。domaidが読み取ったコードから動かせると判定した場合だけ求める
     /// （`src/runnable.rs`）。画面の申告だけで動かせることにはしない。
     #[serde(default)]
     pub run: bool,
 }
 
-/// 試験の設定で使える観測の方法。コマンドとして起動して終了を待つ試験で、麦漆が判定できるものだけ。
+/// 試験の設定で使える観測の方法。コマンドとして起動して終了を待つ試験で、domaidが判定できるものだけ。
 const TRIAL_METHODS: &[&str] = &[
     "exit_code",
     "stdout",
@@ -1068,7 +1068,7 @@ fn trial_of(t: &Value, finding_ids: &[String], entrypoints: &[String]) -> Result
             Err(invalid("作業ディレクトリの中の相対パスにしてください"))
         }
     })
-    .map_err(|e| format!("麦漆が実行できない設定です: {e}"))?;
+    .map_err(|e| format!("domaidが実行できない設定です: {e}"))?;
     Ok(
         json!({"entrypoint": entrypoint, "args": arguments, "storage": storage, "readback": readback, "checks": checks, "links": links}),
     )
@@ -1175,7 +1175,7 @@ fn evidence_excerpts(
     Ok(out)
 }
 
-/// 試験の案。人が了承するまで実行されない。観測の種類は麦漆で判定に使える種類だけを受け取る。
+/// 試験の案。人が了承するまで実行されない。観測の種類はdomaidで判定に使える種類だけを受け取る。
 pub fn plan(
     config: Option<&Config>,
     store: &crate::understanding::Store,
@@ -1210,7 +1210,7 @@ pub fn plan(
             &request.evidence
         )?);
     }
-    // 動かせると麦漆が判定したときだけ、起動の候補を添えて試験の設定を求める。判定の結果は送る内容に含めて示す。
+    // 動かせるとdomaidが判定したときだけ、起動の候補を添えて試験の設定を求める。判定の結果は送る内容に含めて示す。
     let run = if request.run {
         Some(crate::runnable::assess(
             store,
@@ -1253,7 +1253,7 @@ pub fn plan(
             ));
         }
         let observation: ObservationKind = serde_json::from_value(t["observation"].clone())
-            .map_err(|_| invalid("麦漆にない観測の種類を含む試験の案は受け取りません"))?;
+            .map_err(|_| invalid("domaidにない観測の種類を含む試験の案は受け取りません"))?;
         if observation.support() != crate::coverage::Support::Judged {
             return Err(invalid(
                 "判定に使えない観測の種類を含む試験の案は受け取りません",
@@ -1495,7 +1495,7 @@ mod tests {
     /// 実際に問い合わせる試験用。共有トークンのファイルを一時ディレクトリに置く。
     fn reachable(url: &str) -> Config {
         let dir = std::env::temp_dir().join(format!(
-            "mugiurushi-agent-token-{}-{}",
+            "domaid-agent-token-{}-{}",
             std::process::id(),
             url.rsplit(':')
                 .next()

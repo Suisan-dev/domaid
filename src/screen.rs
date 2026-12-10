@@ -577,7 +577,7 @@ mod tests {
     #[test]
     fn a_rejected_or_missing_record_is_not_kept_and_is_not_an_empty_screen() {
         let dir = std::env::temp_dir().join(format!(
-            "mugiurushi-screen-{}-{}",
+            "domaid-screen-{}-{}",
             std::process::id(),
             crate::recording::unix_ms().unwrap()
         ));

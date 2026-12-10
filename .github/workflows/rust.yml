@@ -26,7 +26,7 @@ concurrency:
 permissions:
   contents: read
 env:
-  MUGIURUSHI_SOURCE_REVISION: ${{ github.sha }}
+  DOMAID_SOURCE_REVISION: ${{ github.sha }}
 jobs:
   format:
     runs-on: ubuntu-latest
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-binary
-          path: target/debug/mugiurushi
+          path: target/debug/domaid
           retention-days: 1
       - name: Save compiled Cargo dependencies even when a check fails
         if: ${{ !cancelled() && steps.cargo-cache.outputs.cache-hit != 'true' }}
@@ -80,7 +80,7 @@ jobs:
         with:
           name: test-binary
           path: target/debug
-      - run: chmod +x target/debug/mugiurushi
+      - run: chmod +x target/debug/domaid
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24.19.0

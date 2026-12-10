@@ -331,10 +331,7 @@ pub fn write_metadata(meta: &Path, project: &Project) -> io::Result<String> {
     for dependency in &project.dependencies {
         metadata.push_str(&format!("Requires-Dist: {dependency}\n"));
     }
-    let mut files = vec![
-        ("METADATA", metadata),
-        ("INSTALLER", "mugiurushi\n".to_owned()),
-    ];
+    let mut files = vec![("METADATA", metadata), ("INSTALLER", "domaid\n".to_owned())];
     let mut groups = vec![];
     if !project.scripts.is_empty() {
         groups.push(("console_scripts", &project.scripts));

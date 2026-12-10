@@ -1,4 +1,4 @@
-use mugiurushi::{
+use domaid::{
     browser::{BrowserSpec, DatabaseRead, ResponseRecord, evaluate, query, validate},
     container::{ContainerPhase, ContainerSpec},
     trial::{CheckMethod, Expectation, Observed, TrialCheck},
@@ -71,11 +71,11 @@ fn schema_is_accepted_only_for_postgres_and_keeps_the_saved_form_without_it() {
     // MariaDBでは `database` がスキーマにあたるので、指定を拒否する。
     let error = validate(&with_schema, &mariadb).unwrap_err().to_string();
     assert!(error.contains("PostgreSQL"), "{error}");
-    mariadb.services[1].engine = mugiurushi::database::DatabaseEngine::Postgres;
+    mariadb.services[1].engine = domaid::database::DatabaseEngine::Postgres;
     let postgres = mariadb;
     validate(&with_schema, &postgres).unwrap();
     let sql = query(
-        mugiurushi::database::DatabaseEngine::Postgres,
+        domaid::database::DatabaseEngine::Postgres,
         &with_schema.database[0],
         "x",
     );
@@ -267,34 +267,34 @@ fn display_does_not_establish_database_success_and_mixed_http_responses_are_unkn
 
 #[test]
 fn validates_the_pinned_openemr_recipe_without_running_it() {
-    let recipe: mugiurushi::execution::Recipe =
+    let recipe: domaid::execution::Recipe =
         serde_json::from_str(include_str!("../examples/openemr-browser/recipe.json")).unwrap();
-    mugiurushi::execution::validate_recipe(&recipe).unwrap();
+    domaid::execution::validate_recipe(&recipe).unwrap();
     assert_eq!(recipe.browser.as_ref().unwrap().database.len(), 2);
 }
 
 #[test]
 fn validates_the_pinned_openmrs_recipe_without_running_it() {
-    let recipe: mugiurushi::execution::Recipe = serde_json::from_str(include_str!(
+    let recipe: domaid::execution::Recipe = serde_json::from_str(include_str!(
         "../examples/openmrs-browser/register-recipe.json"
     ))
     .unwrap();
-    mugiurushi::execution::validate_recipe(&recipe).unwrap();
+    domaid::execution::validate_recipe(&recipe).unwrap();
     let services = &recipe.containers.as_ref().unwrap().services;
     assert_eq!(services.len(), 4);
     // 初回の起動でDBのスキーマを作るバックエンドは、5分では準備できない。
     let backend = services.iter().find(|s| s.name == "backend").unwrap();
     assert!(backend.ready_timeout_ms > 300_000);
-    assert!(backend.ready_timeout_ms <= mugiurushi::container::MAX_READY_MS);
+    assert!(backend.ready_timeout_ms <= domaid::container::MAX_READY_MS);
 }
 
 #[test]
 fn validates_the_pinned_openelis_recipe_without_running_it() {
-    let recipe: mugiurushi::execution::Recipe = serde_json::from_str(include_str!(
+    let recipe: domaid::execution::Recipe = serde_json::from_str(include_str!(
         "../examples/openelis-browser/register-recipe.json"
     ))
     .unwrap();
-    mugiurushi::execution::validate_recipe(&recipe).unwrap();
+    domaid::execution::validate_recipe(&recipe).unwrap();
     let services = &recipe.containers.as_ref().unwrap().services;
     assert_eq!(services.len(), 5);
     // 入口は、アプリの準備ができてから起動する。表は public 以外のスキーマにある。
@@ -306,18 +306,18 @@ fn validates_the_pinned_openelis_recipe_without_running_it() {
     assert_eq!(oe.aliases, ["oe.openelis.org"]);
     assert_eq!(oe.files[0].to, "/run/secrets/common.properties");
     let certs = services.iter().find(|s| s.name == "certs").unwrap();
-    assert_eq!(certs.ready, mugiurushi::container::ReadyCheck::Completed);
+    assert_eq!(certs.ready, domaid::container::ReadyCheck::Completed);
     let probe = &recipe.browser.as_ref().unwrap().database[0];
     assert_eq!(probe.schema.as_deref(), Some("clinlims"));
 }
 
 #[test]
 fn validates_the_recipe_made_from_recorded_operations_on_openelis() {
-    let recipe: mugiurushi::execution::Recipe = serde_json::from_str(include_str!(
+    let recipe: domaid::execution::Recipe = serde_json::from_str(include_str!(
         "../examples/openelis-browser/recorded-recipe.json"
     ))
     .unwrap();
-    mugiurushi::execution::validate_recipe(&recipe).unwrap();
+    domaid::execution::validate_recipe(&recipe).unwrap();
     let browser = recipe.browser.as_ref().unwrap();
     let provenance = browser.provenance.as_ref().unwrap();
     // 手で書いた手順は、結果を読む1つだけ。ほかの手順と、待つ応答の観測先には、記録の出所が付いている。
@@ -340,9 +340,9 @@ fn validates_the_recipe_made_from_recorded_operations_on_openelis() {
 
 #[test]
 fn relation_requires_existing_distinct_probes_and_columns() {
-    let mut recipe: mugiurushi::execution::Recipe =
+    let mut recipe: domaid::execution::Recipe =
         serde_json::from_str(include_str!("../examples/openemr-browser/soap-recipe.json")).unwrap();
-    mugiurushi::execution::validate_recipe(&recipe).unwrap();
+    domaid::execution::validate_recipe(&recipe).unwrap();
     let check = recipe
         .trial
         .as_mut()
@@ -352,7 +352,7 @@ fn relation_requires_existing_distinct_probes_and_columns() {
         .find(|c| c.method == CheckMethod::DatabaseRelation)
         .unwrap();
     check.relation.as_mut().unwrap().right_column = 100;
-    assert!(mugiurushi::execution::validate_recipe(&recipe).is_err());
+    assert!(domaid::execution::validate_recipe(&recipe).is_err());
 }
 
 #[test]
@@ -435,10 +435,10 @@ fn unknown_response_body_never_passes_negative_body_check_and_expressions_are_va
         .0,
         Observed::NotObserved
     );
-    let mut recipe: mugiurushi::execution::Recipe =
+    let mut recipe: domaid::execution::Recipe =
         serde_json::from_str(include_str!("../examples/openemr-browser/recipe.json")).unwrap();
     recipe.trial.as_mut().unwrap().checks[1].text = Some("false".into());
-    assert!(mugiurushi::execution::validate_recipe(&recipe).is_err());
+    assert!(domaid::execution::validate_recipe(&recipe).is_err());
 }
 
 #[test]
@@ -514,7 +514,7 @@ fn missing_pixels_or_payload_hashes_do_not_satisfy_negative_expectations() {
 
 #[test]
 fn rejection_requires_the_declared_action_response_and_a_complete_record() {
-    use mugiurushi::browser::{RejectionWatch, rejection_observed};
+    use domaid::browser::{RejectionWatch, rejection_observed};
     let mut s = spec();
     s.rejection = Some(RejectionWatch {
         watch: "save".into(),
@@ -774,9 +774,9 @@ fn attribute_and_header_checks_must_name_a_matching_step_or_watch() {
             "containers":serde_json::to_value(containers()).unwrap(),
             "browser":browser
         });
-        serde_json::from_value::<mugiurushi::execution::Recipe>(value)
+        serde_json::from_value::<domaid::execution::Recipe>(value)
             .map_err(std::io::Error::other)
-            .and_then(|r| mugiurushi::execution::validate_recipe(&r))
+            .and_then(|r| domaid::execution::validate_recipe(&r))
     };
     let read = json!([{"id":"kind","action":"read_attribute","name":"type",
         "target":{"locator":{"by":"label","text":"暗証"}}}]);
@@ -828,7 +828,7 @@ fn records_saved_before_screens_and_exchanges_still_load_and_keep_their_shape() 
         "responses":[{"watch":"save","method":"POST","path":"/save","status":200,"body_match":true,
         "request_step":"message","payload_sha256":null}],
         "blocked_requests":0,"response_limit":false,"detail":"合成"});
-    let report: mugiurushi::browser::BrowserReport = serde_json::from_value(before).unwrap();
+    let report: domaid::browser::BrowserReport = serde_json::from_value(before).unwrap();
     assert!(report.screens.is_empty() && report.screens_note.is_empty());
     assert!(report.exchanges.is_empty() && !report.exchange_limit);
     assert!(report.responses[0].headers.is_none() && report.steps[0].attribute.is_none());
@@ -858,9 +858,9 @@ fn the_relay_cut_fault_and_the_cut_point_must_be_declared_together() {
             "containers":containers,
             "browser":serde_json::to_value(spec()).unwrap()
         });
-        serde_json::from_value::<mugiurushi::execution::Recipe>(value)
+        serde_json::from_value::<domaid::execution::Recipe>(value)
             .map_err(std::io::Error::other)
-            .and_then(|r| mugiurushi::execution::validate_recipe(&r))
+            .and_then(|r| domaid::execution::validate_recipe(&r))
     };
     let record_only = json!({"service":"db","protocol":"mysql"});
     let with_cut = json!({"service":"db","protocol":"mysql",
@@ -878,9 +878,9 @@ fn the_relay_cut_fault_and_the_cut_point_must_be_declared_together() {
 #[test]
 fn validates_the_openelis_recipes_for_concerns_from_the_code() {
     // コードから出た懸念（#230）を確かめるレシピ。起動の設定は患者登録のレシピと同じものを使う。
-    let read = |text: &str| -> mugiurushi::execution::Recipe {
+    let read = |text: &str| -> domaid::execution::Recipe {
         let recipe = serde_json::from_str(text).unwrap();
-        mugiurushi::execution::validate_recipe(&recipe).unwrap();
+        domaid::execution::validate_recipe(&recipe).unwrap();
         recipe
     };
     let duplicate = read(include_str!(
@@ -922,8 +922,10 @@ fn validates_the_openelis_recipes_for_concerns_from_the_code() {
         Some(("patient", 0))
     );
     let checks = &contact.trial.as_ref().unwrap().checks;
-    assert!(checks.iter().any(|c| c.target.as_deref() == Some("contact")
-        && c.expect == mugiurushi::trial::Expectation::Zero));
+    assert!(
+        checks.iter().any(|c| c.target.as_deref() == Some("contact")
+            && c.expect == domaid::trial::Expectation::Zero)
+    );
 
     let browser = access.browser.as_ref().unwrap();
     // 重複確認の要求は、番号の欄からマウスが離れたときに送られる。欄を押してから次の欄を押す。
@@ -986,7 +988,7 @@ fn a_chained_read_uses_the_single_row_it_refers_to_and_otherwise_does_not_read()
     let spec = chained_spec();
     let read = |rows: &str| {
         let mut asked = vec![];
-        let reads = mugiurushi::browser::read_all(&spec.database, "EEL-1", |q, value| {
+        let reads = domaid::browser::read_all(&spec.database, "EEL-1", |q, value| {
             asked.push((q.id.clone(), value.to_owned()));
             DatabaseRead {
                 id: q.id.clone(),

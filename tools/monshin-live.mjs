@@ -1,4 +1,4 @@
-// 架空の問診アプリ（examples/monshin）の流れ（/flow）を、実際の mugiurushi-ai と実際のモデルで、画面から最後まで通して記録する。
+// 架空の問診アプリ（examples/monshin）の流れ（/flow）を、実際の domaid-ai と実際のモデルで、画面から最後まで通して記録する。
 // tools/monshin-demo.mjs で起動した画面を操作する（リポジトリの登録 → 読み込み → ファイルを外す → 説明 → 送る内容の確認 → 照合 →
 // ヒアリング → 送る内容の確認 → 試験の案 → 了承して実行 → 結果 → 修正用のプロンプト → fix/answer-access で、了承した試験を実行し直す）。
 // 実際のモデルの応答は毎回変わるため、応答の中身は検査せずに記録する（test-results/monshin-live.json と画面の写真）。
@@ -6,7 +6,8 @@
 // MONSHIN_DEMO_DIR（tools/monshin-demo.mjs のデータの保存先を残す指定）と組み合わせて、前もって進めた記録から続ける流れも試せる：
 // MONSHIN_STOP_AT=plan で、main の試験の案の画面まで進めて止める。同じ MONSHIN_DEMO_DIR でもう一度実行すると、
 // main を読み込んだ時点で試験の案の画面から始まるので、照合と試験の案をAIへ送らずに、了承・実行・修正用のプロンプト・再試験へ進む。
-// 必要なもの: tools/monshin-demo.mjs と同じ（MUGIURUSHI_AI_DIR、MUGIURUSHI_AI_MODEL、認証）と、Playwrightのブラウザ。
+// 必要なもの: tools/monshin-demo.mjs と同じ（DOMAID_AI_DIR、DOMAID_AI_MODEL、認証）と、Playwrightのブラウザ。
+import './renamed-env.mjs';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve, relative } from 'node:path';
@@ -18,7 +19,7 @@ const DESCRIPTION = process.env.MONSHIN_DESCRIPTION || '架空の診療所の問
 // ヒアリングで選ぶ選択肢に含まれる語（先に書いた語を優先する）。説明文と同じく、デモで人が答える想定の内容。
 const ANSWERS = (process.env.MONSHIN_ANSWERS || '有無,医師だけ,医師のみ,医師にのみ,表示しない,読まない,読めない').split(',').map(w => w.trim()).filter(Boolean);
 const output = join(root, 'test-results'); await mkdir(output, { recursive: true });
-const record = { started_at: new Date().toISOString(), model: process.env.MUGIURUSHI_AI_MODEL, repository: REPO, description: DESCRIPTION, answer_words: ANSWERS, runs: [] };
+const record = { started_at: new Date().toISOString(), model: process.env.DOMAID_AI_MODEL, repository: REPO, description: DESCRIPTION, answer_words: ANSWERS, runs: [] };
 const demo = spawn(process.execPath, [join(root, 'tools/monshin-demo.mjs')], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 try {

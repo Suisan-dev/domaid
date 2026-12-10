@@ -250,9 +250,9 @@ fn run(f: &Fixture, agent: &Agent, rounds: usize) -> std::io::Result<Value> {
     )
 }
 
-/// AIエージェント（mugiurushi-ai）との受け渡しを固定したファイルと比べる。
-/// 同じファイルを mugiurushi-ai の `tests/contract/mugiurushi/` に置き、そちらの試験が入力として使う。
-/// 内容を変えた場合は `DOMAID_UPDATE_CONTRACT=1` で書き直し、mugiurushi-ai の側も同じ内容に更新する。
+/// AIエージェント（domaid-ai）との受け渡しを固定したファイルと比べる。
+/// 同じファイルを domaid-ai の `tests/contract/domaid/` に置き、そちらの試験が入力として使う。
+/// 内容を変えた場合は `DOMAID_UPDATE_CONTRACT=1` で書き直し、domaid-ai の側も同じ内容に更新する。
 fn contract(name: &str, actual: &Value) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/contract/agent")

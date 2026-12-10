@@ -1,4 +1,4 @@
-// 実際の AIエージェント（mugiurushi-ai）と domaid を起動し、実OpenEMR（同梱レシピの固定版）を対象に、
+// 実際の AIエージェント（domaid-ai）と domaid を起動し、実OpenEMR（同梱レシピの固定版）を対象に、
 // 新しい流れ（/flow）を人が画面で操作できる状態にする。操作はすべて人が行う：
 //   読むファイルの選択と説明 → 照合とヒアリング → 試験の案の了承 → 設定画面で同梱のOpenEMR試験を選ぶ →
 //   照合の候補を判定条件に対応づける → 実行 → /flow の結果 → 修正用プロンプト。
@@ -9,8 +9,8 @@
 //   - root でない利用者（試験用ブラウザのOSサンドボックスのため。--no-sandbox は使わない）
 //   - Docker と、レシピが固定したイメージ（ダイジェスト一致）
 //   - レシピが求める版の Chromium（EEL_BROWSER_EXECUTABLE）と、試験用アカウントのファイル（EEL_BROWSER_SECRETS_FILE）
-//   - mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR、文書を取り込み済み）、モデル名（MUGIURUSHI_AI_MODEL）と
-//     認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）
+//   - domaid-ai のチェックアウト（DOMAID_AI_DIR、文書を取り込み済み）、モデル名（DOMAID_AI_MODEL）と
+//     認証（OPENAI_API_KEY か DOMAID_AI_AUTH=proxy）
 //   - GitHub への接続（固定コミットの読み取り）
 // 送るのは OpenEMR の公開コードの抜粋と、画面で人が書く説明だけ。実患者の情報・生のログ・認証情報は入れない。
 //
@@ -18,6 +18,7 @@
 //   --snapshot-from-git: GitHubのAPIを使えない環境のための代わり。固定コミットを git で浅く取得し、ファイルの一覧
 //   （パス・モード・大きさ）だけの読取記録を作る。ファイルの中身は、画面で選んだときに raw.githubusercontent.com から読む。
 //   GitHubのAPIで作る読取記録と違い、作った方法を要約（summary.json）に残す。
+import './renamed-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { mkdir, writeFile, readFile, access } from 'node:fs/promises';
@@ -50,10 +51,10 @@ else {
 }
 if (!process.env.EEL_BROWSER_SECRETS_FILE) problems.push('EEL_BROWSER_SECRETS_FILE に試験用アカウントのファイルを指定してください（公開された架空の値。実環境に流用しない）。');
 else await access(process.env.EEL_BROWSER_SECRETS_FILE).catch(() => problems.push(`試験用アカウントのファイルを読めません: ${process.env.EEL_BROWSER_SECRETS_FILE}`));
-const agentDir = process.env.MUGIURUSHI_AI_DIR;
-if (!agentDir) problems.push('MUGIURUSHI_AI_DIR に mugiurushi-ai のチェックアウトを指定してください。');
-if (!process.env.MUGIURUSHI_AI_MODEL) problems.push('MUGIURUSHI_AI_MODEL にモデル名を指定してください。');
-if (!process.env.OPENAI_API_KEY && process.env.MUGIURUSHI_AI_AUTH !== 'proxy') problems.push('OPENAI_API_KEY を指定するか、MUGIURUSHI_AI_AUTH=proxy を指定してください。');
+const agentDir = process.env.DOMAID_AI_DIR;
+if (!agentDir) problems.push('DOMAID_AI_DIR に domaid-ai のチェックアウトを指定してください。');
+if (!process.env.DOMAID_AI_MODEL) problems.push('DOMAID_AI_MODEL にモデル名を指定してください。');
+if (!process.env.OPENAI_API_KEY && process.env.DOMAID_AI_AUTH !== 'proxy') problems.push('OPENAI_API_KEY を指定するか、DOMAID_AI_AUTH=proxy を指定してください。');
 await access(binary).catch(() => problems.push(`domaid の実行ファイルがありません: ${binary}（cargo build --locked）`));
 if (problems.length) { console.error('起動できません:\n' + problems.map(p => `- ${p}`).join('\n')); process.exit(2); }
 
@@ -92,7 +93,7 @@ const started = (child, pattern, label) => new Promise((ok, no) => {
 const token = randomBytes(24).toString('hex'), tokenFile = join(output, '.agent-token');
 await writeFile(tokenFile, token, { mode: 0o600 });
 const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-const agent = spawn('uv', ['run', '--directory', agentDir, 'mugiurushi-ai', 'serve', '--port', String(port)], { env: { ...process.env, MUGIURUSHI_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+const agent = spawn('uv', ['run', '--directory', agentDir, 'domaid-ai', 'serve', '--port', String(port)], { env: { ...process.env, DOMAID_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 children.push(agent);
 let url, reviewToken, stopping = false;
 const stop = async code => {
@@ -113,7 +114,7 @@ async function collect() {
   const summary = {
     note: '人が /flow と設定画面で操作した記録。合否はdomaidの判定をそのまま写した。操作者・選んだ範囲・理由は、この要約とは別に記録すること。',
     recipe: recipe.source, images: recipe.containers.services.map(s => s.image), browser_expected_version: recipe.browser.expected_version,
-    model: process.env.MUGIURUSHI_AI_MODEL, snapshot: snapshotMethod,
+    model: process.env.DOMAID_AI_MODEL, snapshot: snapshotMethod,
     scan: record?.scan ? { response_id: record.scan.model_call?.response_id || null, files: record.files, findings: record.scan.findings.map(f => ({ id: f.id, requirement: f.requirement, method: f.verification?.method, executable_check: f.verification?.executable_check })) } : null,
     plan: record?.plan ? { response_id: record.plan.model_call?.response_id || null, tests: record.plan.tests.map(t => ({ id: t.id, name: t.name, finding_ids: t.finding_ids, observation: t.observation })), not_planned: record.plan.not_planned, unclassified: record.plan.unclassified ?? null } : null,
     checks: view.workspace.checks.filter(c => flowChecks.has(c.id)).map(c => ({ id: c.id, source: c.source,
@@ -128,8 +129,8 @@ async function collect() {
 }
 
 try {
-  const agentUrl = await started(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi-ai');
-  const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
+  const agentUrl = await started(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'domaid-ai');
+  const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|DOMAID_AI_)/.test(k)));
   // 同梱の試験の一覧は、EEL_RECIPE_DIR で指定したディレクトリから読む。指定しないと、設定画面に同梱のOpenEMR試験が出ない。
   const app = spawn(binary, ['app', data, '--port', String(appPort)], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile, EEL_RECIPE_DIR: join(root, 'examples') }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   children.push(app);

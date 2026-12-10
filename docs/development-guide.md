@@ -17,7 +17,7 @@ cargo run
 
 表示されたlocalhostのURLを開きます。既定の保存先は`data/app`、ポートは8765です。設定ファイルはGitの管理対象外で、既存の設定は上書きしません。利用者向け画面にはキーの入力欄を設けません。
 
-ガイドラインとの照合・試験の案などを使う場合は、運営者が起動時に、AIエージェント（[mugiurushi-ai](https://github.com/Suisan-neki/mugiurushi-ai)）の接続先`EEL_AGENT_URL`と、共有トークンを書いたファイル`EEL_AGENT_TOKEN_FILE`を指定します（[構成図とAI接続](repository-architecture.md)）。未設定・失敗のときは、AIを使う欄を出さないか失敗を示し、確認項目・試験・判定はAIなしで使えます。GitHubのAPIの利用上限を広げる場合は、トークンを書いたファイルを`EEL_GITHUB_TOKEN_FILE`に指定します。読み取りは公開リポジトリだけで、非公開のリポジトリは拒否します。
+ガイドラインとの照合・試験の案などを使う場合は、運営者が起動時に、AIエージェント（[domaid-ai](https://github.com/Suisan-neki/domaid-ai)）の接続先`EEL_AGENT_URL`と、共有トークンを書いたファイル`EEL_AGENT_TOKEN_FILE`を指定します（[構成図とAI接続](repository-architecture.md)）。未設定・失敗のときは、AIを使う欄を出さないか失敗を示し、確認項目・試験・判定はAIなしで使えます。GitHubのAPIの利用上限を広げる場合は、トークンを書いたファイルを`EEL_GITHUB_TOKEN_FILE`に指定します。読み取りは公開リポジトリだけで、非公開のリポジトリは拒否します。
 
 ```bash
 cargo run -- app data/app --port 8765 --execution-mode local
@@ -46,7 +46,7 @@ Cargoパッケージ名とバイナリ名は`domaid`です。旧名称はmugiuru
 | `src/cli/` | アプリ・AI設定・ケース管理・固定環境のCLI |
 | `src/review.rs` | 現在の画面と操作トークン付きAPI |
 | `src/reader/`・`src/understanding.rs` | 固定版の読取・静的解析・読取記録 |
-| `src/agent.rs` | AIエージェント（mugiurushi-ai）の呼び出し、送る前の確認、応答の検査 |
+| `src/agent.rs` | AIエージェント（domaid-ai）の呼び出し、送る前の確認、応答の検査 |
 | `src/system_diagram/` | 構成図、部分ごとの会話、期待と結果への対応づけ |
 | `src/execution.rs`・`src/trial.rs` | 固定版の実行、故障条件、観測と判定 |
 | `src/shutdown.rs` | 終了の合図（SIGTERM・SIGINT）を受けたときの、子のプロセスとコンテナの回収 |

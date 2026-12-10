@@ -1,4 +1,4 @@
-//! 運営者が設定した AIエージェント（mugiurushi-ai）を呼ぶ。
+//! 運営者が設定した AIエージェント（domaid-ai）を呼ぶ。
 //! 接続先と共有トークンはサーバー側の設定だけで、画面からは入力させない。AIが未設定・失敗しても、
 //! 確認項目・試験・判定は今までどおり使える。AIの出力は人が採用するまで下書きで、判定には使わない。
 //! 送る内容はサーバーが事例から組み立て、まず送らずに内容と SHA-256 を返す（確認）。人が内容を見て、架空のデータ
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{io, path::PathBuf, time::Duration};
 
-const TOKEN_HEADER: &str = "X-Mugiurushi-AI-Token";
+const TOKEN_HEADER: &str = "X-Domaid-AI-Token";
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 const MAX_REQUEST: usize = 2000;
 
@@ -207,7 +207,7 @@ fn preview_or_check(
     let Some(confirm) = confirm else {
         return Ok(Some(json!({
             "stage": "preview",
-            "destination": "運営者が設定したAIエージェント（mugiurushi-ai）と、その先のOpenAI API",
+            "destination": "運営者が設定したAIエージェント（domaid-ai）と、その先のOpenAI API",
             "path": path,
             "payload": payload,
             "payload_sha256": sha,

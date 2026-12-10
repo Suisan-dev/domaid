@@ -1,11 +1,12 @@
-// 実際の mugiurushi-ai とモデルで、コードをたどって出た懸念から試験の案を作り、結果を記録する（#230）。
+// 実際の domaid-ai とモデルで、コードをたどって出た懸念から試験の案を作り、結果を記録する（#230）。
 // 往復の調べはたどり直さず、tools/investigate-live.mjs が書いた結果（test-results/investigate-live-<番号>.json）を使う。
 // 画面と同じく、確かめ方が「domaidで動かす」の懸念を、要求の文「その懸念が起きていないこと」の候補にし、根拠の行を添える。
 // 送る前に、人が送る内容を確かめる。1回目は、送る内容の要約とSHA-256を示すだけで、何も送らずに終わる。
 // 内容を確かめた人が、そのSHA-256を EEL_APPROVED_PLAN に入れて実行し直したときだけ送る。
 // 必要なもの: 対象のコミットを含むgitのリポジトリ（EEL_SOURCE_GIT。根拠のファイルを読んでdomaidの読取記録を作る）、
-// mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR）と uv、モデル名（MUGIURUSHI_AI_MODEL）と認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）。
+// domaid-ai のチェックアウト（DOMAID_AI_DIR）と uv、モデル名（DOMAID_AI_MODEL）と認証（OPENAI_API_KEY か DOMAID_AI_AUTH=proxy）。
 // 送るのは公開リポジトリのコードの根拠の行と懸念だけで、実患者の情報・認証情報・ログは送らない。
+import './renamed-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -16,9 +17,9 @@ import { createServer } from 'node:net';
 import { concernPlanCandidate, planEvidence } from '../ui/flow-record.js';
 
 const root = resolve(import.meta.dirname, '..');
-const agentDir = process.env.MUGIURUSHI_AI_DIR;
-assert(agentDir, 'MUGIURUSHI_AI_DIR（mugiurushi-ai のチェックアウト）を指定してください');
-assert(process.env.MUGIURUSHI_AI_MODEL, 'MUGIURUSHI_AI_MODEL を指定してください');
+const agentDir = process.env.DOMAID_AI_DIR;
+assert(agentDir, 'DOMAID_AI_DIR（domaid-ai のチェックアウト）を指定してください');
+assert(process.env.DOMAID_AI_MODEL, 'DOMAID_AI_MODEL を指定してください');
 const sourceGit = process.env.EEL_SOURCE_GIT;
 assert(sourceGit, 'EEL_SOURCE_GIT（対象のコミットを含むgitのリポジトリ）を指定してください');
 const input = process.argv[2];
@@ -52,10 +53,10 @@ try {
   const token = randomBytes(24).toString('hex'), tokenFile = join(temp, 'agent-token');
   await writeFile(tokenFile, token, { mode: 0o600 });
   const port = await freePort();
-  const agent = spawn('uv', ['run', '--directory', agentDir, 'mugiurushi-ai', 'serve', '--port', String(port)], { env: { ...process.env, MUGIURUSHI_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const agent = spawn('uv', ['run', '--directory', agentDir, 'domaid-ai', 'serve', '--port', String(port)], { env: { ...process.env, DOMAID_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(agent);
-  const [, agentUrl] = await waitFor(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi-ai');
-  const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
+  const [, agentUrl] = await waitFor(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'domaid-ai');
+  const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|DOMAID_AI_)/.test(k)));
   const app = spawn(binary, ['app', data, '--port', '0'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
   const [, url] = await waitFor(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
@@ -90,7 +91,7 @@ try {
   } else {
     const started = Date.now();
     const plan = await post({ ...body, confirm: { payload_sha256: preview.payload_sha256, synthetic_only: true } });
-    const record = { at: new Date().toISOString(), model: process.env.MUGIURUSHI_AI_MODEL, investigation: basename(input), seconds: Math.round((Date.now() - started) / 1000), concerns, payload_sha256: preview.payload_sha256, plan };
+    const record = { at: new Date().toISOString(), model: process.env.DOMAID_AI_MODEL, investigation: basename(input), seconds: Math.round((Date.now() - started) / 1000), concerns, payload_sha256: preview.payload_sha256, plan };
     const file = join(out, 'concern-plan-live.json');
     await writeFile(file, JSON.stringify(record, null, 2) + '\n');
     console.log(`試験の案 ${plan.tests.length}件、試験にしなかった候補 ${plan.not_planned.length}件、未分類 ${plan.unclassified.length}件。記録: ${file}`);

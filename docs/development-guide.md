@@ -84,7 +84,7 @@ npm run test:flow-rescan
 npm run test:flow-auto
 ```
 
-PRのCI（`.github/workflows/rust.yml`）は、このほかにも固定フィクスチャの試験を実行します。必須の一覧はワークフローを正とします。`test:ui`は構成図と対話を実Rustサーバー・合成AIで操作します。`test:flow`系は照合の画面（`/flow`）を合成AIで操作します。
+PRのCI（`.github/workflows/rust.yml`）は、このほかにも固定フィクスチャの試験を実行します。必須の一覧はワークフローを正とします。CIのジョブを動かす実行環境は、リポジトリの変数`CI_RUNNER`で、GitHubの`ubuntu-latest`と Mac mini のUbuntuのVMとを切り替えます。変数がなければ`ubuntu-latest`で動きます。VMの作り方と切り替え方は[Mac mini のVMでCIを動かす](self-hosted-runner.md)に書いています。`test:ui`は構成図と対話を実Rustサーバー・合成AIで操作します。`test:flow`系は照合の画面（`/flow`）を合成AIで操作します。
 
 `test:app`は公開リポジトリsjl/tを使って、検証・故障・改修・再試験・比較を操作します。公開GitHubに依存するため、PRでは実行せず、手動・週次のワークフロー（`.github/workflows/live-integration.yml`）で実行します。合成AIでの成功は実モデルの品質や利用者の理解を証明しません。
 

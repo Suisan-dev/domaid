@@ -26,7 +26,7 @@ fn fixture() -> (PathBuf, WebBuild, Record) {
     ];
     let manifest = serde_json::to_vec(&files).unwrap();
     fs::write(run.join("result/build-files.json"), &manifest).unwrap();
-    let recipe = read_json(Path::new("examples/ohif-build/recipe.json")).unwrap();
+    let recipe = read_json(Path::new("examples/medical/ohif-build/recipe.json")).unwrap();
     let record = Record {
         schema_version: 1,
         recipe,

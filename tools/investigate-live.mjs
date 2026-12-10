@@ -2,7 +2,7 @@
 // 画面は使わず、画面のAPI（POST /api/v1/agent/investigate）を、範囲の確認 → 了承の順に呼ぶ。
 // 必要なもの: GitHubへのgit接続、domaid-ai のチェックアウト（DOMAID_AI_DIR）と uv、
 // 運営者が設定するモデル名（DOMAID_AI_MODEL）・認証（OPENAI_API_KEY か DOMAID_AI_AUTH=proxy）。
-// 対象と操作は引数のJSONファイルで渡す（例: examples/investigate-live/openelis.json）。
+// 対象と操作は引数のJSONファイルで渡す（例: examples/medical/investigate-live/openelis.json）。
 // 送る前に、人が範囲を了承する。1回目は、domaidが組み立てた範囲の全体とSHA-256を示すだけで、何も送らずに終わる。
 // 範囲を確かめた人が、そのSHA-256を EEL_APPROVED_SCOPES（カンマ区切り）に入れて実行し直したときだけ、その範囲を送る。
 // 送るのは、公開リポジトリの固定したコミットのコードのうち、AIが求めた範囲だけである。実患者の情報・認証情報・ログは送らない。

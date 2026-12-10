@@ -209,7 +209,7 @@ fn stop_an_environment_run(reachable: bool) -> (Option<i32>, String, String) {
     git(&root, &["commit", "-qm", "synthetic"]);
     let commit = git(&root, &["rev-parse", "HEAD"]);
     // 既存の例の準備設定を写し、対象だけを架空のリポジトリに変える。
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/monai-cpu");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/medical/monai-cpu");
     let settings = directory.join("settings");
     fs::create_dir(&settings).unwrap();
     fs::copy(example.join("infer.py"), settings.join("infer.py")).unwrap();

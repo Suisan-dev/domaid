@@ -6,7 +6,7 @@ import test from 'node:test';
 import {adopt} from './recipe-adopt.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const read = name => JSON.parse(fs.readFileSync(path.join(root, 'examples', name), 'utf8'));
+const read = name => JSON.parse(fs.readFileSync(path.join(root, 'examples', 'medical', name), 'utf8'));
 const basis = {run_id: 'run-1', rules: 3, source: 'value_trace'};
 // 架空の候補。読み出し先1件、応答の観測先2件（1件はレシピにある要求と同じ）、判定条件3件。
 const draftFor = (recipe, value = '{{test_value}}') => {

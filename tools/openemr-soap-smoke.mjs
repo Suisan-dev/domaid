@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync,execFileSync} from 'node:child_process';
 const root=path.resolve(import.meta.dirname,'..'),bin=process.env.REVIEW_BINARY||path.join(root,'target/debug/domaid');
-const recipe=JSON.parse(fs.readFileSync(path.join(root,'examples/openemr-browser/soap-recipe.json')));
+const recipe=JSON.parse(fs.readFileSync(path.join(root,'examples/medical/openemr-browser/soap-recipe.json')));
 const output=path.join(root,'evaluations/ci-openemr-soap');fs.mkdirSync(output,{recursive:true});
 const repository=path.join(output,'repository');fs.mkdirSync(repository);
 for(const args of [['init',repository],['-C',repository,'remote','add','origin','https://github.com/'+recipe.source.repository+'.git'],['-C',repository,'fetch','--depth','1','origin',recipe.source.commit]])execFileSync('git',args,{stdio:'inherit'});

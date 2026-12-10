@@ -1,4 +1,4 @@
-// 架空の問診アプリ（examples/monshin）の流れ（/flow）を、実際の domaid-ai と実際のモデルで、画面から最後まで通して記録する。
+// 架空の問診アプリ（examples/medical/monshin）の流れ（/flow）を、実際の domaid-ai と実際のモデルで、画面から最後まで通して記録する。
 // tools/monshin-demo.mjs で起動した画面を操作する（リポジトリの登録 → 読み込み → ファイルを外す → 説明 → 送る内容の確認 → 照合 →
 // ヒアリング → 送る内容の確認 → 試験の案 → 了承して実行 → 結果 → 修正用のプロンプト → fix/answer-access で、了承した試験を実行し直す）。
 // 実際のモデルの応答は毎回変わるため、応答の中身は検査せずに記録する（test-results/monshin-live.json と画面の写真）。

@@ -21,7 +21,7 @@ cargo run -- review evaluations/ci-ohif/case
 
 ## 固定した対象と生成物
 
-OHIFのコミットとビルド環境は`examples/ohif-build/recipe.json`を使う。Webサーバーはnginx 1.27.4、画像サーバーはOrthanc 26.9.1のダイジェストを固定する。ブラウザーは基盤のPlaywright 1.62.1が指定するChromiumを使う。描画にはSwiftShaderを明示し、起動引数もブラウザーの記録へ残す。実行時のブラウザーの版が違えば試行しない。
+OHIFのコミットとビルド環境は`examples/medical/ohif-build/recipe.json`を使う。Webサーバーはnginx 1.27.4、画像サーバーはOrthanc 26.9.1のダイジェストを固定する。ブラウザーは基盤のPlaywright 1.62.1が指定するChromiumを使う。描画にはSwiftShaderを明示し、起動引数もブラウザーの記録へ残す。実行時のブラウザーの版が違えば試行しない。
 
 `Service.web_build`には、ビルドの試行ID、生成物の一覧のSHA-256、ソースの固定コミットを指定する。基盤の起動環境に`EEL_PREPARED_ENVIRONMENTS`で準備結果の親ディレクトリを指定する。レシピからホスト上の任意のディレクトリを指定することはできない。
 
@@ -31,7 +31,7 @@ OHIFのコミットとビルド環境は`examples/ohif-build/recipe.json`を使�
 
 ## 合成データと操作
 
-`examples/ohif-browser/fixture.mjs`は、64×64画素の明暗を持つDICOMを生成する。画素値は0〜4095の順序付きの値で、実在の患者や撮影画像は含まない。検査UID、シリーズUID、画像UIDと画素のSHA-256をレシピに残す。
+`examples/medical/ohif-browser/fixture.mjs`は、64×64画素の明暗を持つDICOMを生成する。画素値は0〜4095の順序付きの値で、実在の患者や撮影画像は含まない。検査UID、シリーズUID、画像UIDと画素のSHA-256をレシピに残す。
 
 準備用ページからOrthancへ合成DICOMを登録し、登録が終わってから試験操作を始める。準備中の通信は試験操作中のHTTP観測に混ぜない。その後、OHIFの検査一覧を開き、合成患者名の表示を読み、同じ検査UIDのビューアーを開く。
 

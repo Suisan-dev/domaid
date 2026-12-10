@@ -4,15 +4,21 @@ use std::collections::BTreeMap;
 
 fn openemr() -> Model {
     serde_json::from_str(include_str!(
-        "../examples/openemr-browser/architecture.json"
+        "../examples/medical/openemr-browser/architecture.json"
     ))
     .unwrap()
 }
 fn builtins() -> Vec<Model> {
     vec![
         openemr(),
-        serde_json::from_str(include_str!("../examples/ohif-browser/architecture.json")).unwrap(),
-        serde_json::from_str(include_str!("../examples/monai-workflow/architecture.json")).unwrap(),
+        serde_json::from_str(include_str!(
+            "../examples/medical/ohif-browser/architecture.json"
+        ))
+        .unwrap(),
+        serde_json::from_str(include_str!(
+            "../examples/medical/monai-workflow/architecture.json"
+        ))
+        .unwrap(),
         serde_json::from_str(include_str!("../examples/queue-display/architecture.json")).unwrap(),
     ]
 }
@@ -229,8 +235,10 @@ fn preserves_previous_model_links_and_marks_changed_conditions() {
 }
 /// 対応づけの単体試験用の合成記録。OpenEMRを実行した証拠には使わない。
 fn synthetic_evidence() -> Evidence {
-    let recipe: Recipe =
-        serde_json::from_str(include_str!("../examples/openemr-browser/recipe.json")).unwrap();
+    let recipe: Recipe = serde_json::from_str(include_str!(
+        "../examples/medical/openemr-browser/recipe.json"
+    ))
+    .unwrap();
     let correlation = Correlation {
         run_id: "synthetic-run".into(),
         record_id: "synthetic-record".into(),

@@ -19,7 +19,7 @@ Difyが以前の`system_context`を使い続けないよう、渡す図とコー
 - 通常時のSOAP保存・再表示・DB照合。
 - SOAP入力後、保存直前にDBを停止してから保存を試す条件。
 
-どちらも`examples/openemr-browser/soap-recipe.json`から作る。DB停止では入力までを準備へ移し、保存操作は試験中に残す。先に保存した患者・受診理由の条件は外し、DB停止後のSOAPの条件を観測する。
+どちらも`examples/medical/openemr-browser/soap-recipe.json`から作る。DB停止では入力までを準備へ移し、保存操作は試験中に残す。先に保存した患者・受診理由の条件は外し、DB停止後のSOAPの条件を観測する。
 
 確認項目とレシピのコミットが異なる場合は両方を表示し、人が「レシピの版に切り替えて設定する」を押して参照先を更新する。元の相談の出所と過去の根拠は残る。レシピと異なる版で、そのレシピを流用して実行しない。
 
@@ -35,7 +35,7 @@ Difyが以前の`system_context`を使い続けないよう、渡す図とコー
 
 ## 実行環境と確認範囲
 
-Docker、固定版のPlaywrightとChromium、サーバーの`EEL_BROWSER_SECRETS_FILE`で指定する試験専用の認証情報が必要。認証値は[既存のOpenEMR試験手順](../examples/openemr-browser/README.md)と同じ。画面に実アカウントの入力欄は追加しない。
+Docker、固定版のPlaywrightとChromium、サーバーの`EEL_BROWSER_SECRETS_FILE`で指定する試験専用の認証情報が必要。認証値は[既存のOpenEMR試験手順](../examples/medical/openemr-browser/README.md)と同じ。画面に実アカウントの入力欄は追加しない。
 
 ```sh
 npm run test:browser-handoff

@@ -1,4 +1,4 @@
-// 1画面1操作の流れ（/flow）を、架空の問診アプリ（examples/monshin）で画面から通す合成試験。
+// 1画面1操作の流れ（/flow）を、架空の問診アプリ（examples/medical/monshin）で画面から通す合成試験。
 // AIエージェントの応答は偽物に差し替えるが、ブランチの一覧・読み込み・動かせるかの判定・試験の実行（local方式）・判定は本物。
 // リポジトリの登録 → 読み込み → ファイルを外す → 説明 → 送る内容の確認 → 照合 → ヒアリング → 試験の案 → 了承して実行 →
 // 結果（受付の職員にも回答が見える版なので、閲覧の試験は「満たさない」、保存先の試験は「満たす」）→ 修正用のプロンプト →
@@ -20,9 +20,9 @@ await mkdir(output, { recursive: true });
 const repo = join(temp, 'monshin'); await mkdir(repo, { recursive: true });
 const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).trim();
 git('init', '-q', '-b', 'main'); git('config', 'user.name', '架空の開発者'); git('config', 'user.email', 'demo@example.invalid');
-const source = await readFile(join(root, 'examples/monshin/monshin.py'), 'utf8');
+const source = await readFile(join(root, 'examples/medical/monshin/monshin.py'), 'utf8');
 await writeFile(join(repo, 'monshin.py'), source);
-await writeFile(join(repo, 'README.md'), await readFile(join(root, 'examples/monshin/README.md'), 'utf8'));
+await writeFile(join(repo, 'README.md'), await readFile(join(root, 'examples/medical/monshin/README.md'), 'utf8'));
 await writeFile(join(repo, 'icon.png'), 'png');
 git('add', '.'); git('commit', '-qm', '最初の版');
 git('checkout', '-q', '-b', 'fix/answer-access');

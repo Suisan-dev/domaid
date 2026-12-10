@@ -2824,9 +2824,10 @@ mod tests {
 
     #[test]
     fn engine_is_only_for_the_database_role_and_is_omitted_when_default() {
-        let recipe: serde_json::Value =
-            serde_json::from_str(include_str!("../examples/openemr-browser/soap-recipe.json"))
-                .unwrap();
+        let recipe: serde_json::Value = serde_json::from_str(include_str!(
+            "../examples/medical/openemr-browser/soap-recipe.json"
+        ))
+        .unwrap();
         // 種類を書いていない既存の設定は、保存し直しても種類の項目を持たない。
         // 判定条件の指紋はこの保存形から計算するため、既存の指紋が変わらない。
         let spec: ContainerSpec = serde_json::from_value(recipe["containers"].clone()).unwrap();
@@ -2858,9 +2859,10 @@ mod tests {
 
     #[test]
     fn a_statement_relay_needs_a_blocked_network_a_known_service_and_a_well_formed_cut() {
-        let recipe: serde_json::Value =
-            serde_json::from_str(include_str!("../examples/openemr-browser/soap-recipe.json"))
-                .unwrap();
+        let recipe: serde_json::Value = serde_json::from_str(include_str!(
+            "../examples/medical/openemr-browser/soap-recipe.json"
+        ))
+        .unwrap();
         let base: ContainerSpec = serde_json::from_value(recipe["containers"].clone()).unwrap();
         // 中継を指定しない既存の設定は、保存し直しても項目を持たない。
         assert!(serde_json::to_value(&base).unwrap().get("relay").is_none());

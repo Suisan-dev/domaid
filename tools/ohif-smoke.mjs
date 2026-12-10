@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {fixture,studyUID,seriesUID,sopUID,patientID} from '../examples/ohif-browser/fixture.mjs';
+import {fixture,studyUID,seriesUID,sopUID,patientID} from '../examples/medical/ohif-browser/fixture.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 const bin=process.env.REVIEW_BINARY||path.join(root,'target/debug/domaid');

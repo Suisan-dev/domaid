@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 
 
-DEFAULT_RECIPE = Path(__file__).resolve().parents[1] / "examples/openemr-browser/soap-recipe.json"
+DEFAULT_RECIPE = Path(__file__).resolve().parents[1] / "examples/medical/openemr-browser/soap-recipe.json"
 INGRESS_IMAGE = "nginx:1.27.4-alpine@sha256:4ff102c5d78d254a6f0da062b3cf39eaf07f01eec0927fd21e219d0af8bc0591"
 
 

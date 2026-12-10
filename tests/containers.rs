@@ -959,7 +959,8 @@ fn openemr_browser_registers_patient_and_reads_back_visit() {
         std::env::var_os("EEL_BROWSER_SECRETS_FILE").is_some(),
         "試験用の認証ファイルが必要"
     );
-    let original: Recipe = read_json(Path::new("examples/openemr-browser/recipe.json")).unwrap();
+    let original: Recipe =
+        read_json(Path::new("examples/medical/openemr-browser/recipe.json")).unwrap();
     let root = fetch_commit(
         Path::new("target/browser-sources"),
         &original.source.repository,
@@ -1011,7 +1012,7 @@ fn openemr_browser_registers_patient_and_reads_back_visit() {
             domaid::workspace::empty_workspace("openemr".into(), "OpenEMRの構成と実試験".into());
         w.architecture_models.push(
             serde_json::from_str(include_str!(
-                "../examples/openemr-browser/architecture.json"
+                "../examples/medical/openemr-browser/architecture.json"
             ))
             .unwrap(),
         );

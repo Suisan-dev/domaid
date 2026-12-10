@@ -10,7 +10,7 @@ npx playwright install --with-deps chromium
 cargo build --locked
 umask 077
 printf '%s' '{"username":"admin","password":"Admin123"}' > /tmp/eel-openmrs-secrets.json
-EEL_BROWSER_SECRETS_FILE=/tmp/eel-openmrs-secrets.json node tools/recipe-live.mjs examples/openmrs-browser/register-recipe.json openmrs-register --track-only
+EEL_BROWSER_SECRETS_FILE=/tmp/eel-openmrs-secrets.json node tools/recipe-live.mjs examples/medical/openmrs-browser/register-recipe.json openmrs-register --track-only
 ```
 
 Dockerのエンジンが必要。試行ごとに新しいDBとコンテナを作り、終了後に消す。既存のOpenMRSや実患者のデータには接続しない。ログインの値は、参照用の配布物が初期化で作る既定の管理者で、公開されている。試行の中のコンテナだけで使い、実環境には流用しない。結果は `evaluations/openmrs-register/summary.json` に残る。
@@ -50,7 +50,7 @@ Dockerのエンジンが必要。試行ごとに新しいDBとコンテナを作
 
 追跡が見つけた読み出し先と応答の観測先は、レシピに手で書いたものと同じだった。表と列の名前は、追跡には渡していない。
 
-`node tools/recipe-count.mjs examples/openmrs-browser/register-recipe.json` で数えた手書きの項目は、セレクタ14、通信のURL 1、DBの読み出し先1、判定条件3の計19件。候補で置き換えられるのは、通信のURL、DBの読み出し先、判定条件のうちDBの行とHTTPの状態の計4件である。セレクタ14件と画面の表示の条件1件は、手書きのまま残る。
+`node tools/recipe-count.mjs examples/medical/openmrs-browser/register-recipe.json` で数えた手書きの項目は、セレクタ14、通信のURL 1、DBの読み出し先1、判定条件3の計19件。候補で置き換えられるのは、通信のURL、DBの読み出し先、判定条件のうちDBの行とHTTPの状態の計4件である。セレクタ14件と画面の表示の条件1件は、手書きのまま残る。
 
 バックエンドの準備にかかった時間は、上限だけを手元で延ばした実行ファイルでの2回（781秒、791秒）と、この実行（777秒）の3回とも約13分だった。変更前の上限（300秒）のままの基盤では、判定は「判定できない」になった。
 
@@ -59,7 +59,7 @@ Dockerのエンジンが必要。試行ごとに新しいDBとコンテナを作
 gateway のイメージのnginxは、IPv6でも待ち受ける設定（`listen [::]:80`）で起動する。カーネルにIPv6がないホストでは、この行で起動に失敗し、gateway が準備できない。レシピは配布物の起動のしかたのままにしてある。そのホストで試す場合は、`--command` で、その実行に限って起動コマンドを置き換える。
 
 ```sh
-EEL_BROWSER_SECRETS_FILE=/tmp/eel-openmrs-secrets.json node tools/recipe-live.mjs examples/openmrs-browser/register-recipe.json openmrs-register --track-only \
+EEL_BROWSER_SECRETS_FILE=/tmp/eel-openmrs-secrets.json node tools/recipe-live.mjs examples/medical/openmrs-browser/register-recipe.json openmrs-register --track-only \
   '--command=gateway=["sh","-c","sed -i '"'"'/\\[::\\]/d'"'"' /etc/nginx/templates/default.conf.template && exec /docker-entrypoint.sh nginx -g '"'"'daemon off;'"'"'"]'
 ```
 

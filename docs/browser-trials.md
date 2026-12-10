@@ -38,7 +38,7 @@ ChromiumはPlaywrightに固定された通常版をheadlessモードで起動し
 - 参照先は、`database`の一覧で前にある読み出しに限る。後ろや自分自身を指す指定（循環を含む）は、レシピの検査で拒否する。`match_value`とは同時に指定できない。`before_actions`の読み出しは、参照先も`before_actions`のものに限る。
 - 基盤は一覧の順に読み、同じ回（操作の前、操作の後、故障の解除後）で先に読んだ参照先の結果を使う。
 - 参照先の読み出しが失敗した、0行か2行以上だった、列が空かNULLだった場合は、読まずに理由を残す。この読み出しを使う条件は「観測できなかった」になり、行が無かったとは扱わない。
-- 例：`examples/openelis-browser/empty-emergency-contact-recipe.json`（患者→連絡先→person の3段）。
+- 例：`examples/medical/openelis-browser/empty-emergency-contact-recipe.json`（患者→連絡先→person の3段）。
 
 複数テーブルの結合を1つの照会で行うこと、件数を2以上の数と比べること、実際の業務上の閲覧権限は未対応。
 
@@ -253,7 +253,7 @@ DBの探索には、全体で90秒の制限時間がある。列の一覧の取�
 - `keep_checks`は、残す判定条件を`ids`か`id_prefix`で指定する。`add_checks`は判定条件を足す。
 - 指定した手順や判定条件がレシピにない場合、足す条件のIDが重複する場合、派生したレシピが検査に通らない場合は、一覧の読み込み全体が失敗する。一部だけを黙って省かない。
 
-OpenEMRの3件は`examples/openemr-browser/soap.catalog.json`にある。`EEL_RECIPE_DIR=examples`で起動すると、変更前にバイナリへ含めていた一覧と同じJSONを返す。同じであることは`src/browser_recipes.rs`のテストで確かめる。
+OpenEMRの3件は`examples/medical/openemr-browser/soap.catalog.json`にある。`EEL_RECIPE_DIR=examples/medical`で起動すると、変更前にバイナリへ含めていた一覧と同じJSONを返す。同じであることは`src/browser_recipes.rs`のテストで確かめる。
 
 ## DBの種類
 

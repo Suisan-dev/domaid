@@ -64,6 +64,15 @@ try {
       groups: [{ id: 'privacy', label: '合成の個人情報の分類' }, { id: 'medical-security', label: '合成の安全管理の分類' }],
       priority_rule: '優先度は決まった規則で付ける（合成）', model_call: { response_id: 'fake-scan', response_model: 'fake' } }) });
   });
+  const profiles = [];
+  await page.route('**/api/v1/agent/flow-profile', route => {
+    const body = route.request().postDataJSON(); profiles.push(body);
+    return route.fulfill({ json: body.confirm
+      ? { stage: 'sent', status: 'candidate', method: 'rules', traits: [{ id: 'health_data', label: '合成の診療の情報', evidence: [{ kind: 'packages', signal: 'fhir', ref: 'package.json', matched: 'fhir' }] }],
+        known_traits: [{ id: 'health_data', label: '合成の診療の情報' }, { id: 'payment', label: '合成の決済' }], uncovered_traits: [], manifests_skipped: [{ path: 'pom.xml', reason: '合成' }] }
+      : { stage: 'preview', destination: '合成のAIエージェント（モデルへは送らない）', path: '/v1/profile', bytes: 10, payload_sha256: 'a'.repeat(64), note: '合成',
+        payload: { summary: body.summary, paths: ['app/auth.py', 'package.json'], manifests: [{ path: 'package.json', text: '{}' }] } } });
+  });
   await page.route('**/api/v1/agent/ask', route => {
     const body = route.request().postDataJSON();
     return route.fulfill({ json: sendOrPreview('ask', body, { question: body.question }, { stage: 'sent', answer: '合成の回答：法定保存年限以上保存する。', grounded: true, citations: [citation('provider-security', '合成の提供事業者ガイドライン', '37', 'ログの保存期間')] }) });
@@ -124,6 +133,20 @@ try {
   assert.match(await page.locator('[data-files-count]').innerText(), /4件中3件を外します/);
   await page.getByRole('button', { name: '次へ' }).click();
   await page.locator('#desc').fill('合成の診療所のタスク管理');
+  // 文書の分野：推定は送る前に確かめ、推定した特徴を根拠つきで示す。人が外した特徴は照合に渡さない。
+  await page.getByRole('button', { name: '特徴を推定する' }).click();
+  const profilePreview = page.locator('[data-profile-preview]'); await profilePreview.waitFor();
+  assert.deepEqual(profiles[0], { repository, commit, summary: '合成の診療所のタスク管理' }, '確認の段階では送らない');
+  assert.match(await profilePreview.innerText(), /モデルへは送らない[\s\S]*2件[\s\S]*package\.json/);
+  assert.equal(await page.getByRole('button', { name: 'この内容で推定する' }).isDisabled(), true);
+  await page.locator('#agree-profile').check(); await page.getByRole('button', { name: 'この内容で推定する' }).click();
+  await page.locator('[data-traits]').waitFor();
+  assert.deepEqual(profiles[1].confirm, { payload_sha256: 'a'.repeat(64), synthetic_only: true });
+  assert.match(await page.locator('[data-trait="health_data"]').innerText(), /推定した[\s\S]*依存：package\.json に「fhir」/);
+  assert.equal(await page.getByRole('checkbox', { name: '合成の診療の情報' }).isChecked(), true);
+  assert.equal(await page.getByRole('checkbox', { name: '合成の決済' }).isChecked(), false);
+  await page.getByRole('checkbox', { name: '合成の決済' }).check();
+  await page.getByRole('checkbox', { name: '合成の決済' }).uncheck();
   // その先のモデルを確かめられない場合は、送れない。
   agentStatus = { ...agentStatus, model: null, model_error: 'AIエージェントに接続できません: 合成' };
   await page.getByRole('button', { name: '次へ' }).click();
@@ -142,6 +165,8 @@ try {
   assert.equal(requests.scan.length, 1); assert.equal(requests.scan[0].confirm, undefined, '確認の段階では送らない');
   assert.deepEqual(requests.scan[0].files, ['app/auth.py']);
   assert.equal('screen_evidence' in requests.scan[0], false);
+  assert.deepEqual(requests.scan[0].traits, ['health_data'], '人が残した特徴だけを照合に渡す');
+  assert.match(await page.locator('[data-preview]').innerText(), /文書の分野\s+分野を問わない文書と、次の特徴に合う文書：合成の診療の情報/);
   assert.equal(await page.getByRole('button', { name: '照合を始める' }).isDisabled(), true);
   await page.locator('#agree').check(); await page.getByRole('button', { name: '照合を始める' }).click();
 

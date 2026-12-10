@@ -56,7 +56,7 @@ try {
  const cliBackup=join(output,'cli-backup.json');execFileSync(binary,['case','backup',casePath,'--output',cliBackup]);assert.deepEqual(JSON.parse(await readFile(cliBackup,'utf8')),saved);
  let liveReader=null;
  if(process.argv.includes('--live')) {
-  const response=await fetch(url+'/api/v1/understand',{method:'POST',headers,body:JSON.stringify({operation:'read',url:'https://github.com/Suisan-neki/mugiurushi',reference:'63c8dac0789ed712f267a9956f5f012c645aea88'})});
+  const response=await fetch(url+'/api/v1/understand',{method:'POST',headers,body:JSON.stringify({operation:'read',url:'https://github.com/Suisan-neki/domaid',reference:'63c8dac0789ed712f267a9956f5f012c645aea88'})});
   const body=await response.json();assert.equal(response.status,200,body.error);
   assert.equal(body.source.commit,'63c8dac0789ed712f267a9956f5f012c645aea88');
   liveReader={commit:body.source.commit,inventory:body.source.inventory.length,read_files:body.source.files_read.length};

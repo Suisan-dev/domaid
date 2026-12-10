@@ -28,7 +28,7 @@ function archive(/** @type {any} */ record, /** @type {string} */ reason) {
 /** 今の記録の、コードをたどった調べの記録のID。調べていなければ null。 */
 export function investigationId(/** @type {any} */ record) { return record?.investigation?.result?.record ?? null; }
 
-/** 今の調べの懸念のうち、確かめ方が「麦漆で動かす」もの。試験の案の候補にできる。 */
+/** 今の調べの懸念のうち、確かめ方が「domaidで動かす」もの。試験の案の候補にできる。 */
 export function runConcerns(/** @type {any} */ record) {
   return (record?.investigation?.result?.concerns || []).filter((/** @type {any} */ c) => c?.check?.by === 'run');
 }
@@ -126,7 +126,7 @@ export function carryablePlan(/** @type {any} */ records, /** @type {string} */ 
 
 /** 前のコミットの記録（照合・回答・了承した試験）を、今のコミットの新しい記録に写す。了承と結果は写さない（人が今のコミットで了承し直す）。
  * 照合も案も前のコミットのコードから作ったものなので、どのコミットから引き継いだかを照合と案に残す。
- * paths は今のコミットのファイル、entrypoints は今のコミットで麦漆が判定した起動の候補。
+ * paths は今のコミットのファイル、entrypoints は今のコミットでdomaidが判定した起動の候補。
  * 起動するファイルが今のコミットの起動の候補にない試験は、試験の設定を外して理由を残す（自動では実行しない）。 */
 export function carriedPlan(/** @type {any} */ previous, /** @type {string} */ from, /** @type {string[]} */ paths, /** @type {string[]} */ entrypoints) {
   const p = structuredClone(previous);

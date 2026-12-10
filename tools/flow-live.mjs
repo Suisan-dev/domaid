@@ -15,7 +15,7 @@ import { createServer } from 'node:net';
 import { chromium } from 'playwright';
 
 const root = resolve(import.meta.dirname, '..');
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 const agentDir = process.env.MUGIURUSHI_AI_DIR;
 assert(agentDir, 'MUGIURUSHI_AI_DIR（mugiurushi-ai のチェックアウト）を指定してください');
 assert(process.env.MUGIURUSHI_AI_MODEL, 'MUGIURUSHI_AI_MODEL を指定してください');
@@ -58,12 +58,12 @@ try {
   await writeFile(join(data, 'snapshots', REPO, commit + '.json'), JSON.stringify({ schema: 1, fullName: REPO, reference: commit, commit, inventory, files, omitted: [] }));
   record.commit = commit;
 
-  // 3. mugiurushi の画面版を、AIエージェントの設定つきで起動する。AIの認証は本体の子プロセスの環境から外す。
+  // 3. domaid の画面版を、AIエージェントの設定つきで起動する。AIの認証は本体の子プロセスの環境から外す。
   const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
   const app = spawn(binary, ['app', data, '--port', '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
-  const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi');
-  stage('mugiurushi を起動（AIエージェントの設定つき）');
+  const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  stage('domaid を起動（AIエージェントの設定つき）');
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));

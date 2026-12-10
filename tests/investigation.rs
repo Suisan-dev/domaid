@@ -1,5 +1,5 @@
 //! 操作を出発点にコードをたどる往復（#230 の段階3）。架空のリポジトリと、応答を順に返す偽のAIエージェントで確かめる。
-use mugiurushi::{
+use domaid::{
     agent::Config,
     investigation::{InvestigateRequest, ScopeConfirm, Source, investigate},
 };
@@ -54,7 +54,7 @@ fn fixture(name: &str) -> Fixture {
 /// 架空の診療所のリポジトリに、ファイルを足したもの。
 fn fixture_with(name: &str, extra: &[(String, String)]) -> Fixture {
     let root = std::env::temp_dir().join(format!(
-        "mugiurushi-investigation-{name}-{}",
+        "domaid-investigation-{name}-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&root);
@@ -252,12 +252,17 @@ fn run(f: &Fixture, agent: &Agent, rounds: usize) -> std::io::Result<Value> {
 
 /// AIエージェント（mugiurushi-ai）との受け渡しを固定したファイルと比べる。
 /// 同じファイルを mugiurushi-ai の `tests/contract/mugiurushi/` に置き、そちらの試験が入力として使う。
-/// 内容を変えた場合は `MUGIURUSHI_UPDATE_CONTRACT=1` で書き直し、mugiurushi-ai の側も同じ内容に更新する。
+/// 内容を変えた場合は `DOMAID_UPDATE_CONTRACT=1` で書き直し、mugiurushi-ai の側も同じ内容に更新する。
 fn contract(name: &str, actual: &Value) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/contract/agent")
         .join(name);
-    if std::env::var_os("MUGIURUSHI_UPDATE_CONTRACT").is_some() {
+    // 旧名（2026-12 に domaid へ改名）は読み替えない。書き直したつもりで比べるだけになるのを防ぐため止める。
+    assert!(
+        std::env::var_os("MUGIURUSHI_UPDATE_CONTRACT").is_none(),
+        "MUGIURUSHI_UPDATE_CONTRACT は DOMAID_UPDATE_CONTRACT に変わりました"
+    );
+    if std::env::var_os("DOMAID_UPDATE_CONTRACT").is_some() {
         fs::write(&path, serde_json::to_string_pretty(actual).unwrap() + "\n").unwrap();
     }
     let expected: Value = serde_json::from_str(
@@ -267,7 +272,7 @@ fn contract(name: &str, actual: &Value) {
     assert_eq!(
         actual,
         &expected,
-        "{} と送る内容が違う。MUGIURUSHI_UPDATE_CONTRACT=1 で書き直す",
+        "{} と送る内容が違う。DOMAID_UPDATE_CONTRACT=1 で書き直す",
         path.display()
     );
 }

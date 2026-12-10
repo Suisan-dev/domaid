@@ -532,7 +532,7 @@ fn handle_request(
                     serde_json::json!({
                         "schema_version": 1,
                         "links": links,
-                        "note": "指紋の一致は麦漆が判定する。違いの一覧は記録した設定どうしの比較で、記録しない値（コンテナの環境変数の値）の違いは示せない",
+                        "note": "指紋の一致はdomaidが判定する。違いの一覧は記録した設定どうしの比較で、記録しない値（コンテナの環境変数の値）の違いは示せない",
                     })
                 });
             result_response(stream, result)

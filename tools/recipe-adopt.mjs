@@ -6,7 +6,7 @@ const GENERATED = ['database_rows', 'browser_response', 'container_log'];
 
 /**
  * @param {object} recipe 候補のもとになった試行で実行したレシピ。値の追跡と、手順ごとの値の指定を含む。
- * @param {object} draft `mugiurushi case draft` の出力。
+ * @param {object} draft `domaid case draft` の出力。
  * @returns {object} 候補を取り込んだレシピ。`recipe` は変えない。
  */
 export function adopt(recipe, draft) {

@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 //! 汎用ケースの試験用データ。対象アプリの実行結果とは扱わない。
-use mugiurushi::{
+use domaid::{
     execution::{Criterion, ObservationOutcome},
     model::*,
     recording::new_run_directory,
@@ -98,14 +98,14 @@ pub fn import(path: &Path, trace: ReportedTrace) -> WorkspaceView {
 pub fn readback_aspects(check_id: &str) -> Change {
     Change::SetAspects {
         check_id: check_id.into(),
-        aspects: vec![mugiurushi::coverage::Aspect {
+        aspects: vec![domaid::coverage::Aspect {
             id: "readback-part".into(),
             text: "保存した記録を読み出せる".into(),
             origin: "合成の記入者".into(),
-            observation: Some(mugiurushi::coverage::ObservationKind::ReportedObservation),
-            trial_checks: vec![mugiurushi::coverage::TrialLink {
+            observation: Some(domaid::coverage::ObservationKind::ReportedObservation),
+            trial_checks: vec![domaid::coverage::TrialLink {
                 id: "readback".into(),
-                fingerprint: mugiurushi::coverage::criterion_fingerprint(&Criterion {
+                fingerprint: domaid::coverage::criterion_fingerprint(&Criterion {
                     assertion: "readback".into(),
                     subject: "record-1".into(),
                 }),
@@ -124,32 +124,32 @@ pub fn import_pass(path: &Path) -> WorkspaceView {
 pub fn execute(
     repository_root: &Path,
     output: &Path,
-    recipe: mugiurushi::execution::Recipe,
+    recipe: domaid::execution::Recipe,
     condition: Condition,
     previous_run: Option<String>,
 ) -> std::io::Result<RunResult> {
-    mugiurushi::execution::execute_with_mode(
+    domaid::execution::execute_with_mode(
         repository_root,
         output,
         recipe,
         condition,
         previous_run,
-        mugiurushi::execution::ExecutionMode::Local,
+        domaid::execution::ExecutionMode::Local,
     )
 }
 
 pub fn run_external(
     directory: &Path,
     repository_root: &Path,
-    recipe: mugiurushi::execution::Recipe,
+    recipe: domaid::execution::Recipe,
     actor: String,
     reason: String,
 ) -> std::io::Result<WorkspaceView> {
-    mugiurushi::workspace::run_external_mode(
+    domaid::workspace::run_external_mode(
         directory,
         repository_root,
         recipe,
-        mugiurushi::execution::ExecutionMode::Local,
+        domaid::execution::ExecutionMode::Local,
         actor,
         reason,
     )
@@ -160,10 +160,10 @@ pub fn run_external(
 pub fn spawn_case_execute(
     directory: &Path,
     repository_root: &Path,
-    recipe: &mugiurushi::execution::Recipe,
+    recipe: &domaid::execution::Recipe,
 ) -> std::process::Child {
     use std::process::{Command, Stdio};
-    let binary = env!("CARGO_BIN_EXE_mugiurushi");
+    let binary = env!("CARGO_BIN_EXE_domaid");
     let cli = |args: &[&str]| {
         let output = Command::new(binary)
             .args(args)

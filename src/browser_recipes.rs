@@ -359,7 +359,7 @@ mod tests {
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "mugiurushi-catalog-{name}-{}-{}",
+            "domaid-catalog-{name}-{}-{}",
             std::process::id(),
             crate::recording::unix_ms().unwrap()
         ));
@@ -441,7 +441,7 @@ mod tests {
     fn an_unset_directory_lists_nothing_instead_of_a_built_in_target() {
         let value = catalog_from(None).unwrap();
         assert_eq!(value["recipes"].as_array().unwrap().len(), 0);
-        assert!(load(Path::new("/nonexistent/mugiurushi-recipes")).is_err());
+        assert!(load(Path::new("/nonexistent/domaid-recipes")).is_err());
     }
 
     #[test]

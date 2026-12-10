@@ -1,4 +1,4 @@
-use mugiurushi::{environment::*, recording::*};
+use domaid::{environment::*, recording::*};
 use std::{fs, path::Path};
 
 fn recipe() -> Recipe {

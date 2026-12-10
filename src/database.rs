@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, time::Duration};
 /// 期限つきの照会が最初に出す行の目印。続けて、その接続のサーバー側の番号が並ぶ。
 pub const SESSION_MARK: &str = "#session";
 /// 期限つきの照会の接続に付ける名前。PostgreSQLで、止める相手を取り違えないために使う。
-const LIMITED_APPLICATION: &str = "mugiurushi-scan";
+const LIMITED_APPLICATION: &str = "domaid-scan";
 /// 接続を止める操作そのものに、サーバー側で許す時間。
 const CANCEL_STATEMENT_MS: u64 = 4000;
 
@@ -544,7 +544,7 @@ mod tests {
                 Duration::from_millis(2500),
             )
             .unwrap();
-        assert!(pg.env.iter().any(|e| e == "PGAPPNAME=mugiurushi-scan"));
+        assert!(pg.env.iter().any(|e| e == "PGAPPNAME=domaid-scan"));
         assert!(
             pg.env
                 .iter()
@@ -596,7 +596,7 @@ mod tests {
         // 止める操作の接続は、止める相手と同じ名前を名乗らない。
         assert!(!pg.env.iter().any(|e| e.starts_with("PGAPPNAME=")));
         assert!(pg.argv.iter().any(|a| a
-            == "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid=41 AND application_name='mugiurushi-scan'"));
+            == "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid=41 AND application_name='domaid-scan'"));
         assert!(DatabaseEngine::Other.cancel(&env(&[]), "d", 41).is_none());
         // 最後の行が0のときだけ、残っていないと読む。
         assert_eq!(DatabaseEngine::cancelled("1\n0\n"), Some(true));

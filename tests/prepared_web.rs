@@ -1,4 +1,4 @@
-use mugiurushi::{environment::*, prepared_web::*, recording::*};
+use domaid::{environment::*, prepared_web::*, recording::*};
 use std::{
     fs,
     path::{Path, PathBuf},

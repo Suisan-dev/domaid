@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync, execFileSync} from 'node:child_process';
 
-const root = path.resolve(import.meta.dirname, '..'), bin = process.env.REVIEW_BINARY || path.join(root, 'target/debug/mugiurushi');
+const root = path.resolve(import.meta.dirname, '..'), bin = process.env.REVIEW_BINARY || path.join(root, 'target/debug/domaid');
 const output = path.join(root, 'evaluations', 'openemr-relay');
 // --reuse を付けると、保存済みの5回の試行（記録2回、切断3回）から、要約だけを作り直す。
 const reuse = process.argv.includes('--reuse');

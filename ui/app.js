@@ -116,7 +116,7 @@ function renderOverview() {
 }
 function setExplanation(audience) {
   // 保存形式のoperatorは概要表示を指す。記録者の役割とは連動させない。
-  state.audience = audience; remember('mugiurushi-explanation', audience);
+  state.audience = audience; remember('domaid-explanation', audience);
   if (state.source) { screen('system'); renderOverview(); run(renderGraph); selectNode(state.selected); renderConcerns(); }
 }
 $('change-detail').addEventListener('click', () => { saveDraft(); setExplanation(state.audience === 'developer' ? 'operator' : 'developer'); });
@@ -267,7 +267,7 @@ function workbenchLink(label, check, m, step) {
 }
 async function restore() {
   // 旧画面の立場選択は引き継がず、開発者向けの技術情報を既定にする。
-  state.audience = remembered('mugiurushi-explanation') === 'operator' ? 'operator' : 'developer';
+  state.audience = remembered('domaid-explanation') === 'operator' ? 'operator' : 'developer';
   initializeRecorder();
   const params = new URLSearchParams(location.search);
   screen('repository');

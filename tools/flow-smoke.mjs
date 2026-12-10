@@ -26,7 +26,7 @@ await writeFile(join(data, 'snapshots', repository, large + '.json'), JSON.strin
   inventory: largeFiles.map(path => ({ path, mode: '100644', size: 100 })),
   files: Object.fromEntries(largeFiles.map(p => [p, '# 架空\n'])), omitted: [],
 }));
-const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi'), ['app', data, '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/domaid'), ['app', data, '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 try {
   const url = await new Promise((ok, no) => {
@@ -170,7 +170,7 @@ try {
   const investigation = page.locator('[data-investigation]'); await investigation.waitFor();
   assert.deepEqual(investigations[1].confirm, { scope_sha256: 'f'.repeat(64) });
   assert.equal(await investigation.getAttribute('data-investigation'), 'concluded');
-  assert.match(await investigation.innerText(), /懸念 1件[\s\S]*往復2回、送った資料2件[\s\S]*2つ目の認証がない[\s\S]*このリポジトリのコードと設定[\s\S]*麦漆で動かして確かめる[\s\S]*院外から使うか/);
+  assert.match(await investigation.innerText(), /懸念 1件[\s\S]*往復2回、送った資料2件[\s\S]*2つ目の認証がない[\s\S]*このリポジトリのコードと設定[\s\S]*domaidで動かして確かめる[\s\S]*院外から使うか/);
   assert.equal(await investigation.locator('[data-usage]').innerText(), '使ったトークン：入力 12,345（うちキャッシュから読んだ分 不明、キャッシュに書いた分 2,000）、出力 678。モデルの呼び出し2回');
   assert.equal(await investigation.locator('[data-evidence]').getAttribute('href'), `https://github.com/${repository}/blob/${commit}/app/auth.py#L1-L2`);
   // 結果は記録に残り、開き直しても送り直さずに出る。

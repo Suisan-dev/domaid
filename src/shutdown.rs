@@ -296,7 +296,7 @@ mod tests {
     fn collecting_stops_the_held_process_group_and_its_descendants() {
         use std::os::unix::process::CommandExt;
         let directory =
-            std::env::temp_dir().join(format!("mugiurushi-shutdown-{}", std::process::id()));
+            std::env::temp_dir().join(format!("domaid-shutdown-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let marker = directory.join("grandchild");
         let _ = std::fs::remove_file(&marker);

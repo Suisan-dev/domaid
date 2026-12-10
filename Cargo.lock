@@ -194,6 +194,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "domaid"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "toml",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -649,27 +670,6 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "mugiurushi"
-version = "0.1.0"
-dependencies = [
- "axum",
- "hyper",
- "hyper-util",
- "libc",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2",
- "thiserror",
- "tokio",
- "toml",
- "ureq",
- "url",
 ]
 
 [[package]]

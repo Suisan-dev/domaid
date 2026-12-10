@@ -8,7 +8,7 @@ import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
 
 const root = resolve(import.meta.dirname, '..');
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 const output = join(root, 'test-results');
 const REPO = 'https://github.com/sjl/t';
 const BEFORE = '70817fd';
@@ -87,7 +87,7 @@ try {
   await writeFile(join(output, 'app-understand.txt'), understand);
   for (const text of ['読んだ範囲', '目的', '起動のしかたと入口', '主な構成と役割', '入力から保存・送信まで', 'TaskDict.write', '簡易解析', '作者の説明', '解析の推測'])
     assert.ok(understand.includes(text), `理解の画面に「${text}」がない`);
-  assert.match(understand, /件のうち \d+ 件は、固定コミットのファイルと行に存在することを麦漆が確かめました/);
+  assert.match(understand, /件のうち \d+ 件は、固定コミットのファイルと行に存在することをdomaidが確かめました/);
   log('修正前のコミットを読み、目的・起動・構成・処理の流れを根拠付きで表示した');
   await shot('understand');
 
@@ -162,7 +162,7 @@ try {
     await openDetails(card.getByText('確認項目と説明の履歴', { exact: true }));
     await card.locator('.statement[data-kind="implementation"]').waitFor();
   };
-  await linkAs('sjl-t-1', 244, 'TaskDict.write が tasks ファイルを書き込み用に開き、タスクを1行ずつ書き込む。一覧の表示は同じファイルを読み直す。', '試験用の値でタスクを追加し、麦漆が保存先 tasks を直接読み出して値があること、別のプロセスで一覧を表示して値が出ることを確かめる。');
+  await linkAs('sjl-t-1', 244, 'TaskDict.write が tasks ファイルを書き込み用に開き、タスクを1行ずつ書き込む。一覧の表示は同じファイルを読み直す。', '試験用の値でタスクを追加し、domaidが保存先 tasks を直接読み出して値があること、別のプロセスで一覧を表示して値が出ることを確かめる。');
   await linkAs('sjl-t-2', 244, '書き込みに失敗すると BadFile が発生し、_main がエラー表示に変える。終了コードは読んだ範囲では指定されていない。', '保存先を書き込み不可にして追加し、終了コードが0以外か、エラー表示があるか、保存先に値が書かれていないかを確かめる。');
   view = await caseView();
   assert.equal(view.workspace.checks.find(c => c.id === 'sjl-t-1').source.commit.slice(0, 7), BEFORE);
@@ -246,7 +246,7 @@ try {
   // 観測の欠落: 基盤の読み出しを止めると、前の成功で補わず「判定できない」。
   await page.locator('#steps').getByRole('link', { name: /実際に試す/ }).click();
   await page.getByRole('button', { name: '次へ：試す状況を選ぶ', exact: true }).click();
-  await page.getByLabel(/麦漆による保存先の読み出しを止める/).check();
+  await page.getByLabel(/domaidによる保存先の読み出しを止める/).check();
   await runTrial();
   result = await page.locator('#result-body').innerText();
   assert.match(result, /現在の判定[\s\S]*検証未通過/);

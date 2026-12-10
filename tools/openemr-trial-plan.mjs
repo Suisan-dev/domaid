@@ -53,7 +53,7 @@ export function loadWorkspace(location) {
   }
   check(!fs.existsSync(path.join(location, 'restore.pending')), '復元が完了していません');
   const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-  const binary=process.env.REVIEW_BINARY||path.join(root,'target/debug/mugiurushi');
+  const binary=process.env.REVIEW_BINARY||path.join(root,'target/debug/domaid');
   const result=execFileSync(binary,['case','show',path.resolve(location)],{encoding:'utf8',maxBuffer:256*1024*1024,stdio:['ignore','pipe','pipe']});
   return JSON.parse(result).workspace;
 }

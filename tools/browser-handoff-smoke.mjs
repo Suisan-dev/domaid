@@ -23,7 +23,7 @@ for (const sha of [before, commit]) await writeFile(join(data, 'snapshots', repo
 }));
 const secrets = join(temp, 'secrets.json');
 await writeFile(secrets, JSON.stringify({ username: 'eel-operator', password: 'eel-pass-trial' }), { mode: 0o600 });
-const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi'), ['app', data, '--port', '0'], {
+const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/domaid'), ['app', data, '--port', '0'], {
   cwd: root, env: { ...process.env, EEL_BROWSER_SECRETS_FILE: relative(root, secrets), EEL_RECIPE_DIR: join(root, 'examples') }, stdio: ['ignore', 'pipe', 'pipe'],
 });
 let browser;
@@ -38,7 +38,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(15000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => sessionStorage.setItem('eel-person', JSON.stringify({ name: '合成の試験担当', role: 'developer' })));
-  // AIエージェントの案（偽物）。採用は画面で人が選び、保存は麦漆の set_aspects で行う。
+  // AIエージェントの案（偽物）。採用は画面で人が選び、保存はdomaidの set_aspects で行う。
   await page.route('**/api/v1/agent', route => route.fulfill({ json: { status: 'configured', endpoint: 'http://127.0.0.1:8787', model: 'fake-model', message: '合成' } }));
   const proposeRequests = [];
   await page.route('**/api/v1/agent/propose', route => {
@@ -123,7 +123,7 @@ try {
   await editor.getByRole('button', { name: '確かめたい部分を追加する' }).click();
   await editor.locator('[data-aspect] textarea').nth(1).fill('診療データが意図しない外部へ送信されない');
   await editor.locator('[data-aspect] select').nth(1).selectOption('external_destination');
-  assert.match(await editor.locator('[data-aspect]').nth(1).innerText(), /麦漆では観測できない/);
+  assert.match(await editor.locator('[data-aspect]').nth(1).innerText(), /domaidでは観測できない/);
   assert.match(await editor.locator('[data-uncovered]').innerText(), /外部へ送信されない/);
   const saveButton = editor.getByRole('button', { name: '対応づけを保存する' });
   assert.equal(await saveButton.isDisabled(), false, '変更があれば保存できる');
@@ -132,7 +132,7 @@ try {
   v = await view();
   assert.deepEqual(v.workspace.checks[0].aspects.map(a => [a.observation, a.trial_checks.map(l => l.id)]), [['database_rows', ['soap-subjective-row']], ['external_destination', []]]);
   const savedLink = v.workspace.checks[0].aspects[0].trial_checks[0];
-  assert.equal(savedLink.fingerprint.length, 64, '麦漆が判定条件の内容を指紋にして保存する'); assert.equal(savedLink.definition, undefined); assert.match(savedLink.label, /SOAP subjectiveの保存/);
+  assert.equal(savedLink.fingerprint.length, 64, 'domaidが判定条件の内容を指紋にして保存する'); assert.equal(savedLink.definition, undefined); assert.match(savedLink.label, /SOAP subjectiveの保存/);
   // AIの案は、人がチェックした案だけを加え、保存しても既存の部分のIDと対応づけは変わらない。加えた部分の対応づけは空。
   const proposals = editor.locator('[data-agent-proposals]');
   await proposals.getByRole('button', { name: /AIに確かめる範囲の案を出してもらう/ }).click();
@@ -191,7 +191,7 @@ try {
   assert.deepEqual(scanRequests[1].confirm, { payload_sha256: 'b'.repeat(64), synthetic_only: true });
   assert.equal(await scan.locator('[data-scan-finding]').count(), 2);
   assert.match(await scan.locator('[data-scan-finding="0"]').innerText(), /判定条件にできます。ただし、この要求をこの観測で確かめられるかは確かめていません/);
-  assert.match(await scan.locator('[data-scan-finding="1"]').innerText(), /この確かめ方は、麦漆の試験では観測しません/);
+  assert.match(await scan.locator('[data-scan-finding="1"]').innerText(), /この確かめ方は、domaidの試験では観測しません/);
   assert.match(await scan.locator('[data-scan-sources]').innerText(), /合成の未取り込み[\s\S]*取り込まれていない/);
   assert.match(await scan.locator('[data-scan-not-covered]').innerText(), /合成の照合できなかった点/);
   assert.doesNotMatch(await scan.innerText(), /undefined/);
@@ -216,7 +216,7 @@ try {
   assert.match(await editor2.locator('[data-uncovered]').innerText(), /form_soap に保存される/, '変わった判定条件への対応づけはこの試験では確かめない');
   // 対応づけ直す前に、何が変わったかを対応づけた時点と現在の値で示す。環境変数の値は記録・表示しない。
   const comparison = editor2.locator('[data-link-comparison="soap-subjective-row"]');
-  assert.match(await comparison.innerText(), /対応づけた時点に麦漆が保存した設定/);
+  assert.match(await comparison.innerText(), /対応づけた時点にdomaidが保存した設定/);
   assert.match(await comparison.innerText(), /変わった設定: .*故障の条件（1 件）/);
   assert.match(await comparison.locator('[data-change-section="故障の条件"]').innerText(), /normal[\s\S]*database_stopped/);
   assert.equal(await comparison.locator('[data-change-section="ブラウザの準備"]').count(), 1, '保存前の操作が準備へ移ったことを示す');

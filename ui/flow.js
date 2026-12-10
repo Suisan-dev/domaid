@@ -402,10 +402,10 @@ async function confirmScanScreen() {
 }
 
 // ---------- コードをたどって懸念を出す（#230）----------
-// 対象の操作を出発点に、AIエージェントが求めた検索と読み取りに麦漆が固定したコミットから答える往復を回す。
-// 送る中身は往復の前に決まらないので、最初に一度、麦漆が組み立てた範囲を確かめて了承する。
+// 対象の操作を出発点に、AIエージェントが求めた検索と読み取りにdomaidが固定したコミットから答える往復を回す。
+// 送る中身は往復の前に決まらないので、最初に一度、domaidが組み立てた範囲を確かめて了承する。
 const BASIS = { repository: 'このリポジトリのコードと設定', external_default: 'リポジトリの外にある製品の既定の動き（このコードからは確かめていない）' };
-const CHECK_BY = { read: 'コードをさらに読む', ask: '人に聞く', run: '麦漆で動かして確かめる' };
+const CHECK_BY = { read: 'コードをさらに読む', ask: '人に聞く', run: 'domaidで動かして確かめる' };
 const STOPPED = { concluded: 'AIエージェントが結論を返した', rounds: '往復の上限に達した（AIエージェントは結論を返していない）', carried: '前のコミットで試験にした懸念を引き継いだ（このコミットのコードはたどり直していない）' };
 function lineUrl(/** @type {string} */ path, /** @type {number} */ start, /** @type {number} */ end, /** @type {string | undefined} */ commit = undefined) {
   const s = state.source;
@@ -501,7 +501,7 @@ function investigationResult(/** @type {any} */ saved) {
 }
 
 // ---------- 懸念を試験の案の候補にする（#230）----------
-// 確かめ方が「麦漆で動かす」の懸念だけを候補にする。懸念は「こうなると問題」という形なので、候補の要求の文は「その懸念が起きていないこと」にする。
+// 確かめ方が「domaidで動かす」の懸念だけを候補にする。懸念は「こうなると問題」という形なので、候補の要求の文は「その懸念が起きていないこと」にする。
 const concernChosen = new Map();
 function evidenceText(/** @type {any} */ c) { return concernEvidenceText(c, state.source.commit); }
 function concernCandidate(/** @type {any} */ c) { return concernPlanCandidate(c, state.source.commit); }
@@ -688,7 +688,7 @@ function candidatesOf(/** @type {any} */ r) {
 }
 const topPriority = (/** @type {any[]} */ fs) => fs.map(f => f?.priority).filter(Boolean).sort((a, b) => (/** @type {any} */ (PRIO_ORDER)[a] ?? 3) - (/** @type {any} */ (PRIO_ORDER)[b] ?? 3))[0];
 const commandOf = (/** @type {string} */ entry, /** @type {string[]} */ args) => ['python3', entry, ...args].map(a => /[\s"'{}]/.test(a) ? JSON.stringify(a) : a).join(' ');
-/** 試験の設定の表示。AIが案に含め、麦漆が検査した設定を、そのまま示す。 */
+/** 試験の設定の表示。AIが案に含め、domaidが検査した設定を、そのまま示す。 */
 /** 前のコミットから引き継いだ照合・試験の案であることの注記。今のコミットのコードは照合していないことを示す。 */
 function carriedNote(/** @type {string | undefined} */ from, /** @type {string} */ what) {
   return from ? h('p', { class: 'note', 'data-carried': from }, `${what}は、前のコミット ${short(from)} のコードから作ったものを引き継いでいます。今のコミット ${short(state.source.commit)} のコードは、AIと照合していません。照合し直すときは「1 照合の準備」から進めます。`) : null;
@@ -703,7 +703,7 @@ function trialView(/** @type {any} */ t, /** @type {Record<string, any>} */ find
   return [
     h('div', { class: 'full', 'data-trial': 'auto' }, h('h3', {}, '実行のしかた'), h('p', { class: 'code small' }, commandOf(tr.entrypoint, tr.args)),
       tr.readback ? h('p', { class: 'note' }, '続けて読み出す：', h('span', { class: 'code' }, commandOf(tr.readback.entrypoint, tr.readback.args))) : null,
-      h('p', { class: 'note' }, `試行ごとに新しい作業ディレクトリで起動します。{{test_value}} には、麦漆が試行ごとに作る架空の値（試験の値）が入ります。${tr.storage ? `保存先 ${tr.storage} を麦漆が直接読み出します。` : ''}`),
+      h('p', { class: 'note' }, `試行ごとに新しい作業ディレクトリで起動します。{{test_value}} には、domaidが試行ごとに作る架空の値（試験の値）が入ります。${tr.storage ? `保存先 ${tr.storage} をdomaidが直接読み出します。` : ''}`),
       t.trial_note ? h('p', { class: 'note', 'data-trial-note': '' }, `AIの注記：${t.trial_note}`) : null),
     h('div', { class: 'full' }, h('h3', {}, '判定の条件'), h('ul', { class: 'items' }, tr.checks.map((/** @type {any} */ c) => {
       const of = owners(c.id);
@@ -889,25 +889,25 @@ function resultOf(/** @type {any} */ f) {
   const otherVersion = !!bound && bound !== state.source.commit;
   const st = otherVersion ? 'other_version' : !ev ? 'pending' : a?.status === 'observed' ? 'ok' : a?.status === 'contradicted' ? 'ng' : 'unconfirmed';
   const linked = (a?.trial_checks || []).length > 0;
-  // 対応づけた判定条件の、試行で記録した結果（麦漆の要約の文）。
+  // 対応づけた判定条件の、試行で記録した結果（domaidの要約の文）。
   const ids = new Set((a?.trial_checks || []).map((/** @type {any} */ l) => l.id));
   const observed = (ev?.summary?.items || []).filter((/** @type {any} */ i) => ids.has(i.id));
   const value = testValuesOf(ev?.run_id).find(v => observed.some((/** @type {any} */ i) => (i.detail || '').includes(v)));
   return { state: st, checkId, test, aspect: a, linked, boundCommit: bound, observed, runId: ev?.run_id, record: ev ? `試行 ${ev.run_id}${value ? `（試験で入力した値：${value}）` : ''}` : '—' };
 }
-/** 試行で使った試験の値。麦漆は試行のIDから作る（src/execution.rs：「eel-test-」か「EEL-TEST-」に、試行のIDの「run-」より後ろを続ける）。 */
+/** 試行で使った試験の値。domaidは試行のIDから作る（src/execution.rs：「eel-test-」か「EEL-TEST-」に、試行のIDの「run-」より後ろを続ける）。 */
 function testValuesOf(/** @type {string | undefined} */ runId) {
   const id = (runId || '').replace(/^run-/, '');
   return id ? [`eel-test-${id}`, `EEL-TEST-${id}`] : [];
 }
-/** 判定条件ごとの結果の説明（麦漆が記録した文）を、結果の画面で読みやすくする。記録した事実は変えない。
+/** 判定条件ごとの結果の説明（domaidが記録した文）を、結果の画面で読みやすくする。記録した事実は変えない。
  * 試行ごとに変わる試験の値は「試験で入力した値」と書き（値そのものは詳細の「記録」に示す）、読み出しの出力は試験の案の画面と同じ呼び方にする。 */
 function readable(/** @type {string} */ detail, /** @type {string | undefined} */ runId) {
   let text = detail || '';
   for (const v of testValuesOf(runId)) text = text.replaceAll(`「${v}」`, '試験で入力した値').replaceAll(v, '（試験で入力した値）');
   return text.replaceAll('別のプロセスで読み出した標準出力に', '読み出しの出力に');
 }
-/** 実際に確かめた判定条件（mugiurushi の試験設定の文言）。対応づけた判定条件が無ければ書かない。 */
+/** 実際に確かめた判定条件（domaid の試験設定の文言）。対応づけた判定条件が無ければ書かない。 */
 function checkedBy(/** @type {any} */ aspect) {
   return (aspect?.trial_checks || []).map((/** @type {any} */ l) => `- 確かめた判定条件: ${l.id} ${l.label || ''}`.trim());
 }
@@ -930,7 +930,7 @@ function stateText(/** @type {any} */ f) {
   if (res.state === 'ok') return h('span', { class: 'note' }, (res.observed || []).map((/** @type {any} */ i) => readable(i.detail, res.runId)).join('／') || '期待どおりの結果を観測した');
   if (res.state === 'other_version') return h('span', { class: 'note' }, `確認項目の参照先が ${short(res.boundCommit)} に変わっている（照合したのは ${short(state.source.commit)}）。このコミットの結果としては数えない`);
   if (res.state === 'pending') return h('span', { class: 'note' }, res.linked ? 'まだ実行していない' : 'まだ実行していない（試験の設定画面で設定して実行する）');
-  // 判定できなかった理由は、麦漆が記録した判定条件ごとの説明を優先する（読み出しが失敗した、など）。
+  // 判定できなかった理由は、domaidが記録した判定条件ごとの説明を優先する（読み出しが失敗した、など）。
   const why = (res.observed || []).map((/** @type {any} */ i) => readable(i.detail, res.runId)).filter(Boolean).join('／');
   return h('span', { class: 'note' }, `未確認：${why || `${res.aspect?.status_label || '状態を読み取れない'}。${res.aspect?.detail || ''}`}`);
 }
@@ -995,15 +995,15 @@ async function promptScreen() {
       const basis = f.concern
         ? ['根拠: コードから出た懸念（コードからの推定で、観測でも判定でもない）', `> ${f.concern.concern}`, `- コードからの推定: ${f.concern.estimate}`, `- 根拠の行: ${evidenceText(f.concern)}`]
         : [`根拠: ${docOf(c)}`, `> ${plain(c.excerpt)}`];
-      // 観測は判定条件の範囲と結果だけを書く。試験に使った値（麦漆が作った架空の値）は入れない。
+      // 観測は判定条件の範囲と結果だけを書く。試験に使った値（domaidが作った架空の値）は入れない。
       const obs = (f.res.observed || []).map((/** @type {any} */ i) => `- 観測（${i.scope}）: ${i.observed_label || i.observed}`);
       return [`## ${f.requirement}`, '', ...basis, '',
         `試験の結果（${f.res.test.name}／${f.res.record}）`, ...checkedBy(f.res.aspect), `- 試験の案の合格の条件: ${f.res.test.pass.join('／')}`, ...(obs.length ? obs : [`- 結果: ${f.res.aspect?.detail || f.res.aspect?.status_label || ''}`]), '',
         `関係しそうなコード: ${(f.concern ? [...new Set((f.concern.evidence || []).map((/** @type {any} */ e) => e.path))] : f.system_refs?.length ? f.system_refs : f.res.test.trial?.entrypoint ? [f.res.test.trial.entrypoint] : r.files || []).join('、')}`, ''];
     });
-    pre.textContent = ['# 修正の依頼（mugiurushi の試験結果から）', '', `対象: ${state.source.repository} の${state.branch ? ` ${state.branch} ブランチ（読み込んだコミット ${short(state.source.commit)}）` : `コミット ${short(state.source.commit)}`}`, 'このリポジトリを、次の項目を満たすように修正してください。', '',
+    pre.textContent = ['# 修正の依頼（domaid の試験結果から）', '', `対象: ${state.source.repository} の${state.branch ? ` ${state.branch} ブランチ（読み込んだコミット ${short(state.source.commit)}）` : `コミット ${short(state.source.commit)}`}`, 'このリポジトリを、次の項目を満たすように修正してください。', '',
       ...(blocks.length ? blocks : ['（直す項目を選んでください）']),
-      '## 進め方', '- 先に修正の方針を示してから、変更を小さく分けて行ってください。', '- 試験用の値や認証情報をコードに書き込まないでください。', '- 修正後は mugiurushi で同じ試験を実行し直します。修正しただけでは満たしたとは扱いません。'].join('\n');
+      '## 進め方', '- 先に修正の方針を示してから、変更を小さく分けて行ってください。', '- 試験用の値や認証情報をコードに書き込まないでください。', '- 修正後は domaid で同じ試験を実行し直します。修正しただけでは満たしたとは扱いません。'].join('\n');
   };
   build();
   const H3 = (/** @type {string} */ t) => h('h3', {}, t);

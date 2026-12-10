@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
-const root = resolve(import.meta.dirname,'..'), binary = process.env.REVIEW_BINARY || join(root,'target/debug/mugiurushi');
+const root = resolve(import.meta.dirname,'..'), binary = process.env.REVIEW_BINARY || join(root,'target/debug/domaid');
 const output = resolve(process.argv[2] || join(root,'evaluations','pinned-'+Date.now()));
 // 親だけを用意し、既存の試行ディレクトリは再利用しない。
 await mkdir(dirname(output), { recursive: true });

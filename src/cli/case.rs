@@ -1,5 +1,5 @@
 use super::{HELP, invalid, options, print_json, required};
-use mugiurushi::{
+use domaid::{
     backup,
     comparison::{self, CompareRequest},
     execution::ExecutionMode,
@@ -105,7 +105,7 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
         "draft" => {
             let opts = options(&args[2..], &["--evidence"])?;
             let evidence = required(&opts, "--evidence")?;
-            print_json(&mugiurushi::tracking::draft_for(
+            print_json(&domaid::tracking::draft_for(
                 &workspace::load(&directory)?,
                 &evidence,
             )?)

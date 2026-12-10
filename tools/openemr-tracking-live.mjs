@@ -7,7 +7,7 @@ import path from 'node:path';
 import {spawnSync, execFileSync} from 'node:child_process';
 import {count} from './recipe-count.mjs';
 
-const root = path.resolve(import.meta.dirname, '..'), bin = process.env.REVIEW_BINARY || path.join(root, 'target/debug/mugiurushi');
+const root = path.resolve(import.meta.dirname, '..'), bin = process.env.REVIEW_BINARY || path.join(root, 'target/debug/domaid');
 const perStep = process.argv.includes('--value-per-step');
 const output = path.join(root, 'evaluations', perStep ? 'openemr-tracking-per-step' : 'openemr-tracking');
 fs.rmSync(output, {recursive: true, force: true}); fs.mkdirSync(output, {recursive: true});

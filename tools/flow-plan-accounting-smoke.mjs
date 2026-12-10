@@ -1,6 +1,6 @@
 // 試験の案で、照合の候補が試験・AIが試験にしなかった候補・未分類（AIの案に含まれなかった）・了承しなかった候補の
 // どれかとして画面に残り、黙って消えないことを確かめる合成試験。AIエージェントは偽物のHTTPサーバーで、
-// 麦漆のサーバーが応答を検査する（渡していない候補や重複を含む案は受け取らない）経路をそのまま通す。試験の実行はしない。
+// domaidのサーバーが応答を検査する（渡していない候補や重複を含む案は受け取らない）経路をそのまま通す。試験の実行はしない。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -42,7 +42,7 @@ const agent = createServer((req, res) => {
   });
 }).listen(0, '127.0.0.1');
 await new Promise(ok => agent.once('listening', ok));
-const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi'), ['app', data, '--port', '0'], {
+const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/domaid'), ['app', data, '--port', '0'], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EEL_AGENT_URL: `http://127.0.0.1:${agent.address().port}`, EEL_AGENT_TOKEN_FILE: tokenFile } });
 let browser;
 try {

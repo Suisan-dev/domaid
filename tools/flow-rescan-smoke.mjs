@@ -18,7 +18,7 @@ await writeFile(join(data, 'snapshots', repository, commit + '.json'), JSON.stri
   inventory: [{ path: 'app/tasks.py', mode: '100644' }, { path: 'README.md', mode: '100644' }],
   files: { 'app/tasks.py': 'def list_tasks(user):\n    return ALL\n', 'README.md': '架空の診療所' }, omitted: [],
 }));
-const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi'), ['app', data, '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/domaid'), ['app', data, '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 try {
   const url = await new Promise((ok, no) => {

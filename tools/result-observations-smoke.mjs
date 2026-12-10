@@ -44,7 +44,7 @@ export async function verifyResultObservations(page, { url, baseView, recipe, ch
   check.coverage = { status: 'partial', observed: 1, declared: 3, summary: '登録した3件のうち1件を観測した。残りは未確認', remaining: ['外部へ送信されない: 基盤が観測できない（試験用ネットワークの外にある送信先の特定は基盤が観測できない）', '<img src=x onerror=alert(1)>: 期待と異なる観測（判定条件 soap-plan（DB照合）: 期待と異なる）'], aspects: [
     { id: 'p1', text: '主訴がDBに保存される', origin: 'AIの整理案（合成）', observation: 'database_rows', observation_label: '基盤が試験値に一致する試験用DBの行を直接読み出した結果', support: 'judged', trial_checks: [{ id: 'soap-subjective', fingerprint: 'f'.repeat(64), label: 'SOAP subjectiveの保存（合成）' }], status: 'observed', status_label: '観測した', detail: '判定条件 soap-subjective（DB照合）: 期待どおり' },
     { id: 'p4', text: '患者Aの記録だけが変わる', origin: '記入者（合成）', observation: 'database_rows', observation_label: '基盤が試験値に一致する試験用DBの行を直接読み出した結果', support: 'judged', trial_checks: [{ id: 'patient-a-row', fingerprint: 'e'.repeat(64), label: '患者Aの保存（合成）' }], status: 'definition_changed', status_label: '対応づけた後に判定条件の内容が変わった。人が対応づけを確認し直す', detail: '判定条件 patient-a-row は、対応づけた時点と内容が違う',
-      link_changes: [{ link_id: 'patient-a-row', fingerprint: 'e'.repeat(64), state: 'changed', basis_source: '対応づけた時点に麦漆が保存した設定', changes: [{ section: 'DBの問い合わせ先', path: 'browser.database[patient-a].table', before: 'form_soap', after: '<img src=x onerror=alert(2)>' }], uncomparable: ['コンテナの環境変数の値は記録しないため、値の変更は比較していない（名前の追加・削除は表示する）'] }] },
+      link_changes: [{ link_id: 'patient-a-row', fingerprint: 'e'.repeat(64), state: 'changed', basis_source: '対応づけた時点にdomaidが保存した設定', changes: [{ section: 'DBの問い合わせ先', path: 'browser.database[patient-a].table', before: 'form_soap', after: '<img src=x onerror=alert(2)>' }], uncomparable: ['コンテナの環境変数の値は記録しないため、値の変更は比較していない（名前の追加・削除は表示する）'] }] },
     { id: 'p2', text: '外部へ送信されない', origin: '記入者（合成）', observation: 'external_destination', observation_label: '試験用ネットワークの外にある送信先の特定', support: 'unsupported', trial_checks: [], status: 'unsupported', status_label: '基盤が観測できない', detail: '試験用ネットワークの外にある送信先の特定は基盤が観測できない' },
     { id: 'p3', text: '<img src=x onerror=alert(1)>', origin: '記入者（合成）', observation: 'database_rows', observation_label: '基盤が試験値に一致する試験用DBの行を直接読み出した結果', support: 'judged', trial_checks: [{ id: 'soap-plan', fingerprint: 'f'.repeat(64), label: '<img src=x onerror=alert(1)>' }], status: 'contradicted', status_label: '期待と異なる観測', detail: '判定条件 soap-plan（DB照合）: 期待と異なる' },
   ] };
@@ -62,7 +62,7 @@ export async function verifyResultObservations(page, { url, baseView, recipe, ch
   target.search = new URLSearchParams({ url: 'https://github.com/' + recipe.source.repository, ref: recipe.source.commit, check: checkId });
   target.hash = 'result';
   await page.route('**/api/v1/case', route => route.fulfill({ json: caseView }));
-  // AIエージェントの説明（偽物）。状態は麦漆の値を写した形で返し、説明の文に書き換えの試みとHTMLを入れる。
+  // AIエージェントの説明（偽物）。状態はdomaidの値を写した形で返し、説明の文に書き換えの試みとHTMLを入れる。
   await page.route('**/api/v1/agent', route => route.fulfill({ json: { status: 'configured', endpoint: 'http://127.0.0.1:8787', model: 'fake-model', message: '合成' } }));
   const explainRequests = [];
   await page.route('**/api/v1/agent/explain', route => {
@@ -71,7 +71,7 @@ export async function verifyResultObservations(page, { url, baseView, recipe, ch
       payload_sha256: 'b'.repeat(64), note: '合成の確認', payload: { check_text: '<img src=x onerror=alert(4)>' } } });
     return route.fulfill({ json: {
       check_id: checkId, verdict: 'not_satisfied', verification_passed: false, coverage_status: 'partial',
-      summary: 'AIの合成の要約', next_steps: ['送信先を文書で確かめる'], note: '判定と部分ごとの状態は麦漆の結果です。説明の文はAIによるもので、追加の確認ではありません。',
+      summary: 'AIの合成の要約', next_steps: ['送信先を文書で確かめる'], note: '判定と部分ごとの状態はdomaidの結果です。説明の文はAIによるもので、追加の確認ではありません。',
       aspects: check.coverage.aspects.map(a => ({ id: a.id, text: a.text, status: a.status, status_label: a.status_label, detail: a.detail,
         explanation: a.id === 'p2' ? '確認できました <img src=x onerror=alert(3)>' : `合成の説明 ${a.id}` })),
     } });
@@ -94,7 +94,7 @@ export async function verifyResultObservations(page, { url, baseView, recipe, ch
     const coverage = page.locator('[data-coverage]');
     assert.equal(await coverage.locator('img').count(), 0);
     assert.equal(await coverage.locator('[data-aspect-status="observed"]').count(), 1);
-    assert.match(await coverage.locator('[data-aspect-status="unsupported"]').innerText(), /麦漆では観測できない/);
+    assert.match(await coverage.locator('[data-aspect-status="unsupported"]').innerText(), /domaidでは観測できない/);
     assert.match(await coverage.locator('[data-aspect-status="contradicted"]').innerText(), /期待と異なる観測/);
     assert.match(await coverage.innerText(), /未確認として残る部分: 2 件/);
     // 内容が変わった対応づけは、対応づけた時点とこの試行の設定の違いを示す。値は文字列として表示する。
@@ -104,7 +104,7 @@ export async function verifyResultObservations(page, { url, baseView, recipe, ch
     assert.match(await changes.innerText(), /この試行: <img src=x onerror=alert\(2\)>/);
     assert.match(await changes.locator('[data-uncomparable]').innerText(), /環境変数の値は記録しない/);
     assert.equal(await coverage.locator('img').count(), 0);
-    // AIによる説明は、麦漆の状態（判定）と別の列に出し、AIが「確認できました」と書いても状態は麦漆の値のまま。
+    // AIによる説明は、domaidの状態（判定）と別の列に出し、AIが「確認できました」と書いても状態はdomaidの値のまま。
     await coverage.getByRole('button', { name: /AIに結果を説明してもらう/ }).click();
     const explained = coverage.locator('[data-agent-explanation]');
     const preview = explained.locator('[data-agent-preview]');
@@ -215,7 +215,7 @@ export async function verifyResultObservations(page, { url, baseView, recipe, ch
 
 // この表示の確認にはDockerを要しない。読取記録と確認項目は実Rust APIで準備する。
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const root = resolve(import.meta.dirname, '..'), temp = await mkdtemp(join(tmpdir(), 'mugiurushi-result-ui-'));
+  const root = resolve(import.meta.dirname, '..'), temp = await mkdtemp(join(tmpdir(), 'domaid-result-ui-'));
   const output = join(root, 'test-results'), data = join(temp, 'app');
   const recipe = JSON.parse(await readFile(join(root, 'examples/openemr-browser/soap-recipe.json'), 'utf8'));
   const source = recipe.source, checkId = 'synthetic-result-check';
@@ -224,7 +224,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     schema: 1, fullName: source.repository, reference: source.commit, commit: source.commit,
     inventory: [{ path: source.path, mode: '100644' }], files: { [source.path]: '# 合成の読取記録。実OpenEMRのコードではありません。\n' }, omitted: [],
   }));
-  const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi'), ['app', data, '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/domaid'), ['app', data, '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
   let browser;
   try {
     const url = await new Promise((accept, reject) => {

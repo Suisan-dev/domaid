@@ -1,5 +1,15 @@
 # 今回の実装で選んだこと
 
+## 2026年12月10日 domaid への改名（GitHubの改名前の分）
+
+本人が決めた新しい名前 domaid（domain + aid、ドメイン知識を持つ人を支援する）に、Cargoパッケージとバイナリ、試験からの呼出先、tools の既定の実行ファイルのパス、CI、npm のパッケージ名、画面と現行の文書の名前をそろえる。日本語名「麦漆」は使わない（本人の判断、2026-12-10）。
+
+- 環境変数 `MUGIURUSHI_SOURCE_REVISION` と `MUGIURUSHI_UPDATE_CONTRACT` は `DOMAID_SOURCE_REVISION` と `DOMAID_UPDATE_CONTRACT` に変えた。旧名は読み替えない。旧名が設定されているときは、新しい名前を示して止める（本人の判断、2026-12-10）。黙って無視すると、記録される版が `unrecorded` になったり、受け渡しのファイルを書き直したつもりで比べるだけになったりするため。
+- AIエージェントとの取り決め（`X-Mugiurushi-AI-Token`、`MUGIURUSHI_AI_*`、`uv run mugiurushi-ai`、`tests/contract/mugiurushi/`）は、AIエージェントの側（domaid-ai へ改名予定）が新旧両方を受け付けてから変える。この変更では変えない。
+- `Suisan-neki/mugiurushi` を指すリンク、見本の構成図、clone の手順は、GitHubでリポジトリ名を変えた後に変える。コード読取はリダイレクトを追わない（`max_redirects(0)`）ので、存在しない名前を先に書くと読取が失敗する。
+- `EEL_*` の設定名、API、保存形式は前回の改名と同じく維持する。過去の検証記録と、この文書の過去の項目は書き換えない。
+- OpenEMR の試用環境の Compose プロジェクト名は `domaid-trial-` で始まる。改名前に作った `mugiurushi-trial-` の試用環境は読み込めないので、改名前に片付ける。
+
 ## 2026年11月20日 DBの読み出しを、前に読んだ行の値でつなぐ
 
 コードから出た懸念の試験をOpenELISで動かしたとき（[記録](validation-concern-tests-openelis-2026-11-19.md)）、「緊急連絡先を空欄にしても空の連絡先の行ができる」を確かめるレシピが書けなかった。DBの読み出しは、表の1つの列が試験値に一致する行しか読めず、患者の行の `id` から `patient_contact` の行をたどれなかった。同じ理由で、行が無いことも、文字列を含む・含まないでしか書けなかった。

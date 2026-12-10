@@ -444,7 +444,7 @@ pub fn normalize(
                 }
             } else if link.basis.is_some() {
                 return Err(invalid(
-                    "対応づけた時点の設定の記録は麦漆が作ります。判定条件の内容（definition）を送ってください",
+                    "対応づけた時点の設定の記録はdomaidが作ります。判定条件の内容（definition）を送ってください",
                 ));
             }
             if link.fingerprint.len() != 64
@@ -658,7 +658,7 @@ pub enum AspectStatus {
 impl AspectStatus {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Observed => "麦漆が観測した",
+            Self::Observed => "domaidが観測した",
             Self::Contradicted => "期待と異なる観測",
             Self::NotObserved => "観測できていない",
             Self::NotInTrial => "最新の試行に対応する判定条件がない",
@@ -669,7 +669,7 @@ impl AspectStatus {
             Self::Unlinked => "どの判定条件が答えるか未対応づけ",
             Self::Undefined => "観測方法が未定",
             Self::Unsupported => "基盤が観測できない",
-            Self::NotJudged => "記録や推定だけで、麦漆は判定していない",
+            Self::NotJudged => "記録や推定だけで、domaidは判定していない",
             Self::NoEvidence => "適用できる試行がまだない",
         }
     }
@@ -952,7 +952,7 @@ fn resolve_basis(
         return Some((
             basis.check.clone(),
             record.settings.clone(),
-            "対応づけた時点に麦漆が保存した設定".into(),
+            "対応づけた時点にdomaidが保存した設定".into(),
         ));
     }
     evidence
@@ -1009,7 +1009,7 @@ pub fn compare_link(
     );
     if comparison.changes.is_empty() {
         comparison.uncomparable.push(if withheld {
-            "記録した項目には違いがない。記録しない値（コンテナの環境変数の値）が変わった可能性があるが、麦漆は内容を比較していない".into()
+            "記録した項目には違いがない。記録しない値（コンテナの環境変数の値）が変わった可能性があるが、domaidは内容を比較していない".into()
         } else {
             "記録した項目には違いがないが、指紋が一致しない。原因は特定できていない".into()
         });
@@ -1664,7 +1664,7 @@ mod tests {
         assert_eq!(c.state, LinkState::Changed);
         assert_eq!(
             c.basis_source.as_deref(),
-            Some("対応づけた時点に麦漆が保存した設定")
+            Some("対応づけた時点にdomaidが保存した設定")
         );
         let fault = c
             .changes

@@ -1,10 +1,10 @@
 // 架空の問診アプリ（examples/monshin）で、照合から試験の自動実行・修正用プロンプトまでの流れ（/flow）を見せるための準備。
-// 架空のリポジトリ example/monshin（ブランチ main と fix/answer-access）を手元に作り、mugiurushi-ai と mugiurushi を起動して、
+// 架空のリポジトリ example/monshin（ブランチ main と fix/answer-access）を手元に作り、mugiurushi-ai と domaid を起動して、
 // 画面のURLを表示する。画面の操作は人が行う。Ctrl+C で止めると、作った一時ディレクトリを消す。
 // GitHubには公開しない。ブランチの一覧・読み取り・試験用の取得は、手元に作ったリポジトリから行う。
-// 必要なもの: Python 3、mugiurushi のビルド（target/debug/mugiurushi）、mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR、文書を取り込み済み）、
+// 必要なもの: Python 3、domaid のビルド（target/debug/domaid）、mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR、文書を取り込み済み）、
 // MUGIURUSHI_AI_MODEL と認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）。
-// PORT を指定すると、mugiurushi をそのポートで起動する（既定は空いているポート）。
+// PORT を指定すると、domaid をそのポートで起動する（既定は空いているポート）。
 // MONSHIN_DEMO_DIR を指定すると、架空のリポジトリとデータの保存先をそのディレクトリに作り、止めても消さない。
 // 同じディレクトリを指定して起動し直すと、作り直さずに続きから使う（コミットが変わらないので、照合・試験の案・結果の記録が残る）。
 // 会場のネットワークやAIの応答が遅いときに備えて、前もって試験の案まで進めた記録から続けるために使う。
@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 
 const root = resolve(import.meta.dirname, '..');
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 const agentDir = process.env.MUGIURUSHI_AI_DIR;
 assert(agentDir, 'MUGIURUSHI_AI_DIR（mugiurushi-ai のチェックアウト）を指定してください');
 assert(process.env.MUGIURUSHI_AI_MODEL, 'MUGIURUSHI_AI_MODEL を指定してください');
@@ -71,7 +71,7 @@ if (!resumed) {
   execFileSync('git', ['-C', join(data, 'repositories', REPO), 'remote', 'set-url', 'origin', `https://github.com/${REPO}.git`]);
 }
 
-// 3. mugiurushi-ai と mugiurushi（local方式で実行）を起動する。
+// 3. mugiurushi-ai と domaid（local方式で実行）を起動する。
 const token = randomBytes(24).toString('hex'), tokenFile = join(temp, 'agent-token');
 await writeFile(tokenFile, token, { mode: 0o600 });
 const free = () => new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -81,5 +81,5 @@ const agentUrl = await started(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1
 const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
 const app = spawn(binary, ['app', data, '--port', process.env.PORT || '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
 children.push(app);
-const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi');
+const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
 console.log(`\n${kept ? `データの保存先: ${kept}（${resumed ? '前回の続き' : '新しく作成'}。止めても消しません）\n` : ''}照合の流れの画面: ${url}/flow\nリポジトリのURL: https://github.com/${REPO}\n止めるときは Ctrl+C\n`);

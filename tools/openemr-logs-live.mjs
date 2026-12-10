@@ -1,10 +1,10 @@
 // 実OpenEMRで、同梱の「OpenEMR：SOAPの保存でログに試験値が出ないか」を1回実行し、記録を残す。
-// 判定は麦漆の結果をそのまま保存し、このスクリプトでは合否を決めない。Dockerと固定版のChromiumが必要。
+// 判定はdomaidの結果をそのまま保存し、このスクリプトでは合否を決めない。Dockerと固定版のChromiumが必要。
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
 import {spawn, spawnSync, execFileSync} from 'node:child_process';
 const root = path.resolve(import.meta.dirname, '..');
-const bin = process.env.REVIEW_BINARY || path.join(root, 'target/debug/mugiurushi'), out = process.env.OUT || path.join(root, 'evaluations/live-openemr-logs'); fs.mkdirSync(out, {recursive: true});
+const bin = process.env.REVIEW_BINARY || path.join(root, 'target/debug/domaid'), out = process.env.OUT || path.join(root, 'evaluations/live-openemr-logs'); fs.mkdirSync(out, {recursive: true});
 // 1. 同梱の一覧を、そのバイナリのappから取り出す（手で作り直さない）。
 const data = path.join(out, 'app-data'); fs.mkdirSync(data);
 const app = spawn(bin, ['app', data, '--port', '0'], {env: {...process.env, EEL_RECIPE_DIR: path.join(root, 'examples')}, stdio: ['ignore', 'pipe', 'pipe']});

@@ -15,7 +15,7 @@ const KIND_TITLE = {
   code: '正規表現でコードの記述を抽出した結果。構文木・実行経路・動作の確認ではなく、読み違いや見落としがある',
   author: 'READMEやコメントなど作者の説明。コードで確かめていない',
   inference: '静的な解析からの推測。実行して確かめていない',
-  ai: 'AIによる説明。示した行の存在は麦漆が確かめたが、説明の正しさは確かめていない',
+  ai: 'AIによる説明。示した行の存在はdomaidが確かめたが、説明の正しさは確かめていない',
 };
 const STATEMENT_KIND = { statement: '確認したい動作（本人の言葉）', code_fact: 'コードの事実', proposal: '提案（決定ではない）', unanswered: '未回答の質問', implementation: '実装と確認方法の説明', discrepancy: '食い違いの指摘', comment: '質問・異論' };
 const VERDICT = {
@@ -28,18 +28,18 @@ const METHODS = [
   ['exit_code', '終了コード', '対象プログラムの報告（終了コード・出力）'],
   ['stdout', '標準出力', '対象プログラムの報告（終了コード・出力）'],
   ['stderr', '標準エラー（エラー表示）', '対象プログラムの報告（終了コード・出力）'],
-  ['stored_file', '保存先の内容', '麦漆が保存先を直接読み出した結果'],
+  ['stored_file', '保存先の内容', 'domaidが保存先を直接読み出した結果'],
   ['readback_output', '後からの読み出し', '別のプロセスで対象の読み出し機能を動かした結果'],
   ['server_output', '先に起動するプロセスの出力', '先に起動するプロセス（受信側など）の出力'],
   ['container_log', 'コンテナのログ', 'コンテナのログ（対象の応答とは別）'],
-  ['database_query', 'データベースの直接読み出し', '麦漆がデータベースを直接読み出した結果'],
+  ['database_query', 'データベースの直接読み出し', 'domaidがデータベースを直接読み出した結果'],
   ['browser_text', 'ブラウザの表示', 'ブラウザから読み取った表示'],
   ['browser_response', 'ブラウザのHTTP応答', '操作中に観測したHTTP応答'],
-  ['database_rows', 'データベースの行', '麦漆がデータベースから直接読み出した行'],
+  ['database_rows', 'データベースの行', 'domaidがデータベースから直接読み出した行'],
 ];
 const SCOPES = ['受付', '書き込み', '後からの読み出し', '終了コードで失敗が分かる', 'エラー表示で失敗が分かる', '受信側のエラー'];
 const UNANALYZED = '解析に対応していない種類（未対応の言語、画像、設定など）';
-const FAULT_LABEL = { normal: '故障なし（通常時）', storage_read_only: '保存先を書き込み不可にする', storage_is_directory: '保存先に同名のディレクトリを置く', skip_state_read: '麦漆による保存先の読み出しを止める（観測の欠落）', network_unavailable: '外部への通信を遮断する', storage_directory_read_only: '保存先のディレクトリを書き込み不可にする', server_not_started: '受信サーバーなどの事前起動を行わない', database_stopped: 'データベースのコンテナを止める', database_unreachable: '対象とデータベースの間の通信を切る', volume_read_only: '保存先のボリュームを読み取り専用にする', relay_cut: '対象とデータベースの間の接続を、指定した文の途中で切る' };
+const FAULT_LABEL = { normal: '故障なし（通常時）', storage_read_only: '保存先を書き込み不可にする', storage_is_directory: '保存先に同名のディレクトリを置く', skip_state_read: 'domaidによる保存先の読み出しを止める（観測の欠落）', network_unavailable: '外部への通信を遮断する', storage_directory_read_only: '保存先のディレクトリを書き込み不可にする', server_not_started: '受信サーバーなどの事前起動を行わない', database_stopped: 'データベースのコンテナを止める', database_unreachable: '対象とデータベースの間の通信を切る', volume_read_only: '保存先のボリュームを読み取り専用にする', relay_cut: '対象とデータベースの間の接続を、指定した文の途中で切る' };
 const LAUNCHES = [['file', 'ファイルを起動する'], ['module', 'モジュールとして起動する（python -m）'], ['script', '宣言されたコマンドを起動する（[project.scripts]）']];
 const LAUNCH_LABEL = Object.fromEntries(LAUNCHES);
 const DECISION = { modify: '修正する', hold: '保留する', verify: '追加で確かめる', ask: '質問する', release: '採用する' };
@@ -213,7 +213,7 @@ function readScope() {
     h('p', {}, `ファイル一覧 ${s.inventory.length} 件のうち、${s.files_read.length} 件の本文を読みました。読み取っていないファイルは ${unread.length} 件です。`),
     s.truncated ? banner('warning', 'ファイル一覧が途中で切れています', h('p', {}, 'GitHubの一覧に入りきらないファイルがあります。説明に含まれない処理がある可能性があります。')) : null,
     failures.length ? banner('warning', `${failures.length} 件のファイルを取得できませんでした`, h('ul', { class: 'items' }, failures.map(f => h('li', {}, `${f.path}: ${f.reason}`)))) : null,
-    state.overviewRefs ? h('p', { class: 'note' }, `説明に付けたコードの参照 ${state.overviewRefs.total} 件のうち ${state.overviewRefs.verified} 件は、固定コミットのファイルと行に存在することを麦漆が確かめました。参照が存在しても、説明が正しいことは保証しません。`) : null,
+    state.overviewRefs ? h('p', { class: 'note' }, `説明に付けたコードの参照 ${state.overviewRefs.total} 件のうち ${state.overviewRefs.verified} 件は、固定コミットのファイルと行に存在することをdomaidが確かめました。参照が存在しても、説明が正しいことは保証しません。`) : null,
     disclosure(`読み取っていないファイル（${unread.length} 件）`, unread.length ? [h('ul', { class: 'items' }, unread.slice(0, 500).map(f => h('li', {}, f.path, `（${f.reason}）`, ' ', button('読む', () => openCode(f.path, 1, 1), 'text')))), unread.length > 500 ? h('p', { class: 'note' }, `先頭の500件を表示しています。`) : null] : h('p', {}, 'ありません。')),
     disclosure(`ファイル一覧（${s.inventory.length} 件）`, h('ul', { class: 'items' }, s.inventory.slice(0, 500).map(f => h('li', {}, h('button', { class: 'linklike', type: 'button', onclick: () => openCode(f.path, 1, 1) }, f.path), f.read ? '（読んだ）' : '（未読）')))),
     o ? h('p', { class: 'note' }, '根拠の表示: ', basis('code'), KIND_TITLE.code, '。', basis('author'), KIND_TITLE.author, '。', basis('inference'), KIND_TITLE.inference, '。') : null);
@@ -323,7 +323,7 @@ $('ask-ai').addEventListener('click', async () => {
   if (!question) { setStatus('質問を入力してください。'); $('question').focus(); return; }
   await guarded(async () => {
     const source = { repository: state.source.repository, commit: state.source.commit }, sequence = ++state.aiSequence;
-    setStatus('AIに問い合わせています。根拠の行は麦漆が照合します。');
+    setStatus('AIに問い合わせています。根拠の行はdomaidが照合します。');
     const res = await api('POST', '/api/v1/ai', { ...source, question, path: null, line: null });
     if (sequence !== state.aiSequence || source.repository !== state.source?.repository || source.commit !== state.source?.commit) return;
     const node = res.status === 'ok'
@@ -491,7 +491,7 @@ function refLinksFor(source) {
 function scopeHelp() {
   return disclosure('「受付が成功」「書き込みが成功」「後から読み出せた」の違い', h('ul', { class: 'items' },
     h('li', {}, h('strong', {}, '受付が成功: '), '対象が操作を受け取り、正常に終わったことです。終了コードや画面の表示など、対象自身の報告で分かります。保存できたことまでは示しません。'),
-    h('li', {}, h('strong', {}, '書き込みが成功: '), '保存先に内容が書かれたことです。麦漆は、試行の後に保存先を直接読み出して確かめます。'),
+    h('li', {}, h('strong', {}, '書き込みが成功: '), '保存先に内容が書かれたことです。domaidは、試行の後に保存先を直接読み出して確かめます。'),
     h('li', {}, h('strong', {}, '後から読み出せた: '), '書き込んだプロセスが終わった後、別のプロセスで読み出して内容が得られたことです。')));
 }
 function proposals() {
@@ -584,7 +584,7 @@ function expectationCard(check) {
     h('details', { class: 'dads-disclosure', open: Boolean(pending) }, h('summary', { class: 'dads-disclosure__summary' }, '実装と観測方法を対応づける'), h('div', { class: 'dads-disclosure__content' },
       pending ? h('p', {}, `使うコード: ${pending.path} ${pending.line}〜${pending.end_line}行目（コミット ${shortCommit(pending.commit)}）`) : field({ label: 'コードの行', control: refUrl, support: 'コードの画面で行を選んで「この行を確認項目に関連づける」を押すと入ります。固定コミットのGitHubの行のURLも使えます。' }),
       field({ label: 'この動作を実装しているコードと処理内容', control: explain, required: true }),
-      field({ label: 'どう確かめるか（確認の方法）', control: method, required: true, support: '例: 試験用の値でタスクを追加し、麦漆が保存先 tasks を読み出して値があることと、別のプロセスで一覧に出ることを確かめる。' }),
+      field({ label: 'どう確かめるか（確認の方法）', control: method, required: true, support: '例: 試験用の値でタスクを追加し、domaidが保存先 tasks を読み出して値があることと、別のプロセスで一覧に出ることを確かめる。' }),
       button('対応づけを記録', () => guarded(async () => {
         const p = requirePerson();
         const source = pending || refFromUrl(refUrl.control.value.trim());
@@ -713,7 +713,7 @@ function renderTrial() {
   const notes = [];
   if (!plan) notes.push(h('p', {}, '試験の準備に使う情報を読み込んでいます。'));
   else if (plan.error) notes.push(banner('error', '試験の準備に使う情報を作れませんでした', h('p', {}, plan.error)));
-  else if (!plan.executable && state.trialForm?.runtime !== 'browser' && !browserPresets().length) notes.push(banner('warning', 'この対象の実行は未対応です', h('p', {}, plan.unsupported_reason), h('p', {}, '理解と試験の計画は表示できますが、麦漆では起動しません。')));
+  else if (!plan.executable && state.trialForm?.runtime !== 'browser' && !browserPresets().length) notes.push(banner('warning', 'この対象の実行は未対応です', h('p', {}, plan.unsupported_reason), h('p', {}, '理解と試験の計画は表示できますが、domaidでは起動しません。')));
   const header = [field({ label: '検証する動作', control: pick }), checks.length ? null : h('p', {}, '先に「検証する動作を決める」で確認項目を登録してください。')];
   if (!check) { fill(body, header, notes); return; }
   if (!check.source) notes.push(banner('warning', 'コードとの対応づけがありません', h('p', {}, '試験の結果をコードへたどれるように、先に「実装と確認方法を対応づける」でコードの行を選んでください。'), button('確認項目を開く', () => goto('expect'))));
@@ -912,7 +912,7 @@ function trialFormView(check, form, plan, exec) {
   updateRuntime();
   const advanced = [
     h('fieldset', {}, h('legend', {}, 'Pythonの読み込み先と依存先（任意）'),
-      h('p', { class: 'note' }, '依存先は、公開GitHubのリポジトリを固定コミットで指定します。試験を始めると、麦漆が固定コミットだけを取得し（git fetch）、読み込み先のディレクトリを読み取り専用で複製します。インストール用のスクリプトやビルドは実行しません。Pythonだけで書かれた依存先に限ります。モジュール・コマンドで起動するときや依存先を指定したときは、ホストに入っているパッケージを読まない設定（-S -P）で起動します。'),
+      h('p', { class: 'note' }, '依存先は、公開GitHubのリポジトリを固定コミットで指定します。試験を始めると、domaidが固定コミットだけを取得し（git fetch）、読み込み先のディレクトリを読み取り専用で複製します。インストール用のスクリプトやビルドは実行しません。Pythonだけで書かれた依存先に限ります。モジュール・コマンドで起動するときや依存先を指定したときは、ホストに入っているパッケージを読まない設定（-S -P）で起動します。'),
       h('div', { class: 'inline-fields' }, field({ label: '対象の読み込み先', control: pythonRoot, support: '対象リポジトリの中のディレクトリ。空なら最上位。例: src' }),
         field({ label: '依存先', control: dependencies, support: '1行に1つ、「所有者/リポジトリ 40桁のコミット 読み込み先（任意）」。例: pydicom/pydicom 20aa4b73aef76bffb6fbc46a8827588dfa9bb89d src' }))),
     h('fieldset', {}, h('legend', {}, '試験専用のコンテナ（任意）'),
@@ -921,9 +921,9 @@ function trialFormView(check, form, plan, exec) {
       h('div', { class: 'inline-fields' }, field({ label: 'HTTPの操作先', control: httpService }), field({ label: 'HTTPの方法', control: httpMethod }), field({ label: 'HTTPのパス', control: httpPath })),
       h('div', { class: 'inline-fields' }, field({ label: 'HTTPの本文ファイル', control: httpBody, support: '固定コミットの中の相対パス。空なら本文なし。' }), field({ label: 'Content-Type', control: httpType }))),
     h('fieldset', {}, h('legend', {}, '先に起動するプロセス（任意）'),
-      h('p', { class: 'note' }, '受信サーバーのように待ち受けるプロセスを先に起動し、指定したポートが接続を受け付けてから、上の「起動対象」を動かします。終わったら麦漆が止めます。止めたことを先に起動するプロセスの失敗とは扱いません。準備できなかったときは「判定できない」にします。'),
+      h('p', { class: 'note' }, '受信サーバーのように待ち受けるプロセスを先に起動し、指定したポートが接続を受け付けてから、上の「起動対象」を動かします。終わったらdomaidが止めます。止めたことを先に起動するプロセスの失敗とは扱いません。準備できなかったときは「判定できない」にします。'),
       h('div', { class: 'inline-fields' }, field({ label: '先に起動するプロセス', control: serverEntry }), field({ label: '起動のしかた', control: serverLaunch }), field({ label: '準備の待機上限（ミリ秒）', control: serverReady })),
-      field({ label: '先に起動するプロセスの引数', control: serverArgs, support: '1行に1つ。待ち受けるポートの位置に {{port}} と書くと、麦漆が 127.0.0.1 の空いているポートを割り当てます。待ち受けるアドレスは 127.0.0.1 にしてください（local方式ではOSで制限しません）。' }))
+      field({ label: '先に起動するプロセスの引数', control: serverArgs, support: '1行に1つ。待ち受けるポートの位置に {{port}} と書くと、domaidが 127.0.0.1 の空いているポートを割り当てます。待ち受けるアドレスは 127.0.0.1 にしてください（local方式ではOSで制限しません）。' }))
   ];
   const container = h('form', { novalidate: true, oninput: updatePreview, onchange: updatePreview, onsubmit: e => { e.preventDefault(); state.trialForm = read(); showTrialConfirmation(check, state.trialForm, exec); } },
     h('datalist', { id: 'entry-candidates' }, entries.map(e => h('option', { value: e.entrypoint, label: LAUNCH_LABEL[e.launch || 'file'] }))),
@@ -933,7 +933,7 @@ function trialFormView(check, form, plan, exec) {
       h('span', { class: 'note' }, 'コードのオプション定義から作った設定例です。実行前に内容を確認し、必要な箇所を修正してください。')),
     h('div', { class: 'inline-fields' }, field({ label: '起動対象', control: entry, required: true, support: 'ファイルは固定コミットの中の相対パス。モジュールは pynetdicom のような名前。コマンドは pyproject.toml の [project.scripts] に書かれた名前。' }), field({ label: '起動のしかた', control: launch }), field({ label: '実行環境', control: runtime })), runtimeNote,
     field({ label: '引数', control: args, support: '1行に1つ。試験用の値を入れる位置に {{test_value}} と書くと、試行ごとに新しい架空の値（eel-test-…）に置き換わります。先に起動するプロセスのポートは {{port}}、固定コミットの複製の最上位は {{source}} と書きます（例: {{source}}/tests/data/sample.dcm）。' }),
-    field({ label: '保存先', control: storage, support: '試行用の作業ディレクトリからの相対パス。例: tasks。指定すると、試行の後に麦漆が保存先を直接読み出します。' }),
+    field({ label: '保存先', control: storage, support: '試行用の作業ディレクトリからの相対パス。例: tasks。指定すると、試行の後にdomaidが保存先を直接読み出します。' }),
     (fromFlow => fromFlow ? disclosure('詳しい設定（Pythonの依存先・試験専用のコンテナ・先に起動するプロセス）', ...advanced) : advanced)(!!flowPlanFor(check.id)),
     h('fieldset', {}, h('legend', {}, '後から読み出す（任意）'), h('p', { class: 'note' }, '書き込んだプロセス（と先に起動するプロセス）が終わった後、別のプロセスで同じ作業ディレクトリを読み出します。'),
       h('div', { class: 'inline-fields' }, field({ label: '読み出し用の起動対象', control: readbackEntry }), field({ label: '起動のしかた', control: readbackLaunch }), field({ label: '読み出しの引数', control: readbackArgs, support: '1行に1つ。' }))),
@@ -966,7 +966,7 @@ function trialFormView(check, form, plan, exec) {
   return container;
 }
 /// 実行前に分かる判定条件の一覧。実行時（runTrial）と同じ試験設定から作り、識別子も同じ c1, c2… になる。
-/// definition（判定条件とその試験設定）は登録時に麦漆へ送り、麦漆が内容の指紋に変えて保存する。
+/// definition（判定条件とその試験設定）は登録時にdomaidへ送り、domaidが内容の指紋に変えて保存する。
 /// 設定を試験設定にできない場合は null を返し、対応づけを選べない理由を error に入れる。
 function trialChecksOf(check, form) {
   try {
@@ -974,7 +974,7 @@ function trialChecksOf(check, form) {
     return { recipe, checks: (recipe.trial?.checks || []).map(c => ({ id: c.id, scope: c.scope || '（範囲が未入力）', method: c.method, definition: { check: structuredClone(c), recipe: structuredClone(recipe) } })) };
   } catch (e) { return { recipe: null, checks: [], error: e.message }; }
 }
-const SUPPORT_LABEL = { judged: '判定に使える', recorded_only: '記録のみ（判定には使えない）', inference: '推定（実行の観測ではない）', unsupported: '麦漆では観測できない' };
+const SUPPORT_LABEL = { judged: '判定に使える', recorded_only: '記録のみ（判定には使えない）', inference: '推定（実行の観測ではない）', unsupported: 'domaidでは観測できない' };
 const ASPECT_STATUS_MARK = { observed: '○', contradicted: '×', not_observed: '？', not_in_trial: '－', method_mismatch: '！', definition_changed: '！', unlinked: '－', undefined: '－', unsupported: '×', not_judged: '－', no_evidence: '－' };
 function kindInfo(id) { return (state.observationKinds || []).find(k => k.id === id) || null; }
 /// 確認項目のどの部分を、どの観測・判定条件で確かめるかを人が登録する。文章の一致から自動で決めない。
@@ -983,7 +983,7 @@ function aspectEditor(check, trial) {
   const kinds = state.observationKinds || [];
   const trialChecks = trial.checks;
   const linkOf = id => trialChecks.find(c => c.id === id);
-  // 保存済みの対応づけと、これから実行する試験設定の比較。指紋の一致と変わった設定の値は麦漆が求め、画面は表示するだけ。
+  // 保存済みの対応づけと、これから実行する試験設定の比較。指紋の一致と変わった設定の値はdomaidが求め、画面は表示するだけ。
   let comparisons = null, comparisonError = null;
   const fingerprintError = trial.error || null;
   const comparisonOf = l => comparisons?.find(c => c.link_id === l.id && c.fingerprint === l.fingerprint) || null;
@@ -991,7 +991,7 @@ function aspectEditor(check, trial) {
   const drafts = (check.aspects || []).map(a => ({ ...a, trial_checks: (a.trial_checks || []).map(l => ({ ...l })) }));
   const container = h('section', { class: 'box', 'aria-label': '確認項目のどの部分をこの試験で確かめるか', 'data-aspect-editor': '' });
   const current = () => state.view?.workspace.checks.find(c => c.id === check.id) || check;
-  // 比較は保存済みの形（識別子と指紋）で行う。登録時に送る definition は麦漆が指紋に変えるため、画面では比べない。
+  // 比較は保存済みの形（識別子と指紋）で行う。登録時に送る definition はdomaidが指紋に変えるため、画面では比べない。
   const stored = list => list.map(a => ({ id: a.id, text: a.text.trim(), origin: a.origin, observation: a.observation || null, trial_checks: (a.trial_checks || []).map(l => ({ id: l.id, fingerprint: l.fingerprint || '' })) }));
   const hasUnsavedChanges = () => JSON.stringify(stored(drafts)) !== JSON.stringify(stored(current().aspects || []));
   container.hasUnsavedChanges = hasUnsavedChanges;
@@ -1030,7 +1030,7 @@ function aspectEditor(check, trial) {
         }) : h('p', { class: 'note' }, 'この試験には判定条件がありません。')) : null;
       return h('div', { class: 'box', 'data-aspect': a.id },
         field({ label: `確かめたい部分 ${index + 1}`, support: `出所: ${a.origin}`, control: text }),
-        field({ label: '必要な観測の種類', support: info ? info.note : '麦漆が判定に使える種類と、記録だけ・推定・未対応の種類を区別して選びます。', control: kind }),
+        field({ label: '必要な観測の種類', support: info ? info.note : 'domaidが判定に使える種類と、記録だけ・推定・未対応の種類を区別して選びます。', control: kind }),
         links,
         judged && !a.trial_checks.length ? h('p', { class: 'note' }, 'この試験のどの判定条件が答えるかを選ぶまで、この部分は未対応づけとして残ります。') : null,
         info && info.support !== 'judged' ? h('p', { class: 'ref-unverified' }, `${SUPPORT_LABEL[info.support]}。この部分は試験が通っても未確認として残ります。`) : null,
@@ -1041,7 +1041,7 @@ function aspectEditor(check, trial) {
       requirePerson();
       if (drafts.some(a => !a.text.trim())) throw Error('確かめたい部分の文を入力するか、外してください。');
       // 新しく選んだ・選び直した判定条件だけ内容（definition）を送る。それ以外は保存済みの指紋と説明をそのまま送り、
-      // 麦漆は更新しない。別の部分を直して保存しても、変わった判定条件への対応づけは人が選び直すまで変わらない。
+      // domaidは更新しない。別の部分を直して保存しても、変わった判定条件への対応づけは人が選び直すまで変わらない。
       const aspects = drafts.map(a => ({ id: a.id, text: a.text.trim(), origin: a.origin, observation: a.observation || null,
         trial_checks: a.trial_checks.map(l => l.definition ? { id: l.id, definition: l.definition } : { id: l.id, fingerprint: l.fingerprint, label: l.label || '' }) }));
       const view = await change({ op: 'set_aspects', check_id: check.id, aspects }, '確認項目のどの部分を、どの観測・判定条件で確かめるかを登録した');
@@ -1055,7 +1055,7 @@ function aspectEditor(check, trial) {
     fill(container,
       h('h3', {}, '確認項目のどの部分をこの試験で確かめるか'),
       h('p', {}, h('strong', {}, '確認項目: '), check.text),
-      h('p', { class: 'note' }, '試験の判定条件がすべて通っても、ここで対応づけた部分だけが「観測した」になります。相談文と試験の文章が似ているかは自動で判断しません。AIの整理案から入った部分は、人が観測の種類と判定条件を選ぶまで未確認のままです。判定条件の内容が後で変わると、麦漆は対応づけを適用せず、人が確認し直します。'),
+      h('p', { class: 'note' }, '試験の判定条件がすべて通っても、ここで対応づけた部分だけが「観測した」になります。相談文と試験の文章が似ているかは自動で判断しません。AIの整理案から入った部分は、人が観測の種類と判定条件を選ぶまで未確認のままです。判定条件の内容が後で変わると、domaidは対応づけを適用せず、人が確認し直します。'),
       state.observationKindsError ? banner('warning', '観測の種類の一覧を読み込めませんでした', h('p', {}, state.observationKindsError)) : null,
       rows.length ? rows : h('p', { class: 'note' }, '確かめたい部分はまだ登録されていません。登録しないまま実行すると、結果は「試験の判定」だけになり、確認項目には答えていない扱いになります。'),
       changedCount ? h('p', { class: 'ref-unverified', 'data-changed-links': changedCount }, `対応づけた後に内容・操作・観測先が変わった判定条件が ${changedCount} 件あります。人が確認して選び直すまで、この試験には適用しません。`) : null,
@@ -1121,7 +1121,7 @@ function previewBox(check, f, exec) {
       h('dt', {}, '先に起動するプロセス'), h('dd', {}, f.server ? [codeText(launchCommand(f, f.server.launch, f.server.entrypoint, f.server.args)), `（${LAUNCH_LABEL[f.server.launch]}。${f.server.ready_timeout_ms}ミリ秒以内に {{port}} のポートが接続を受け付けなければ「判定できない」）`] : 'なし'),
       h('dt', {}, '起動のしかた'), h('dd', {}, codeText(launchCommand(f, f.launch, f.entrypoint, f.args)), f.launch === 'file' ? '' : `（${LAUNCH_LABEL[f.launch]}）`),
       h('dt', {}, '入力'), h('dd', {}, '上の引数だけ。input.json には空のJSON（{}）を置きます。試験用の値は試行ごとに新しく作ります。'),
-      h('dt', {}, '保存先'), h('dd', {}, f.storage ? `作業ディレクトリの ${f.storage}` : '指定なし（麦漆による保存先の読み出しは行いません）'),
+      h('dt', {}, '保存先'), h('dd', {}, f.storage ? `作業ディレクトリの ${f.storage}` : '指定なし（domaidによる保存先の読み出しは行いません）'),
       h('dt', {}, '故障'), h('dd', {}, FAULT_LABEL[f.fault]),
       h('dt', {}, '後からの読み出し'), h('dd', {}, f.readback ? [codeText(launchCommand(f, f.readback.launch, f.readback.entrypoint, f.readback.args)), f.readback.launch === 'file' ? '' : `（${LAUNCH_LABEL[f.readback.launch]}）`] : '行いません'),
       h('dt', {}, '判定の条件'), h('dd', {}, h('ul', { class: 'items' }, f.checks.map(c => h('li', {}, `${c.scope || '（範囲が未入力）'}: ${METHODS.find(m => m[0] === c.method)?.[1]} が ${(c.method === 'database_rows' ? { zero: '0行（行が無い）', nonzero: '1行以上（行がある）' } : {})[c.expect] || { zero: '0で終わる', nonzero: '0以外で終わる', contains: `「${c.text}」を含む`, not_contains: `「${c.text}」を含まない` }[c.expect]}（${METHODS.find(m => m[0] === c.method)?.[2]}）`)))),
@@ -1329,7 +1329,7 @@ function renderResult() {
     }
   }
 }
-/// 対応づけた時点の設定と、現在（または試行）の設定の違い。麦漆が記録した設定どうしを比べた結果をそのまま示し、
+/// 対応づけた時点の設定と、現在（または試行）の設定の違い。domaidが記録した設定どうしを比べた結果をそのまま示し、
 /// 比較できないことは推測で補わずに示す。
 function linkChangesView(c, afterLabel) {
   if (!c) return h('p', { class: 'note' }, '対応づけた時点との比較を読み込んでいます。');
@@ -1337,7 +1337,7 @@ function linkChangesView(c, afterLabel) {
   const sections = [...new Set(c.changes.map(x => x.section))];
   // 区分ごとにまとめ、件数を先に示す。値は区分を開いて確かめる（件数が少ない区分は最初から開く）。
   return h('div', { class: 'link-changes', 'data-link-comparison': c.link_id },
-    c.basis_source ? h('p', { class: 'note' }, `対応づけた時点の設定: ${c.basis_source}。指紋の一致は麦漆が判定し、下の一覧は記録した設定どうしを比べた結果です。`) : null,
+    c.basis_source ? h('p', { class: 'note' }, `対応づけた時点の設定: ${c.basis_source}。指紋の一致はdomaidが判定し、下の一覧は記録した設定どうしを比べた結果です。`) : null,
     c.changes.length ? h('p', {}, h('strong', {}, `判定条件 ${c.link_id} で変わった設定: `), sections.map(name => `${name}（${c.changes.filter(x => x.section === name).length} 件）`).join('、')) : null,
     sections.map(name => {
       const items = c.changes.filter(x => x.section === name);
@@ -1351,7 +1351,7 @@ function linkChangesView(c, afterLabel) {
     c.uncomparable.map(u => h('p', { class: 'ref-unverified', 'data-uncomparable': '' }, `比較できないこと: ${u}`)));
 }
 /// AIエージェントへ送る前の確認。サーバーが組み立てた送る内容をそのまま示し、人が「架空のデータだけ」と確かめたときだけ送る。
-/// 確認項目や自由記入欄に何が書かれているかを麦漆は判断しないため、固定の注意文だけで安全とみなさない。
+/// 確認項目や自由記入欄に何が書かれているかをdomaidは判断しないため、固定の注意文だけで安全とみなさない。
 function confirmAndSend(out, path, body, onSent) {
   return guarded(async () => {
     const preview = await api('POST', path, body);
@@ -1407,7 +1407,7 @@ function agentProposals(check, drafts, render) {
   return box;
 }
 /// ガイドラインとの照合（候補）。送るのは人が書いたシステムの説明だけで、コード・実行記録・ログは送らない。
-/// 返る候補は適合の判断ではなく、確認項目にも判定にも入らない。麦漆の試験で確かめられるかは麦漆の観測の種類の一覧で示す。
+/// 返る候補は適合の判断ではなく、確認項目にも判定にも入らない。domaidの試験で確かめられるかはdomaidの観測の種類の一覧で示す。
 const RELEVANCE = { likely: '該当しうる（見込みが高い）', possible: '該当する可能性がある', unclear: '該当するか分からない' };
 function guidelineScan() {
   if (state.agent?.status !== 'configured') return null;
@@ -1448,7 +1448,7 @@ function scanView(r) {
       h('div', { class: 'note' }, `該当の見込み（AIの見立て）: ${RELEVANCE[f.relevance] || f.relevance}`),
       h('div', { 'data-scan-method': '' }, h('strong', {}, '確かめ方の候補: '), f.verification.method_label,
         h('div', { class: f.verification.executable_check ? 'note' : 'ref-unverified' },
-          f.verification.executable_check ? `この観測の種類は、麦漆の試験の判定条件にできます。ただし、この要求をこの観測で確かめられるかは確かめていません。人が判断し、確認項目と判定条件を作ります。` : `この確かめ方は、麦漆の試験では観測しません: ${f.verification.support_note}`),
+          f.verification.executable_check ? `この観測の種類は、domaidの試験の判定条件にできます。ただし、この要求をこの観測で確かめられるかは確かめていません。人が判断し、確認項目と判定条件を作ります。` : `この確かめ方は、domaidの試験では観測しません: ${f.verification.support_note}`),
         f.verification.how ? h('div', { class: 'note' }, `AIの説明: ${f.verification.how}`) : null),
       f.unknowns.length ? h('div', { class: 'ref-unverified' }, `AIが未確認とした点: ${f.unknowns.join('、')}`) : null,
       button('この候補をもとに確認項目を書く（まだ保存されません）', () => useScanFinding(r, f), 'outlined', 'sm'),
@@ -1466,15 +1466,15 @@ function scanView(r) {
           h('td', {}, (s.documents || []).map(d => h('div', { class: 'note' }, `${d.document_id}: ${d.ingested ? `取り込み済み（SHA-256 ${shortSha(d.sha256)}…、渡した断片 ${d.passages_used} 件）` : '取り込まれていない'}`)))))))),
     r.model_call ? h('p', { class: 'note' }, `モデル: ${r.model_call.response_model || r.model_call.requested_model || ''}｜応答ID: ${r.model_call.response_id || ''}`) : null);
 }
-/// 結果の説明。判定と部分ごとの状態は麦漆の結果で、AIの文は説明の欄だけに示す。
+/// 結果の説明。判定と部分ごとの状態はdomaidの結果で、AIの文は説明の欄だけに示す。
 function agentExplanation(cv) {
   if (state.agent?.status !== 'configured' || !cv.coverage.aspects.length) return null;
   const out = h('div', { 'data-agent-explanation': '' });
   const show = r => fill(out,
     h('p', { class: 'note' }, r.note),
-    h('figure', { class: 'dads-table' }, h('figcaption', { class: 'dads-table__caption' }, '麦漆の状態と、AIによる説明（説明は判定ではありません）'),
+    h('figure', { class: 'dads-table' }, h('figcaption', { class: 'dads-table__caption' }, 'domaidの状態と、AIによる説明（説明は判定ではありません）'),
       h('table', { class: 'dads-table__table', 'data-cell-border': 'bottom' },
-        h('thead', {}, h('tr', {}, ['確かめたい部分', '麦漆の状態（判定）', 'AIによる説明'].map(t => h('th', { class: 'dads-table__col-header', scope: 'col' }, t)))),
+        h('thead', {}, h('tr', {}, ['確かめたい部分', 'domaidの状態（判定）', 'AIによる説明'].map(t => h('th', { class: 'dads-table__col-header', scope: 'col' }, t)))),
         h('tbody', {}, r.aspects.map(a => h('tr', { 'data-explained-status': a.status },
           h('td', {}, a.text), h('td', {}, `${ASPECT_STATUS_MARK[a.status] || ''} ${a.status_label}`), h('td', { 'data-ai-text': '' }, a.explanation)))))),
     r.summary ? h('p', {}, h('strong', {}, 'AIによる要約: '), r.summary) : null,
@@ -1490,7 +1490,7 @@ function coverageBlock(cv) {
   const statusLabel = { not_declared: '未登録', covered: '登録した部分をすべて観測した', partial: '一部を観測した', not_covered: '観測できた部分はない' };
   return h('section', { 'data-coverage': c.status }, h('h3', { class: 'dads-u-std-20B-150' }, '確認項目のどの部分を確かめたか'),
     h('p', { 'data-coverage-note': '' }, h('strong', {}, `${statusLabel[c.status] || c.status}: `), c.summary),
-    h('p', { class: 'note' }, '判定は麦漆が選択した試験条件を照合した結果です。確認項目に答えたかは、人が登録した対応づけを麦漆が試行の判定条件IDと観測方法で照合した範囲に限ります。'),
+    h('p', { class: 'note' }, '判定はdomaidが選択した試験条件を照合した結果です。確認項目に答えたかは、人が登録した対応づけをdomaidが試行の判定条件IDと観測方法で照合した範囲に限ります。'),
     c.aspects.length ? h('figure', { class: 'dads-table' }, h('figcaption', { class: 'dads-table__caption' }, '確かめたい部分ごとの状態'),
       h('table', { class: 'dads-table__table', 'data-cell-border': 'bottom' },
         h('thead', {}, h('tr', {}, ['確かめたい部分', '必要な観測', '対応づけた判定条件', '状態', '詳細'].map(t => h('th', { class: 'dads-table__col-header', scope: 'col' }, t)))),
@@ -1516,7 +1516,7 @@ function evidenceCard(check, v, e) {
       h('p', {}, h('strong', {}, '故障: '), s.fault, s.fault_applied ? `（${s.fault_applied}）` : ''),
       h('p', {}, h('strong', {}, '試験用の値: '), codeText(s.test_value || '（なし）')),
       s.dependencies?.length ? h('p', {}, h('strong', {}, '依存先: '), s.dependencies.join('、'), '（固定コミットの読み込み先だけを複製。インストールはしていない）') : null,
-      s.server ? h('p', {}, h('strong', {}, '先に起動するプロセス: '), s.server.started ? `${s.server.detail}。${s.server.exited_before_stop ? `麦漆が止める前に終了していた（終了コード ${s.server.exit_code ?? 'なし'}）` : s.server.stopped_by_platform ? '操作の後に麦漆が止めた' : ''}` : s.server.detail) : null,
+      s.server ? h('p', {}, h('strong', {}, '先に起動するプロセス: '), s.server.started ? `${s.server.detail}。${s.server.exited_before_stop ? `domaidが止める前に終了していた（終了コード ${s.server.exit_code ?? 'なし'}）` : s.server.stopped_by_platform ? '操作の後にdomaidが止めた' : ''}` : s.server.detail) : null,
       s.containers ? h('p', {}, h('strong', {}, '試験専用コンテナ: '), s.containers.services.map(x => `${x.name}（${x.ready ? `${x.ready_after_ms}msで準備` : '準備できず'}、127.0.0.1:${x.port}）`).join('、'), s.containers.leftovers?.length ? `。残った資源: ${s.containers.leftovers.join('、')}` : '。試行の後に消した') : null,
       s.containers?.statements_note ? h('p', { 'data-statements': '' }, h('strong', {}, 'DBへ送った文の記録: '), s.containers.statements_note,
         (s.containers.statements || []).some((/** @type {any} */ x) => x.cut) ? ' 指定した文で、中継が接続を切った。' : '') : null,
@@ -1525,7 +1525,7 @@ function evidenceCard(check, v, e) {
         h('table', { class: 'dads-table__table', 'data-cell-border': 'bottom' },
           h('thead', {}, h('tr', {}, ['確認する範囲', '期待する結果', '観測した結果', '記録の取得元', '詳細'].map(t => h('th', { class: 'dads-table__col-header', scope: 'col' }, t)))),
           h('tbody', {}, s.items.map(i => h('tr', {}, h('td', {}, i.scope), h('td', {}, i.expected), h('td', { class: 'observed', 'data-observed': i.observed || 'not_observed' }, OBSERVED[i.observed] || '？ 記録がない'), h('td', {}, i.source), h('td', {}, i.detail)))))),
-      s.state ? h('p', {}, h('strong', {}, '保存先の読み出し（麦漆）: '), s.state.detail, s.state.excerpt ? h('pre', { class: 'output' }, s.state.excerpt) : null) : null)
+      s.state ? h('p', {}, h('strong', {}, '保存先の読み出し（domaid）: '), s.state.detail, s.state.excerpt ? h('pre', { class: 'output' }, s.state.excerpt) : null) : null)
       : h('p', { class: 'note' }, 'この試行は判定条件の表がない形式です。技術的な詳細を確認してください。'),
     browserEvidence(trace),
     containerObservations(trace?.containers || trace?.trial?.containers),
@@ -1562,7 +1562,7 @@ function evidenceCard(check, v, e) {
         setStatus('質問・異論を記録しました。');
       }))));
 }
-/// 起動したもののコードへのリンク。モジュール・コマンドは、麦漆が解決した固定版の中のファイルへつなぐ。
+/// 起動したもののコードへのリンク。モジュール・コマンドは、domaidが解決した固定版の中のファイルへつなぐ。
 function launchLinks(trace) {
   if (trace.recipe.runtime === 'browser') return ' と、記録したブラウザの操作手順';
   const source = trace.recipe.source;

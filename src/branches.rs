@@ -1,7 +1,7 @@
 //! 登録するリポジトリのブランチの一覧。画面で、ブランチを入力させずに選ばせるために使う。
 //!
 //! GitHubの公開リポジトリはGitHubのAPIで読む。GitHubから読めないとき（架空のデモ用のリポジトリや、ネットワークに
-//! つながらないとき）は、麦漆が試験用に取得したリポジトリ（データの保存先の `repositories`）にあるブランチを返す。
+//! つながらないとき）は、domaidが試験用に取得したリポジトリ（データの保存先の `repositories`）にあるブランチを返す。
 //! どちらから読んだかを `source` で示す。一覧は読んだ時点のもので、読み込むときにコミットを固定する。
 use crate::error::invalid;
 use serde::Deserialize;
@@ -88,7 +88,7 @@ mod tests {
 
     fn temp(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "mugiurushi-branches-{name}-{}-{}",
+            "domaid-branches-{name}-{}-{}",
             std::process::id(),
             crate::recording::unix_ms().unwrap()
         ));

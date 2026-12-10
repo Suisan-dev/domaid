@@ -9,7 +9,7 @@ import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
 
 const root = resolve(import.meta.dirname, '..');
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 const output = join(root, 'test-results');
 const PYNETDICOM = '2692cb93222c82c872ec8ecc8a426f1c9d86bc46'; // v3.0.4
 const PYDICOM = '20aa4b73aef76bffb6fbc46a8827588dfa9bb89d'; // v3.0.2
@@ -90,7 +90,7 @@ try {
     if (!await records.evaluate(node => node.parentElement.open)) await records.click();
     await card.locator('.statement[data-kind="implementation"]').waitFor();
   };
-  await link(saved, 'storescp の handle_store が、受け取った画像を出力先へ ds.save_as で書き込み、成功したら状態 0x0000 を返す。', '受信サーバーを起動して試験用の画像を送り、送信側の表示、麦漆による保存先の読み出し、pydicom での読み出しを確かめる。');
+  await link(saved, 'storescp の handle_store が、受け取った画像を出力先へ ds.save_as で書き込み、成功したら状態 0x0000 を返す。', '受信サーバーを起動して試験用の画像を送り、送信側の表示、domaidによる保存先の読み出し、pydicom での読み出しを確かめる。');
   await link(failure, '書き込みで OSError が起きると、handle_store は状態 0xA700（Out of Resources）を返す。送信側の storescu がそれをどう扱うかは storescu.py の処理による。', '保存先のディレクトリを書き込み不可にして送り、送信側の終了コードと表示、保存先、受信側のエラー表示を確かめる。');
   log('期待2件を apps/common.py の 633行目（ds.save_as）に対応づけた');
 

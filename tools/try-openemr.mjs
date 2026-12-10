@@ -1,9 +1,9 @@
-// 実際の AIエージェント（mugiurushi-ai）と mugiurushi を起動し、実OpenEMR（同梱レシピの固定版）を対象に、
+// 実際の AIエージェント（mugiurushi-ai）と domaid を起動し、実OpenEMR（同梱レシピの固定版）を対象に、
 // 新しい流れ（/flow）を人が画面で操作できる状態にする。操作はすべて人が行う：
 //   読むファイルの選択と説明 → 照合とヒアリング → 試験の案の了承 → 設定画面で同梱のOpenEMR試験を選ぶ →
 //   照合の候補を判定条件に対応づける → 実行 → /flow の結果 → 修正用プロンプト。
 // このスクリプトは操作を自動では行わない。終了（Ctrl+C）時に、事例と流れの記録を出力先に残し、要約（summary.json）を書く。
-// 合否は麦漆の判定をそのまま残し、このスクリプトでは決めない。
+// 合否はdomaidの判定をそのまま残し、このスクリプトでは決めない。
 //
 // 必要なもの（起動前に確かめ、足りなければ理由を出して止める）:
 //   - root でない利用者（試験用ブラウザのOSサンドボックスのため。--no-sandbox は使わない）
@@ -26,7 +26,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 
 const root = resolve(import.meta.dirname, '..');
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 const recipe = JSON.parse(await readFile(join(root, 'examples/openemr-browser/soap-recipe.json'), 'utf8'));
 const { repository, commit } = recipe.source;
 const args = process.argv.slice(2), fromGit = args.includes('--snapshot-from-git');
@@ -54,13 +54,13 @@ const agentDir = process.env.MUGIURUSHI_AI_DIR;
 if (!agentDir) problems.push('MUGIURUSHI_AI_DIR に mugiurushi-ai のチェックアウトを指定してください。');
 if (!process.env.MUGIURUSHI_AI_MODEL) problems.push('MUGIURUSHI_AI_MODEL にモデル名を指定してください。');
 if (!process.env.OPENAI_API_KEY && process.env.MUGIURUSHI_AI_AUTH !== 'proxy') problems.push('OPENAI_API_KEY を指定するか、MUGIURUSHI_AI_AUTH=proxy を指定してください。');
-await access(binary).catch(() => problems.push(`mugiurushi の実行ファイルがありません: ${binary}（cargo build --locked）`));
+await access(binary).catch(() => problems.push(`domaid の実行ファイルがありません: ${binary}（cargo build --locked）`));
 if (problems.length) { console.error('起動できません:\n' + problems.map(p => `- ${p}`).join('\n')); process.exit(2); }
 
 // ---------- 起動 ----------
 const data = join(output, 'app');
 await mkdir(data, { recursive: true });
-let snapshotMethod = 'GitHubのAPI（画面で開いたときに麦漆が作る）';
+let snapshotMethod = 'GitHubのAPI（画面で開いたときにdomaidが作る）';
 if (fromGit) {
   // 固定コミットだけを浅く取得し、ファイルの一覧から読取記録を作る。中身は入れない（画面で選んだときに読む）。
   const source = join(output, 'source');
@@ -104,14 +104,14 @@ const stop = async code => {
 process.on('SIGINT', () => stop(0)); process.on('SIGTERM', () => stop(0));
 
 // 終了時の記録。事例と流れの記録そのものは出力先の app/ に残る。要約には、照合・案の応答ID、了承した試験、
-// 人が対応づけた判定条件、試行と判定を写す。合否は麦漆の値をそのまま写す。
+// 人が対応づけた判定条件、試行と判定を写す。合否はdomaidの値をそのまま写す。
 async function collect() {
   const headers = { 'X-Review-Token': reviewToken };
   const [view, flow] = await Promise.all([fetch(url + '/api/v1/case', { headers }).then(r => r.json()), fetch(url + '/api/v1/flow', { headers }).then(r => r.json())]);
   const record = flow.records?.[`${repository}@${commit}`]?.record || null;
   const flowChecks = new Set(Object.values(record?.approved || {}).map(a => a?.check_id).filter(Boolean));
   const summary = {
-    note: '人が /flow と設定画面で操作した記録。合否は麦漆の判定をそのまま写した。操作者・選んだ範囲・理由は、この要約とは別に記録すること。',
+    note: '人が /flow と設定画面で操作した記録。合否はdomaidの判定をそのまま写した。操作者・選んだ範囲・理由は、この要約とは別に記録すること。',
     recipe: recipe.source, images: recipe.containers.services.map(s => s.image), browser_expected_version: recipe.browser.expected_version,
     model: process.env.MUGIURUSHI_AI_MODEL, snapshot: snapshotMethod,
     scan: record?.scan ? { response_id: record.scan.model_call?.response_id || null, files: record.files, findings: record.scan.findings.map(f => ({ id: f.id, requirement: f.requirement, method: f.verification?.method, executable_check: f.verification?.executable_check })) } : null,
@@ -133,7 +133,7 @@ try {
   // 同梱の試験の一覧は、EEL_RECIPE_DIR で指定したディレクトリから読む。指定しないと、設定画面に同梱のOpenEMR試験が出ない。
   const app = spawn(binary, ['app', data, '--port', String(appPort)], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile, EEL_RECIPE_DIR: join(root, 'examples') }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   children.push(app);
-  url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi');
+  url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
   reviewToken = /name="review-token" content="([^"]+)"/.exec(await (await fetch(url + '/flow')).text())?.[1];
   assert(reviewToken, '画面から確認用の識別子を読めない');
   const flowUrl = new URL(url + '/flow'); flowUrl.search = new URLSearchParams({ url: 'https://github.com/' + repository, ref: commit }).toString();

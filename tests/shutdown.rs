@@ -1,7 +1,7 @@
 //! 実行ファイルへ終了の合図を送り、試験用のプロセスを残さずに終わることを確かめる。
 //! 架空のスクリプトだけを使う。コンテナを使う場合の試験は `tests/containers.rs` にある。
 mod support;
-use mugiurushi::{execution::*, recording::*, workspace::*};
+use domaid::{execution::*, recording::*, workspace::*};
 use std::{
     fs,
     path::Path,
@@ -246,7 +246,7 @@ fn stop_an_environment_run(reachable: bool) -> (Option<i32>, String, String) {
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mugiurushi"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_domaid"))
         .args(["environment", "run"])
         .arg(settings.join("recipe.json"))
         .arg("--repository-root")

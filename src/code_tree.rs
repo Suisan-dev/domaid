@@ -1,6 +1,6 @@
 //! 固定したコミットのコードを手元に浅く取得し、語で検索し、行の範囲で読む（#230 の段階1）。
 //!
-//! 照合で、AIエージェントが求めた検索と読み取りに、麦漆が答えるために使う。
+//! 照合で、AIエージェントが求めた検索と読み取りに、domaidが答えるために使う。
 //! - 取得するのは固定したコミットだけ（`git fetch --depth 1`）。作業ツリーは作らず、bare のリポジトリから読む。
 //!   ファイルを展開しないので、対象のシンボリックリンクや実行の権限は手元に現れない。
 //! - 送らないパス（秘密を含みうるファイル）は、検索の結果にも、ファイルの一覧にも、読み取りにも出さない。
@@ -908,10 +908,8 @@ mod tests {
 
     /// 架空のリポジトリ。送ってよいファイル、送らないファイル、読まない種類のファイルを含む。
     fn fixture(name: &str) -> Fixture {
-        let root = std::env::temp_dir().join(format!(
-            "mugiurushi-code-tree-{name}-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("domaid-code-tree-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let source = root.join("source");
         fs::create_dir_all(source.join("app/conf")).unwrap();
@@ -1207,10 +1205,8 @@ mod tests {
 
     #[test]
     fn other_url_schemes_are_refused_before_fetching() {
-        let base = std::env::temp_dir().join(format!(
-            "mugiurushi-code-tree-scheme-{}",
-            std::process::id()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("domaid-code-tree-scheme-{}", std::process::id()));
         let result = CodeTree::open_from(
             &base,
             "example/clinic",

@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
 const root = resolve(import.meta.dirname, '..');
-const temporary = await mkdtemp(join(tmpdir(), 'mugiurushi-user-trial-'));
-const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/mugiurushi');
+const temporary = await mkdtemp(join(tmpdir(), 'domaid-user-trial-'));
+const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
 // 合成の固定版を読ませる。ネットワークや実OSSの評価を代替する試験ではない。
 const snapshot = JSON.parse(await readFile(join(root, 'tests/fixtures/reader/system.json'), 'utf8'));
 await mkdir(join(temporary, 'app', 'snapshots', snapshot.fullName), { recursive: true });

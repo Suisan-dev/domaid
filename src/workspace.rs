@@ -1341,7 +1341,7 @@ pub fn change(directory: &Path, request: ChangeRequest) -> io::Result<WorkspaceV
             if check.version != 1 {
                 return Err(invalid("新しい条件の版は1です"));
             }
-            // 対応づけは set_aspects で登録する。指紋と対応づけた時点の設定は麦漆が作る。
+            // 対応づけは set_aspects で登録する。指紋と対応づけた時点の設定はdomaidが作る。
             if !check.aspects.is_empty() || !check.link_settings.is_empty() {
                 return Err(invalid(
                     "確かめる部分の対応づけは、条件を記録した後に set_aspects で登録してください",

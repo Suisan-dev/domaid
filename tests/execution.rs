@@ -1,5 +1,5 @@
 mod support;
-use mugiurushi::{execution::*, model::*, recording::*, workspace::*};
+use domaid::{execution::*, model::*, recording::*, workspace::*};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -484,17 +484,15 @@ fn execute_request(
     fixture: &Fixture,
     revision: u64,
     scenario: &str,
-) -> mugiurushi::review_execution::ExecuteRequest {
-    mugiurushi::review_execution::ExecuteRequest {
+) -> domaid::review_execution::ExecuteRequest {
+    domaid::review_execution::ExecuteRequest {
         expected_revision: revision,
         actor: "Synthetic".into(),
         reason: "画面経由の合成試験".into(),
         recipe: fixture.recipe(Runtime::Node, scenario),
     }
 }
-fn wait_job(
-    controller: &mugiurushi::review_execution::Controller,
-) -> mugiurushi::review_execution::Job {
+fn wait_job(controller: &domaid::review_execution::Controller) -> domaid::review_execution::Job {
     let start = std::time::Instant::now();
     loop {
         let job = controller.status().unwrap().job.unwrap();
@@ -507,7 +505,7 @@ fn wait_job(
 }
 fn review_http(
     case: &Path,
-    controller: Option<&mugiurushi::review_execution::Controller>,
+    controller: Option<&domaid::review_execution::Controller>,
     method: &str,
     path: &str,
     body: &str,
@@ -525,7 +523,7 @@ fn review_http(
     let server = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         if let Some(controller) = controller {
-            mugiurushi::review::handle_connection_with_execution(
+            domaid::review::handle_connection_with_execution(
                 stream,
                 &case,
                 "test-token",
@@ -533,7 +531,7 @@ fn review_http(
             )
             .unwrap();
         } else {
-            mugiurushi::review::handle_connection(stream, &case, "test-token").unwrap();
+            domaid::review::handle_connection(stream, &case, "test-token").unwrap();
         }
     });
     let mut stream = TcpStream::connect(address).unwrap();
@@ -558,7 +556,7 @@ fn review_http(
 
 #[test]
 fn review_execution_is_opt_in_authenticated_and_cannot_replace_root_or_mode() {
-    use mugiurushi::review_execution::Controller;
+    use domaid::review_execution::Controller;
     let fixture = Fixture::new();
     let case = review_case(&fixture);
     let controller =
@@ -655,7 +653,7 @@ fn review_execution_is_opt_in_authenticated_and_cannot_replace_root_or_mode() {
 
 #[test]
 fn background_review_keeps_reads_available_rejects_duplicates_and_preserves_conflicting_run() {
-    use mugiurushi::review_execution::Controller;
+    use domaid::review_execution::Controller;
     let fixture = Fixture::new();
     let case = review_case(&fixture);
     let controller =
@@ -715,7 +713,7 @@ fn background_review_keeps_reads_available_rejects_duplicates_and_preserves_conf
 
 #[test]
 fn pinned_review_reports_target_failure_and_timeout_as_unknown_without_running_other_origin() {
-    use mugiurushi::review_execution::Controller;
+    use domaid::review_execution::Controller;
     let fixture = Fixture::new();
     let case = review_case(&fixture);
     let controller =

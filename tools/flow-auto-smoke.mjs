@@ -63,7 +63,7 @@ try {
   const preview = (body, payload) => ({ stage: 'preview', destination: '合成のAIエージェント', bytes: 42, payload_sha256: 'e'.repeat(64), note: '合成', payload });
   await page.route('**/api/v1/agent', route => route.fulfill({ json: { status: 'configured', endpoint: 'http://127.0.0.1:8787', model: 'fake-model', model_error: null, message: '合成' } }));
   const citation = (document, page, excerpt) => ({ passage_id: 'mhlw-security:p1:1', source_id: 'mhlw-security', document_id: 'mhlw-security-main', source: document, publisher: '合成', document, version: null, page, origin: 'file:合成', sha256: 'd'.repeat(64), fetched_at: '2026-11-21T00:00:00+00:00', excerpt });
-  const finding = (requirement, priority, method) => ({ status: 'candidate', requirement, relevance: 'likely', citations: [citation('合成の安全管理ガイドライン', '24', '利用者の職種に応じて閲覧できる情報を制限する。')], system_refs: ['monshin.py'], patient_data: true, priority, unknowns: [],
+  const finding = (requirement, priority, method) => ({ status: 'candidate', requirement, relevance: 'likely', citations: [citation('合成の安全管理ガイドライン', '24', '利用者の職種に応じて閲覧できる情報を制限する。')], system_refs: ['monshin.py'], personal_data: true, priority, unknowns: [],
     verification: { method, method_label: method, observation: method, support: 'judged', support_note: '合成', executable_check: true, how: '合成' } });
   await page.route('**/api/v1/agent/flow-scan', route => {
     const body = route.request().postDataJSON(); requests.scan.push(body);

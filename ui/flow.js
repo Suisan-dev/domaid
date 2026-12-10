@@ -27,8 +27,8 @@ const short = (/** @type {string} */ c) => (c || '').slice(0, 7);
 const sleep = (/** @type {number} */ ms) => new Promise(r => setTimeout(r, ms));
 const count = (/** @type {number|null|undefined} */ n) => typeof n === 'number' ? n.toLocaleString('ja-JP') : '不明';
 
-const SECTION_OF = { 'provider-security': 'g3', 'mhlw-security': 'g3', 'mhlw-cyber-checklist': 'g3', 'ppc-medical-guidance': 'pi', 'ppc-general': 'pi', 'ipa-websecurity': 'web', 'owasp-top10': 'web', 'owasp-asvs': 'web', 'nist-800-53': 'nist', 'nist-csf': 'nist', 'mhlw-samd': 'dev', 'mhlw-device-cyber': 'dev' };
-const SECTIONS = [['g3', '3省2ガイドライン'], ['pi', '個人情報保護法のガイドライン'], ['web', 'Webアプリケーションの技術基準'], ['dev', '医療機器'], ['nist', 'NISTの基準（参考）'], ['concern', 'コードから出た懸念'], ['other', 'その他']];
+/** 照合の候補を並べる分類。名前と順番は、AIエージェントの照合の応答（groups）に従い、画面では文書ごとの分類を持たない。 */
+const sections = () => [...(state.record?.scan?.groups || []).map((/** @type {any} */ g) => [`group:${g.id}`, g.label]), ['concern', 'コードから出た懸念'], ['other', 'その他']];
 const PRIO = { high: '高', medium: '中', low: '低' };
 const PRIO_ORDER = { high: 0, medium: 1, low: 2 };
 const STEPS = ['照合の準備', '照合とヒアリング', '検証案の了承', '結果', '修正用のプロンプト'];
@@ -318,7 +318,7 @@ async function describeScreen() {
   const desc = h('textarea', { rows: 4, id: 'desc', class: 'field' }); /** @type {HTMLTextAreaElement} */ (desc).value = state.record?.summary || '';
   screen({
     sub: '1 照合の準備　3/4', title: 'どんなシステムかを書く', lead: '使う人や扱う情報を書くと、照合が具体的になります。書かずに進むこともできます。',
-    body: [h('label', { for: 'desc', class: 'field-label' }, 'システムの説明 ', h('span', { class: 'req' }, '任意')), h('p', { class: 'hint' }, '例：患者がスマートフォンで答え、医師が診察室で読む'), desc],
+    body: [h('label', { for: 'desc', class: 'field-label' }, 'システムの説明 ', h('span', { class: 'req' }, '任意')), h('p', { class: 'hint' }, '例：会員がスマートフォンで申し込み、受付の職員が管理画面で確かめる'), desc],
     back: () => go('files'),
     primary: primary('次へ', () => { state.record = { ...(state.record || {}), summary: /** @type {HTMLTextAreaElement} */ (desc).value.trim() }; go('confirmScan'); }),
   });
@@ -353,7 +353,7 @@ function confirmPanel(/** @type {any} */ preview, /** @type {any[]} */ extraRows
     h('details', {}, h('summary', {}, '送る内容をすべて見る'), h('pre', { class: 'payload' }, JSON.stringify(preview.payload, null, 2))),
     h('details', { class: 'tech' }, h('summary', {}, '技術的な詳細'),
       h('p', { class: 'note' }, '送信記録と照らし合わせるための値（SHA-256）'), h('p', { class: 'code', 'data-payload-sha256': '' }, preview.payload_sha256))),
-  h('label', { class: 'agree' }, agree, h('span', {}, '公開してよいコードと架空のデータだけで、実在の患者の情報・認証情報・生のログを含まないことを確かめました'))] };
+  h('label', { class: 'agree' }, agree, h('span', {}, '公開してよいコードと架空のデータだけで、実在の人の個人情報・認証情報・生のログを含まないことを確かめました'))] };
 }
 /** 送る内容を組み立て、送信先のモデルを問い合わせる。モデルは送る直前の状態を問い合わせる（運営者がAIエージェントの設定を変えている場合があるため）。 */
 async function loadPreview(/** @type {string} */ path, /** @type {any} */ body) {
@@ -395,7 +395,7 @@ async function confirmScanScreen() {
     path: '/api/v1/agent/flow-scan', body: { repository: state.source.repository, commit: state.source.commit, files: r.files, summary: r.summary || '', answers, ...screenOf(r) },
     rows: [['ファイル', fileList(r.files)], ['確かめ方', howToCheck()], ['説明', r.summary || '（なし）'], answers.length ? ['回答', answers.map(a => `${a.question}：${a.answer}`).join('／')] : null],
     send: '照合を始める', back: () => go('describe'),
-    wait: { sub: '2 照合とヒアリング', title: 'ガイドラインと照らし合わせています', lead: 'AIエージェントが、コードと医療情報システムの運用ガイドラインを照らし合わせています。',
+    wait: { sub: '2 照合とヒアリング', title: 'ガイドラインと照らし合わせています', lead: 'AIエージェントが、コードと取り込んだガイドラインを照らし合わせています。',
       items: ['送る内容をAIエージェントに送る', 'ガイドラインとの照らし合わせを待つ', '結果を記録する'], note: '応答までに1分ほどかかることがあります。' },
     done: async s => { applyScan(r, s, answers, at); await saveRecord(); return { lead: `確認候補が${(s.findings || []).length}件見つかりました。`, next: 'scan' }; },
   });
@@ -413,7 +413,7 @@ function lineUrl(/** @type {string} */ path, /** @type {number} */ start, /** @t
 }
 function investigationView(/** @type {() => string} */ summary) {
   const saved = state.record?.investigation;
-  const operation = h('textarea', { rows: 2, id: 'operation', class: 'field', placeholder: '例：患者の新規登録（国民識別番号・氏名・性別・年齢を入力して保存する）' });
+  const operation = h('textarea', { rows: 2, id: 'operation', class: 'field', placeholder: '例：会員の新規登録（氏名・連絡先・生年月日を入力して保存する）' });
   /** @type {HTMLTextAreaElement} */ (operation).value = saved?.operation || '';
   const rounds = h('input', { type: 'number', id: 'rounds', class: 'field sm', min: '1', max: '30', value: String(saved?.rounds_limit || 12) });
   const exclusions = h('textarea', { rows: 2, id: 'exclusions', class: 'field', placeholder: '例：deploy/secrets/**（1行に1つ。既定の指定に足します）' });
@@ -534,11 +534,11 @@ function resultItems() {
 }
 function sectionOf(/** @type {any} */ f) {
   if (f.concern) return 'concern';
-  const ids = (f.citations || []).map((/** @type {any} */ c) => /** @type {any} */ (SECTION_OF)[c.source_id] || 'other');
-  return SECTIONS.map(([k]) => k).find(k => ids.includes(k)) || 'other';
+  const keys = (f.citations || []).map((/** @type {any} */ c) => c.group ? `group:${c.group}` : 'other');
+  return sections().map(([k]) => k).find(k => keys.includes(k)) || 'other';
 }
 function bySection(/** @type {any[]} */ items) {
-  return SECTIONS.map(([k, name]) => ({ key: k, name, rows: items.filter(f => sectionOf(f) === k).sort((a, b) => (/** @type {any} */ (PRIO_ORDER)[a.priority] ?? 3) - (/** @type {any} */ (PRIO_ORDER)[b.priority] ?? 3)) })).filter(s => s.rows.length);
+  return sections().map(([k, name]) => ({ key: k, name, rows: items.filter(f => sectionOf(f) === k).sort((a, b) => (/** @type {any} */ (PRIO_ORDER)[a.priority] ?? 3) - (/** @type {any} */ (PRIO_ORDER)[b.priority] ?? 3)) })).filter(s => s.rows.length);
 }
 /** 抜粋の表示用に、Markdownの強調記号と余分な空白を外す。 */
 function plain(/** @type {string} */ text) { return (text || '').replace(/\*\*/g, '').replace(/(^|\s)\*(?=\s|$)/g, '$1・').replace(/\s+・?\s*$/, '').replace(/\s+/g, ' ').trim(); }
@@ -670,7 +670,7 @@ function confirmAndSend(/** @type {HTMLElement} */ out, /** @type {string} */ pa
         h('dt', {}, '質問'), h('dd', {}, body.question)),
       h('details', {}, h('summary', {}, '送る内容をすべて見る'), h('pre', { class: 'payload' }, JSON.stringify(preview.payload, null, 2))),
       h('details', { class: 'tech' }, h('summary', {}, '技術的な詳細'), h('p', { class: 'note' }, '送信記録と照らし合わせるための値（SHA-256）'), h('p', { class: 'code', 'data-payload-sha256': '' }, preview.payload_sha256)),
-      h('label', { class: 'agree' }, agree, '架空のデータだけで、実在の患者の情報・認証情報・生のログを含まないことを確かめた'),
+      h('label', { class: 'agree' }, agree, '架空のデータだけで、実在の人の個人情報・認証情報・生のログを含まないことを確かめた'),
       h('div', { class: 'actions dialog-actions' }, btn('戻る', close, 'tertiary'), send));
     document.body.append(dialog);
     dialog.addEventListener('cancel', close);

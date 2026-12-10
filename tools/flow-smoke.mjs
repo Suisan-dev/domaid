@@ -41,8 +41,10 @@ try {
   page.on('console', m => { if (m.type() === 'error' && /Content Security Policy/.test(m.text())) errors.push(m.text()); });
   await page.addInitScript(() => sessionStorage.setItem('eel-person', JSON.stringify({ name: '合成の開発者', role: 'developer' })));
 
-  const citation = (source_id, document, page, excerpt) => ({ passage_id: `${source_id}:p${page}:1`, source_id, document_id: source_id + '-main', source: document, publisher: '合成', document, version: null, page, origin: 'file:合成', sha256: 'd'.repeat(64), fetched_at: '2026-11-06T00:00:00+00:00', excerpt });
-  const finding = (requirement, cite, priority, method = 'browser_text') => ({ status: 'candidate', requirement, relevance: 'likely', citations: [cite], system_refs: ['app/auth.py'], patient_data: priority === 'high', priority, unknowns: [],
+  // 分類は AIエージェントの照合の一覧が決める。画面は文書のIDから分類を決めない。
+  const GROUP = { 'provider-security': 'medical-security', 'mhlw-security': 'medical-security', 'ppc-medical-guidance': 'privacy' };
+  const citation = (source_id, document, page, excerpt) => ({ passage_id: `${source_id}:p${page}:1`, source_id, document_id: source_id + '-main', group: GROUP[source_id], source: document, publisher: '合成', document, version: null, page, origin: 'file:合成', sha256: 'd'.repeat(64), fetched_at: '2026-11-06T00:00:00+00:00', excerpt });
+  const finding = (requirement, cite, priority, method = 'browser_text') => ({ status: 'candidate', requirement, relevance: 'likely', citations: [cite], system_refs: ['app/auth.py'], personal_data: priority === 'high', priority, unknowns: [],
     verification: { method, method_label: method, observation: method, support: method === 'document_review' ? null : 'judged', support_note: '合成', executable_check: method !== 'document_review', how: '合成の確かめ方' } });
   const requests = { scan: [], plan: [], ask: [] };
   const sendOrPreview = (name, body, preview, answer) => {
@@ -59,6 +61,7 @@ try {
         finding('アクセス記録の保存', citation('ppc-medical-guidance', '合成の医療・介護ガイダンス', '42', '個人データに対するアクセス記録の保存'), 'medium', 'stored_file'),
         finding('運用の手順書を整える', citation('mhlw-security', '合成の安全管理ガイドライン', '5', '手順書'), 'low', 'document_review'),
       ], questions: [{ id: 'q1', text: '院外から使いますか', why: '外部接続の項目に使う', options: ['はい', 'いいえ'] }], sources: [{ source_id: 'mhlw-security', title: '合成の安全管理ガイドライン', status: 'used', status_label: '断片をモデルに渡した', documents: [] }], not_covered: [],
+      groups: [{ id: 'privacy', label: '合成の個人情報の分類' }, { id: 'medical-security', label: '合成の安全管理の分類' }],
       priority_rule: '優先度は決まった規則で付ける（合成）', model_call: { response_id: 'fake-scan', response_model: 'fake' } }) });
   });
   await page.route('**/api/v1/agent/ask', route => {
@@ -145,7 +148,8 @@ try {
   // 2 照合とヒアリング：試験で確かめられる項目だけをガイドライン別に出す。
   await page.locator('[data-screen=scan]').waitFor();
   assert.deepEqual(requests.scan[1].confirm, { payload_sha256: 'e'.repeat(64), synthetic_only: true });
-  assert.deepEqual(await page.locator('[data-section]').evaluateAll(s => s.map(x => x.getAttribute('data-section'))), ['g3', 'pi']);
+  assert.deepEqual(await page.locator('[data-section]').evaluateAll(s => s.map(x => x.getAttribute('data-section'))), ['group:privacy', 'group:medical-security'], '分類の順番は応答の groups に従う');
+  assert.match(await page.locator('[data-section="group:privacy"]').innerText(), /合成の個人情報の分類/, '分類の名前は応答の groups の label');
   assert.doesNotMatch(await page.locator('[data-section]').allInnerTexts().then(t => t.join()), /運用の手順書/, '試験で確かめられない項目は出さない');
   assert.match(await page.locator('[data-scan-count]').innerText(), /試験で確かめられる \d+件/);
   assert.equal(await page.locator('[data-planned-source]').count(), 0, '準備中の特許の行は照合の画面に出さない');

@@ -22,7 +22,7 @@ const tokenFile = join(temp, 'agent-token'); await writeFile(tokenFile, 'synthet
 
 // 偽のAIエージェント。照合は毎回同じ4件（うち1件は文書の確認で試験にできない）、試験の案は呼ばれた順に返す。
 const cite = { passage_id: 'p:1', source_id: 'owasp-top10', document: '合成のOWASP', page: '1', sha256: 'b'.repeat(64), origin: 'x', excerpt: '原則拒否' };
-const finding = (requirement, method = 'readback_output') => ({ requirement, relevance: 'likely', citations: [cite], system_refs: ['app/tasks.py'], verification: { method, how: '合成' }, unknowns: [], patient_data: true, priority: 'high' });
+const finding = (requirement, method = 'readback_output') => ({ requirement, relevance: 'likely', citations: [cite], system_refs: ['app/tasks.py'], verification: { method, how: '合成' }, unknowns: [], personal_data: true, priority: 'high' });
 const scanAnswer = { findings: [finding('担当外に出さない'), finding('操作の記録を残す', 'stored_file'), finding('保存先の外に書かない', 'stored_file'), finding('運用の手順書', 'document_review')],
   questions: [], sources: [], not_covered: [], model_call: { response_id: 'fake-scan' } };
 const t = (name, ids) => ({ id: 't-' + name, name, kind: 'cli', finding_ids: ids, steps: ['合成の操作'], pass: ['合成の条件'], observation: 'readback_output' });

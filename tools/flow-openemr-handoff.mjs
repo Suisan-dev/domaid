@@ -31,7 +31,7 @@ const tokenFile = join(temp, 'agent-token'); await writeFile(tokenFile, 'synthet
 
 // 偽のAIエージェント。照合の候補は、試験で確かめる2件・案に含まれない1件・試験で確かめられない1件。
 const cite = { passage_id: 'p:1', source_id: 'mhlw-security', document: '合成の安全管理ガイドライン', page: '1', sha256: 'b'.repeat(64), origin: 'x', excerpt: '合成の断片' };
-const finding = (requirement, method) => ({ requirement, relevance: 'likely', citations: [cite], system_refs: [composePath], verification: { method, how: '合成' }, unknowns: [], patient_data: true, priority: 'high' });
+const finding = (requirement, method) => ({ requirement, relevance: 'likely', citations: [cite], system_refs: [composePath], verification: { method, how: '合成' }, unknowns: [], personal_data: true, priority: 'high' });
 const scanAnswer = { findings: [finding('診療記録を保存し、読み直せる', 'database_rows'), finding('ログに患者の情報を出さない', 'container_log'),
   finding('誰がいつ診療記録を操作したかを記録する', 'container_log'), finding('運用の手順書を整える', 'document_review')],
 questions: [], sources: [], not_covered: [], model_call: { response_id: 'fake-scan' } };

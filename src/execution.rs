@@ -855,7 +855,7 @@ pub fn assess_trace(
     let mut result = Assessment {
         condition_id: manifest.condition.id.clone(), condition_version: manifest.condition.version,
         verdict: Verdict::Unknown, evidence: vec![], reason: String::new(),
-        unconfirmed: vec!["対象プログラムが出力した観測です。独立した読み出し、参照した行への到達、外部依存先・医療業務の利用可否は確認していない".into()],
+        unconfirmed: vec!["対象プログラムが出力した観測です。独立した読み出し、参照した行への到達、外部依存先・業務での利用可否は確認していない".into()],
         next_action: "不足・食い違いの出所を確認し、新しい試行で観測する".into(),
     };
     result.unconfirmed.extend(trace.diagnostics.clone());

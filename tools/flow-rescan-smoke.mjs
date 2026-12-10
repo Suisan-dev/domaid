@@ -33,7 +33,7 @@ try {
   await page.addInitScript(() => sessionStorage.setItem('eel-person', JSON.stringify({ name: '合成の開発者', role: 'developer' })));
 
   const cite = { passage_id: 'owasp-top10:p1:1', source_id: 'owasp-top10', document_id: 'owasp-top10-main', source: '合成のOWASP', publisher: '合成', document: '合成のOWASP', version: null, page: '1', origin: 'file:合成', sha256: 'd'.repeat(64), excerpt: '原則拒否' };
-  const finding = requirement => ({ status: 'candidate', requirement, relevance: 'likely', citations: [cite], system_refs: ['app/tasks.py'], patient_data: true, priority: 'high', unknowns: [],
+  const finding = requirement => ({ status: 'candidate', requirement, relevance: 'likely', citations: [cite], system_refs: ['app/tasks.py'], personal_data: true, priority: 'high', unknowns: [],
     verification: { method: 'readback_output', method_label: '読み出し', observation: 'readback_output', support: 'judged', support_note: '合成', executable_check: true, how: '合成' } });
   // 1回目と2回目の照合で、同じ位置（f-1）に違う要求、同じ質問ID（q1）に違う質問を返す。
   const scans = [

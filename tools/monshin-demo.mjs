@@ -1,13 +1,14 @@
 // 架空の問診アプリ（examples/monshin）で、照合から試験の自動実行・修正用プロンプトまでの流れ（/flow）を見せるための準備。
-// 架空のリポジトリ example/monshin（ブランチ main と fix/answer-access）を手元に作り、mugiurushi-ai と domaid を起動して、
+// 架空のリポジトリ example/monshin（ブランチ main と fix/answer-access）を手元に作り、domaid-ai と domaid を起動して、
 // 画面のURLを表示する。画面の操作は人が行う。Ctrl+C で止めると、作った一時ディレクトリを消す。
 // GitHubには公開しない。ブランチの一覧・読み取り・試験用の取得は、手元に作ったリポジトリから行う。
-// 必要なもの: Python 3、domaid のビルド（target/debug/domaid）、mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR、文書を取り込み済み）、
-// MUGIURUSHI_AI_MODEL と認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）。
+// 必要なもの: Python 3、domaid のビルド（target/debug/domaid）、domaid-ai のチェックアウト（DOMAID_AI_DIR、文書を取り込み済み）、
+// DOMAID_AI_MODEL と認証（OPENAI_API_KEY か DOMAID_AI_AUTH=proxy）。
 // PORT を指定すると、domaid をそのポートで起動する（既定は空いているポート）。
 // MONSHIN_DEMO_DIR を指定すると、架空のリポジトリとデータの保存先をそのディレクトリに作り、止めても消さない。
 // 同じディレクトリを指定して起動し直すと、作り直さずに続きから使う（コミットが変わらないので、照合・試験の案・結果の記録が残る）。
 // 会場のネットワークやAIの応答が遅いときに備えて、前もって試験の案まで進めた記録から続けるために使う。
+import './renamed-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
@@ -18,9 +19,9 @@ import { createServer } from 'node:net';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
-const agentDir = process.env.MUGIURUSHI_AI_DIR;
-assert(agentDir, 'MUGIURUSHI_AI_DIR（mugiurushi-ai のチェックアウト）を指定してください');
-assert(process.env.MUGIURUSHI_AI_MODEL, 'MUGIURUSHI_AI_MODEL を指定してください');
+const agentDir = process.env.DOMAID_AI_DIR;
+assert(agentDir, 'DOMAID_AI_DIR（domaid-ai のチェックアウト）を指定してください');
+assert(process.env.DOMAID_AI_MODEL, 'DOMAID_AI_MODEL を指定してください');
 const REPO = 'example/monshin';
 const kept = process.env.MONSHIN_DEMO_DIR ? resolve(process.env.MONSHIN_DEMO_DIR) : null;
 const temp = kept || await mkdtemp(join(tmpdir(), 'eel-monshin-demo-'));
@@ -71,14 +72,14 @@ if (!resumed) {
   execFileSync('git', ['-C', join(data, 'repositories', REPO), 'remote', 'set-url', 'origin', `https://github.com/${REPO}.git`]);
 }
 
-// 3. mugiurushi-ai と domaid（local方式で実行）を起動する。
+// 3. domaid-ai と domaid（local方式で実行）を起動する。
 const token = randomBytes(24).toString('hex'), tokenFile = join(temp, 'agent-token');
 await writeFile(tokenFile, token, { mode: 0o600 });
 const free = () => new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-const agent = spawn('uv', ['run', '--directory', agentDir, 'mugiurushi-ai', 'serve', '--port', String(await free())], { env: { ...process.env, MUGIURUSHI_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+const agent = spawn('uv', ['run', '--directory', agentDir, 'domaid-ai', 'serve', '--port', String(await free())], { env: { ...process.env, DOMAID_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
 children.push(agent);
-const agentUrl = await started(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi-ai');
-const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
+const agentUrl = await started(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'domaid-ai');
+const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|DOMAID_AI_)/.test(k)));
 const app = spawn(binary, ['app', data, '--port', process.env.PORT || '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
 children.push(app);
 const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');

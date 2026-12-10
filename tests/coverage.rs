@@ -985,7 +985,7 @@ fn a_new_check_cannot_carry_links() {
     assert!(result.is_err());
 }
 
-/// 試験用の偽のAIエージェント（mugiurushi-ai の代わり）。経路ごとに決めた応答を返し、受け取った要求を記録する。
+/// 試験用の偽のAIエージェント（domaid-ai の代わり）。経路ごとに決めた応答を返し、受け取った要求を記録する。
 struct FakeAgent {
     url: String,
     token_file: PathBuf,
@@ -1020,7 +1020,7 @@ impl FakeAgent {
                     let (name, value) = header.split_once(':').unwrap();
                     match name.to_ascii_lowercase().as_str() {
                         "content-length" => length = value.trim().parse().unwrap(),
-                        "x-mugiurushi-ai-token" => token = value.trim().to_owned(),
+                        "x-domaid-ai-token" => token = value.trim().to_owned(),
                         _ => {}
                     }
                 }
@@ -1083,7 +1083,7 @@ fn propose_confirmed(
 
 fn proposal(text: &str, observation: Option<&str>, links: serde_json::Value) -> serde_json::Value {
     serde_json::json!({
-        "aspect": {"id": format!("ai-{}", text.len()), "text": text, "origin": "mugiurushi-ai の案（試験）",
+        "aspect": {"id": format!("ai-{}", text.len()), "text": text, "origin": "domaid-ai の案（試験）",
                    "observation": observation, "trial_checks": links},
         "support": "judged", "rationale": "合成の理由", "unknowns": []
     })
@@ -1695,9 +1695,9 @@ fn guideline_flow_reads_chosen_files_and_validates_plans_and_answers() {
     assert_eq!(flow_read(&f.directory).unwrap(), saved);
 }
 
-/// AIエージェント（mugiurushi-ai）との受け渡しを固定したファイルと比べる。
-/// 同じファイルを mugiurushi-ai の `tests/contract/mugiurushi/` に置き、そちらの試験が入力として使う。
-/// 内容を変えた場合は `DOMAID_UPDATE_CONTRACT=1` で書き直し、mugiurushi-ai の側も同じ内容に更新する。
+/// AIエージェント（domaid-ai）との受け渡しを固定したファイルと比べる。
+/// 同じファイルを domaid-ai の `tests/contract/domaid/` に置き、そちらの試験が入力として使う。
+/// 内容を変えた場合は `DOMAID_UPDATE_CONTRACT=1` で書き直し、domaid-ai の側も同じ内容に更新する。
 fn contract(name: &str, actual: &serde_json::Value) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/contract/agent")
@@ -1717,11 +1717,11 @@ fn contract(name: &str, actual: &serde_json::Value) {
     .unwrap();
     assert_eq!(
         actual, &expected,
-        "{name}: AIエージェントへ送る内容が、固定したファイルと違う。意図した変更なら、ファイルと mugiurushi-ai の側を更新する"
+        "{name}: AIエージェントへ送る内容が、固定したファイルと違う。意図した変更なら、ファイルと domaid-ai の側を更新する"
     );
 }
 
-/// 観測の種類の名前と扱いは、AIエージェントの側の一覧（`src/mugiurushi_ai/kinds.py`）と同じでなければならない。
+/// 観測の種類の名前と扱いは、AIエージェントの側の一覧（`src/domaid_ai/kinds.py`）と同じでなければならない。
 #[test]
 fn observation_kinds_match_the_list_shared_with_the_agent() {
     let kinds: Vec<serde_json::Value> = domaid::coverage::catalog()

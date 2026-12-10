@@ -1,10 +1,11 @@
-// 実際の AIエージェント（mugiurushi-ai）と実際のモデルで、新しい流れ（/flow）を画面から通して記録する。
+// 実際の AIエージェント（domaid-ai）と実際のモデルで、新しい流れ（/flow）を画面から通して記録する。
 // 照合の準備（読むファイルの選択）→ 照合とヒアリング → 試験の案 → 了承して確認項目に登録 → 結果の画面。
 // 対象は公開リポジトリ sjl/t。送るのは公開コードの抜粋と架空の説明だけ。
-// mugiurushi-ai 側で文書を取り込んでおく（uv run mugiurushi-ai ingest --all）。
-// 必要なもの: GitHubへのgit接続、Python 3、Playwrightのブラウザ、mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR）と、
-// 運営者が設定するモデル名（MUGIURUSHI_AI_MODEL）・認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）。
+// domaid-ai 側で文書を取り込んでおく（uv run domaid-ai ingest --all）。
+// 必要なもの: GitHubへのgit接続、Python 3、Playwrightのブラウザ、domaid-ai のチェックアウト（DOMAID_AI_DIR）と、
+// 運営者が設定するモデル名（DOMAID_AI_MODEL）・認証（OPENAI_API_KEY か DOMAID_AI_AUTH=proxy）。
 // 実際のモデルの応答は毎回変わるため、中身は記録するだけで、流れが進むこと・送る内容・登録した記録の形を検査する。
+import './renamed-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, stat, rm } from 'node:fs/promises';
@@ -16,13 +17,13 @@ import { chromium } from 'playwright';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
-const agentDir = process.env.MUGIURUSHI_AI_DIR;
-assert(agentDir, 'MUGIURUSHI_AI_DIR（mugiurushi-ai のチェックアウト）を指定してください');
-assert(process.env.MUGIURUSHI_AI_MODEL, 'MUGIURUSHI_AI_MODEL を指定してください');
+const agentDir = process.env.DOMAID_AI_DIR;
+assert(agentDir, 'DOMAID_AI_DIR（domaid-ai のチェックアウト）を指定してください');
+assert(process.env.DOMAID_AI_MODEL, 'DOMAID_AI_MODEL を指定してください');
 const REPO = 'sjl/t', SHORT = '70817fd';
 const output = join(root, 'test-results'); await mkdir(output, { recursive: true });
 const temp = await mkdtemp(join(tmpdir(), 'eel-flow-live-'));
-const record = { started_at: new Date().toISOString(), model: process.env.MUGIURUSHI_AI_MODEL, repository: REPO, stages: [] };
+const record = { started_at: new Date().toISOString(), model: process.env.DOMAID_AI_MODEL, repository: REPO, stages: [] };
 const stage = (name, detail = {}) => { record.stages.push({ name, at: new Date().toISOString(), ...detail }); console.log('・', name); };
 const children = [];
 const started = (child, pattern, label) => new Promise((ok, no) => {
@@ -33,15 +34,15 @@ const started = (child, pattern, label) => new Promise((ok, no) => {
 });
 let browser;
 try {
-  // 1. 実際の mugiurushi-ai を起動する。共有トークンは試行ごとに作り、記録しない。
+  // 1. 実際の domaid-ai を起動する。共有トークンは試行ごとに作り、記録しない。
   const token = randomBytes(24).toString('hex'), tokenFile = join(temp, 'agent-token');
   await writeFile(tokenFile, token, { mode: 0o600 });
   const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-  const agent = spawn('uv', ['run', '--directory', agentDir, 'mugiurushi-ai', 'serve', '--port', String(port)], { env: { ...process.env, MUGIURUSHI_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const agent = spawn('uv', ['run', '--directory', agentDir, 'domaid-ai', 'serve', '--port', String(port)], { env: { ...process.env, DOMAID_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(agent);
-  const agentUrl = await started(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi-ai');
+  const agentUrl = await started(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'domaid-ai');
   record.agent_commit = execFileSync('git', ['-C', agentDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  stage('mugiurushi-ai を起動', { agent_commit: record.agent_commit });
+  stage('domaid-ai を起動', { agent_commit: record.agent_commit });
 
   // 2. sjl/t の固定コミットの読取記録を置く（この環境ではGitHub APIでほかのリポジトリを読めないため、gitで取得して作る）。
   const repo = join(temp, 'sjl-t');
@@ -59,7 +60,7 @@ try {
   record.commit = commit;
 
   // 3. domaid の画面版を、AIエージェントの設定つきで起動する。AIの認証は本体の子プロセスの環境から外す。
-  const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
+  const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|DOMAID_AI_)/.test(k)));
   const app = spawn(binary, ['app', data, '--port', '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
   const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');

@@ -48,8 +48,8 @@ try {
     return route.fulfill({ json: { stage: 'sent', status: 'draft', reply: 'DBと再表示を分けて確かめます', questions: ['保存先の表はどれですか'],
       out_of_scope: [{ text: '本番環境の保存', reason: '試験環境だけを扱う' }],
       note: '合成', proposals: [
-        { id: 'ai-readback', text: 'AIの案: 再表示した画面にSOAPの主訴が出る', origin: 'mugiurushi-ai の案（合成）', observation: 'browser_text', rationale: '画面で確かめる', unknowns: [] },
-        { id: 'ai-unused', text: 'AIの案: 採用しない案', origin: 'mugiurushi-ai の案（合成）', observation: null, rationale: '', unknowns: ['不明'] },
+        { id: 'ai-readback', text: 'AIの案: 再表示した画面にSOAPの主訴が出る', origin: 'domaid-ai の案（合成）', observation: 'browser_text', rationale: '画面で確かめる', unknowns: [] },
+        { id: 'ai-unused', text: 'AIの案: 採用しない案', origin: 'domaid-ai の案（合成）', observation: null, rationale: '', unknowns: ['不明'] },
       ] } });
   });
   // ガイドラインとの照合（偽物）。送るのは人が書いた説明だけで、候補は確認項目にも判定にも入らない。

@@ -50,7 +50,7 @@ fn app_styles() -> io::Result<String> {
 pub struct App {
     pub store: crate::understanding::Store,
     pub ai: Option<crate::ai::Config>,
-    /// 運営者が設定したAIエージェント（mugiurushi-ai）。未設定でも確認項目・試験・判定は使える。
+    /// 運営者が設定したAIエージェント（domaid-ai）。未設定でも確認項目・試験・判定は使える。
     pub agent: Option<crate::agent::Config>,
     pub dify: Option<crate::system_diagram::dialogue::DifyConfig>,
     /// 照合でコードをたどるために取得した、固定したコミットの置き場所。

@@ -1,11 +1,12 @@
-// 実際の mugiurushi-ai とモデルで、操作を出発点にコードをたどる往復（#230 の段階4）を回し、結果を記録する。
+// 実際の domaid-ai とモデルで、操作を出発点にコードをたどる往復（#230 の段階4）を回し、結果を記録する。
 // 画面は使わず、画面のAPI（POST /api/v1/agent/investigate）を、範囲の確認 → 了承の順に呼ぶ。
-// 必要なもの: GitHubへのgit接続、mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR）と uv、
-// 運営者が設定するモデル名（MUGIURUSHI_AI_MODEL）・認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）。
+// 必要なもの: GitHubへのgit接続、domaid-ai のチェックアウト（DOMAID_AI_DIR）と uv、
+// 運営者が設定するモデル名（DOMAID_AI_MODEL）・認証（OPENAI_API_KEY か DOMAID_AI_AUTH=proxy）。
 // 対象と操作は引数のJSONファイルで渡す（例: examples/investigate-live/openelis.json）。
 // 送る前に、人が範囲を了承する。1回目は、domaidが組み立てた範囲の全体とSHA-256を示すだけで、何も送らずに終わる。
 // 範囲を確かめた人が、そのSHA-256を EEL_APPROVED_SCOPES（カンマ区切り）に入れて実行し直したときだけ、その範囲を送る。
 // 送るのは、公開リポジトリの固定したコミットのコードのうち、AIが求めた範囲だけである。実患者の情報・認証情報・ログは送らない。
+import './renamed-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -15,9 +16,9 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 
 const root = resolve(import.meta.dirname, '..');
-const agentDir = process.env.MUGIURUSHI_AI_DIR;
-assert(agentDir, 'MUGIURUSHI_AI_DIR（mugiurushi-ai のチェックアウト）を指定してください');
-assert(process.env.MUGIURUSHI_AI_MODEL, 'MUGIURUSHI_AI_MODEL を指定してください');
+const agentDir = process.env.DOMAID_AI_DIR;
+assert(agentDir, 'DOMAID_AI_DIR（domaid-ai のチェックアウト）を指定してください');
+assert(process.env.DOMAID_AI_MODEL, 'DOMAID_AI_MODEL を指定してください');
 const planFile = process.argv[2];
 assert(planFile, '対象と操作のJSONファイルを指定してください');
 const plan = JSON.parse(await readFile(planFile, 'utf8'));
@@ -41,12 +42,12 @@ try {
   const token = randomBytes(24).toString('hex'), tokenFile = join(temp, 'agent-token');
   await writeFile(tokenFile, token, { mode: 0o600 });
   const port = await freePort();
-  const agent = spawn('uv', ['run', '--directory', agentDir, 'mugiurushi-ai', 'serve', '--port', String(port)], { env: { ...process.env, MUGIURUSHI_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const agent = spawn('uv', ['run', '--directory', agentDir, 'domaid-ai', 'serve', '--port', String(port)], { env: { ...process.env, DOMAID_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(agent);
-  const [, agentUrl] = await waitFor(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi-ai');
+  const [, agentUrl] = await waitFor(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'domaid-ai');
   const commits = { domaid: execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), agent: execFileSync('git', ['-C', agentDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() };
   // AIの認証は、domaid本体の環境から外す。
-  const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
+  const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|DOMAID_AI_)/.test(k)));
   const data = join(temp, 'app');
   const app = spawn(binary, ['app', data, '--port', '0'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
@@ -92,7 +93,7 @@ try {
     let saved = null;
     const files = (await readdir(data, { recursive: true })).filter(p => /(^|\/)investigations\/[^/]+\.json$/.test(p)).sort((a, b) => a.split('/').pop().localeCompare(b.split('/').pop()));
     if (files.length) saved = JSON.parse(await readFile(join(data, files[files.length - 1]), 'utf8'));
-    const record = { at: new Date().toISOString(), model: process.env.MUGIURUSHI_AI_MODEL, commits, seconds, scope: preview.scope, scope_sha256: preview.scope_sha256, result: result || null, error, record: saved };
+    const record = { at: new Date().toISOString(), model: process.env.DOMAID_AI_MODEL, commits, seconds, scope: preview.scope, scope_sha256: preview.scope_sha256, result: result || null, error, record: saved };
     const file = join(out, `investigate-live-${index + 1}.json`);
     await writeFile(file, JSON.stringify(record, null, 2) + '\n');
     const usage = result?.usage || saved?.usage;

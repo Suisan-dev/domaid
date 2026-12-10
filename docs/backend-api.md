@@ -35,7 +35,7 @@ APIを呼ぶクライアントは`X-Review-Token`を指定する。POSTは`Conte
 | POST `/api/v1/execute` | expected_revision、actor、reason、recipe | 指定したリポジトリの固定版実行を受付。HTTP 202 |
 | POST `/api/v1/understand` | UnderstandRequest | 公開GitHubの読取、サーバーが保存した読取記録の参照・解析。コード本文は受け付けない |
 | GET `/api/v1/observation-kinds` | 操作トークン | 確かめたい部分に対応づける観測の種類。判定に使える種類、記録のみ、推定、基盤が未対応の種類を区別する |
-| GET `/api/v1/agent` | — | 画面版のみ。AIエージェント（mugiurushi-ai）の設定の有無。接続先と共有トークンは返さない |
+| GET `/api/v1/agent` | — | 画面版のみ。AIエージェント（domaid-ai）の設定の有無。接続先と共有トークンは返さない |
 | POST `/api/v1/agent/propose` | `{check_id, request?, confirm?}` | 画面版のみ。読み取り専用。`confirm` が無ければ送らずに、送る内容（確認項目の文・追加の依頼・確かめたい部分のID・文・観測の種類と、固定の説明文）とその SHA-256 を返す（`stage: "preview"`）。`confirm: {payload_sha256, synthetic_only: true}` のときだけ、組み立て直した内容が同じ SHA-256 なら送り、「確かめる部分」の案（下書き）・質問・試験で扱わない範囲を返す。判定条件の対応づけを含む案・domaidにない観測の種類の案は受け取らない。保存はしない（人が選んだ案を画面から `set_aspects` で追加する） |
 | POST `/api/v1/agent/explain` | `{check_id, confirm?}` | 画面版のみ。読み取り専用。送る内容は確認項目の文（Check）と、判定・確認項目の通過・部分ごとのID・文・観測の種類の名前・状態・詳細（CheckView）。`confirm` の扱いは propose と同じ。判定と状態はdomaidの値で上書きして返し、AIの文は `explanation` だけ |
 | POST `/api/v1/agent/scan` | `{summary, confirm?}` | 画面版のみ。事例の記録は読まず、保存もしない。送る内容は人が書いたシステムの説明だけ（`{system: {summary, excerpts: []}}`。コード・実行記録・ログは送らない）。`confirm` の扱いは propose と同じ。ガイドラインとの照合の候補（要求・該当の見込み・出典・確かめ方・未確認の点）、照合できなかったこと、出典ごとの状態を返す。文書・ページ・SHA-256のそろった出典がない候補を含む応答は受け取らない。domaidの試験で確かめられるか（`executable_check`・`support`）は、AIの値ではなくdomaidの観測の種類の一覧で決める。候補は適合・準拠・安全性の判断ではなく、確認項目にも判定にも入らない |

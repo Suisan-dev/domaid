@@ -1,10 +1,11 @@
 // 架空の診療所アプリ（examples/clinic-tasks）で、新しい流れを画面から通し、試験を実際に実行して記録する。
 // ガイドラインとの照合 → 検証案の了承 → 試験の設定と実行（既存の設定画面で人が入力する操作を再現）→ 結果 → 修正用プロンプト。
-// 実際の AIエージェント（mugiurushi-ai）と実際のモデルを使う。送るのは架空のアプリの公開してよいコードと架空の説明だけ。
-// 必要なもの: Python 3、Playwright のブラウザ、mugiurushi-ai のチェックアウト（MUGIURUSHI_AI_DIR、文書を取り込み済み）、
-// MUGIURUSHI_AI_MODEL と認証（OPENAI_API_KEY か MUGIURUSHI_AI_AUTH=proxy）。
+// 実際の AIエージェント（domaid-ai）と実際のモデルを使う。送るのは架空のアプリの公開してよいコードと架空の説明だけ。
+// 必要なもの: Python 3、Playwright のブラウザ、domaid-ai のチェックアウト（DOMAID_AI_DIR、文書を取り込み済み）、
+// DOMAID_AI_MODEL と認証（OPENAI_API_KEY か DOMAID_AI_AUTH=proxy）。
 // 試験の設定は案から自動では作らない。このスクリプトは、人が設定画面で入力する内容を決まった規則で入力する。
 // 対応づけられない項目は対応づけずに残し、結果の画面で「未確認」と表示されることを確かめる。
+import './renamed-env.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -17,13 +18,13 @@ import { checkIdOf } from '../ui/flow-record.js';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
-const agentDir = process.env.MUGIURUSHI_AI_DIR;
-assert(agentDir, 'MUGIURUSHI_AI_DIR（mugiurushi-ai のチェックアウト）を指定してください');
-assert(process.env.MUGIURUSHI_AI_MODEL, 'MUGIURUSHI_AI_MODEL を指定してください');
+const agentDir = process.env.DOMAID_AI_DIR;
+assert(agentDir, 'DOMAID_AI_DIR（domaid-ai のチェックアウト）を指定してください');
+assert(process.env.DOMAID_AI_MODEL, 'DOMAID_AI_MODEL を指定してください');
 const REPO = 'example/clinic-tasks';
 const output = join(root, 'test-results'); await mkdir(output, { recursive: true });
 const temp = await mkdtemp(join(tmpdir(), 'eel-clinic-demo-'));
-const record = { started_at: new Date().toISOString(), model: process.env.MUGIURUSHI_AI_MODEL, repository: REPO, stages: [], trials: [] };
+const record = { started_at: new Date().toISOString(), model: process.env.DOMAID_AI_MODEL, repository: REPO, stages: [], trials: [] };
 const stage = (name, detail = {}) => { record.stages.push({ name, at: new Date().toISOString(), ...detail }); console.log('・', name); };
 const children = [];
 const started = (child, pattern, label) => new Promise((ok, no) => {
@@ -55,19 +56,19 @@ try {
   record.commit = commit;
   stage('架空の診療所アプリのリポジトリを手元に作った', { commit });
 
-  // 2. 実際の mugiurushi-ai と、domaid の画面版（local方式で実行）を起動する。
+  // 2. 実際の domaid-ai と、domaid の画面版（local方式で実行）を起動する。
   const token = randomBytes(24).toString('hex'), tokenFile = join(temp, 'agent-token');
   await writeFile(tokenFile, token, { mode: 0o600 });
   const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-  const agent = spawn('uv', ['run', '--directory', agentDir, 'mugiurushi-ai', 'serve', '--port', String(port)], { env: { ...process.env, MUGIURUSHI_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const agent = spawn('uv', ['run', '--directory', agentDir, 'domaid-ai', 'serve', '--port', String(port)], { env: { ...process.env, DOMAID_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(agent);
-  const agentUrl = await started(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'mugiurushi-ai');
+  const agentUrl = await started(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'domaid-ai');
   record.agent_commit = execFileSync('git', ['-C', agentDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|MUGIURUSHI_AI_)/.test(k)));
+  const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|DOMAID_AI_)/.test(k)));
   const app = spawn(binary, ['app', data, '--port', '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
   const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
-  stage('mugiurushi-ai と domaid を起動した', { agent_commit: record.agent_commit });
+  stage('domaid-ai と domaid を起動した', { agent_commit: record.agent_commit });
 
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 }); page.setDefaultTimeout(30000);

@@ -1,6 +1,6 @@
 //! 操作を出発点に、AIエージェントとの往復でコードをたどり、懸念を受け取る（#230 の段階3）。
 //!
-//! - 往復を回すのはdomaidである。AIエージェント（mugiurushi-ai の `POST /v1/investigate`）は1回ずつ答え、
+//! - 往復を回すのはdomaidである。AIエージェント（domaid-ai の `POST /v1/investigate`）は1回ずつ答え、
 //!   次に求めるもの（検索・一覧・読み取り）か、結論（懸念と質問）を返す。
 //! - domaidは、固定したコミットのコードを `code_tree` で取得し、求められたものに答える。
 //! - 送る前の確認は、送るたびの内容ではなく、最初に一度、人が範囲を了承する形にする（2026-11-16に決定）。
@@ -130,7 +130,7 @@ pub fn investigate(
     let Some(confirm) = request.confirm else {
         return Ok(json!({
             "stage": "preview",
-            "destination": "運営者が設定したAIエージェント（mugiurushi-ai）と、その先のOpenAI API",
+            "destination": "運営者が設定したAIエージェント（domaid-ai）と、その先のOpenAI API",
             "scope": scope,
             "scope_sha256": scope_sha256,
             "note": "このリポジトリのこのコミットのコードのうち、送らないパスを除く範囲から、AIが求めた検索の結果・ファイルの一覧・読み取った範囲を、往復のたびに送ります。送る中身は、往復の前には決まりません。範囲と上限を確かめて了承してください。送ったものは記録に残ります。domaidは内容の安全性を判断しません。",

@@ -6,6 +6,7 @@
 
 - 環境変数 `MUGIURUSHI_SOURCE_REVISION` と `MUGIURUSHI_UPDATE_CONTRACT` は `DOMAID_SOURCE_REVISION` と `DOMAID_UPDATE_CONTRACT` に変えた。旧名は読み替えない。旧名が設定されているときは、新しい名前を示して止める（本人の判断、2026-12-10）。黙って無視すると、記録される版が `unrecorded` になったり、受け渡しのファイルを書き直したつもりで比べるだけになったりするため。
 - AIエージェントとの取り決め（`X-Mugiurushi-AI-Token`、`MUGIURUSHI_AI_*`、`uv run mugiurushi-ai`、`tests/contract/mugiurushi/`）は、AIエージェントの側（domaid-ai へ改名予定）が新旧両方を受け付けてから変える。この変更では変えない。
+- 2026-12-10、本人がAIエージェントのリポジトリを `Suisan-neki/domaid-ai` に改名した。取り決めの名前を `X-Domaid-AI-Token`、`DOMAID_AI_*`、`uv run domaid-ai`、`tests/contract/domaid/` に変えた。新旧両方を受け付ける期間は設けず、domaid-ai の同じ名前の変更と同時にマージする。旧名の `MUGIURUSHI_AI_*` が設定されていれば、tools（`tools/renamed-env.mjs`）も domaid-ai も新しい名前を示して止める。
 - `Suisan-neki/mugiurushi` を指すリンク、見本の構成図、clone の手順は、GitHubでリポジトリ名を変えた後に変える。コード読取はリダイレクトを追わない（`max_redirects(0)`）ので、存在しない名前を先に書くと読取が失敗する。
 - 2026-12-10、本人がGitHubのリポジトリ名を `Suisan-neki/domaid` に変えた。その後、現行の文書のリンク、見本の構成図、clone の手順、`tools/backend-demo.mjs` と `tools/monai-workflow-smoke.mjs` が読むリポジトリ名を `Suisan-neki/domaid` にそろえた。AIエージェントのリポジトリ（`Suisan-neki/mugiurushi-ai`）へのリンクは、そちらの改名まで残す。
 - `EEL_*` の設定名、API、保存形式は前回の改名と同じく維持する。過去の検証記録と、この文書の過去の項目は書き換えない。

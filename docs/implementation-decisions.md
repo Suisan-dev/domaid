@@ -1,12 +1,13 @@
 # 今回の実装で選んだこと
 
-## 2026年12月10日 domaid への改名（GitHubの改名前の分）
+## 2026年12月10日 domaid への改名
 
 本人が決めた新しい名前 domaid（domain + aid、ドメイン知識を持つ人を支援する）に、Cargoパッケージとバイナリ、試験からの呼出先、tools の既定の実行ファイルのパス、CI、npm のパッケージ名、画面と現行の文書の名前をそろえる。日本語名「麦漆」は使わない（本人の判断、2026-12-10）。
 
 - 環境変数 `MUGIURUSHI_SOURCE_REVISION` と `MUGIURUSHI_UPDATE_CONTRACT` は `DOMAID_SOURCE_REVISION` と `DOMAID_UPDATE_CONTRACT` に変えた。旧名は読み替えない。旧名が設定されているときは、新しい名前を示して止める（本人の判断、2026-12-10）。黙って無視すると、記録される版が `unrecorded` になったり、受け渡しのファイルを書き直したつもりで比べるだけになったりするため。
 - AIエージェントとの取り決め（`X-Mugiurushi-AI-Token`、`MUGIURUSHI_AI_*`、`uv run mugiurushi-ai`、`tests/contract/mugiurushi/`）は、AIエージェントの側（domaid-ai へ改名予定）が新旧両方を受け付けてから変える。この変更では変えない。
 - `Suisan-neki/mugiurushi` を指すリンク、見本の構成図、clone の手順は、GitHubでリポジトリ名を変えた後に変える。コード読取はリダイレクトを追わない（`max_redirects(0)`）ので、存在しない名前を先に書くと読取が失敗する。
+- 2026-12-10、本人がGitHubのリポジトリ名を `Suisan-neki/domaid` に変えた。その後、現行の文書のリンク、見本の構成図、clone の手順、`tools/backend-demo.mjs` と `tools/monai-workflow-smoke.mjs` が読むリポジトリ名を `Suisan-neki/domaid` にそろえた。AIエージェントのリポジトリ（`Suisan-neki/mugiurushi-ai`）へのリンクは、そちらの改名まで残す。
 - `EEL_*` の設定名、API、保存形式は前回の改名と同じく維持する。過去の検証記録と、この文書の過去の項目は書き換えない。
 - OpenEMR の試用環境の Compose プロジェクト名は `domaid-trial-` で始まる。改名前に作った `mugiurushi-trial-` の試用環境は読み込めないので、改名前に片付ける。
 

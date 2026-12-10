@@ -7,8 +7,8 @@
 対応OSはLinux・macOSです。Unix固有のプロセス・ファイル操作を使うため、Windowsではビルドできません。Rust 1.99.0を使います。開発者・運営者が最初にAI接続を設定します。
 
 ```bash
-git clone https://github.com/Suisan-neki/mugiurushi.git
-cd mugiurushi
+git clone https://github.com/Suisan-neki/domaid.git
+cd domaid
 cargo run -- ai init
 # 作成された data/app/ai.json をエディタで開き、api_key と model を記入する
 cargo run -- ai test

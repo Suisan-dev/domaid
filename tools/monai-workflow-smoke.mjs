@@ -24,7 +24,7 @@ function change(action,reason){
 for(const id of stages)change({op:'configure_reported_observation',check_id:id,criterion:{assertion:'monai.stage',subject:id}},'段階ごとの報告を条件へ対応づける');
 let frameworkCommit=execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
 if(process.env.GITHUB_EVENT_PATH){const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH));frameworkCommit=event.pull_request?.head?.sha||process.env.GITHUB_SHA||frameworkCommit;}
-const workflowSource={repository:'Suisan-neki/mugiurushi',commit:frameworkCommit,path:'examples/monai-workflow/workflow.py',line:1,end_line:fs.readFileSync(path.join(root,'examples/monai-workflow/workflow.py'),'utf8').trimEnd().split('\n').length};
+const workflowSource={repository:'Suisan-neki/domaid',commit:frameworkCommit,path:'examples/monai-workflow/workflow.py',line:1,end_line:fs.readFileSync(path.join(root,'examples/monai-workflow/workflow.py'),'utf8').trimEnd().split('\n').length};
 const results=[];
 function run(label,fault){
  const folder=path.join(output,label);fs.mkdirSync(folder);

@@ -904,6 +904,7 @@ UnknownをNotSatisfiedに書き換えず、証拠不足・判定不能として�
 画面の題名・入力例・送る前の同意の文、構成図と対話の指示文から、対象を医療に固定する記述を外した。同意の文は「実在の人の個人情報・認証情報・生のログを含まない」にした。照合の候補を並べる分類は、画面が文書のIDから決める対応（`ui/flow.js` の直書き）をやめ、AIエージェントの照合の応答の `groups` と出典の `group` を使う。分類の名前と順番は domaid-ai の照合の一覧（`corpus/catalog.json`）で定める（domaid-ai#35）。分類を持たない以前の記録の候補は「その他」に並ぶ。
 
 照合の候補の `patient_data` は、domaid-ai#35 で `personal_data`（個人に関する情報に関わるか）に改めたので、domaid も新しい名前を読む。優先度は従来どおり domaid-ai が付けた値を使う。
+
 ## 2026-12-10 医療の見本を examples/medical/ にまとめ、本体が依存しないことを確かめる
 
 本人の判断（2026-12-10）：医療の見本は本体のリポジトリに置くが、本体は医療に依存させない。OpenEMR・OpenMRS・OpenELIS・OHIF・MONAI の見本と、架空の診療所・問診のデモ、コードをたどる往復の見本（10件）を `examples/` の直下から `examples/medical/` へ移した。分野を問わない見本（`general-observations`・`observable-store`・`queue-display`）は `examples/` の直下に残した。

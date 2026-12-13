@@ -1,4 +1,4 @@
-// 架空の問診アプリ（examples/monshin）で、照合から試験の自動実行・修正用プロンプトまでの流れ（/flow）を見せるための準備。
+// 架空の問診アプリ（examples/medical/monshin）で、照合から試験の自動実行・修正用プロンプトまでの流れ（/flow）を見せるための準備。
 // 架空のリポジトリ example/monshin（ブランチ main と fix/answer-access）を手元に作り、domaid-ai と domaid を起動して、
 // 画面のURLを表示する。画面の操作は人が行う。Ctrl+C で止めると、作った一時ディレクトリを消す。
 // GitHubには公開しない。ブランチの一覧・読み取り・試験用の取得は、手元に作ったリポジトリから行う。
@@ -45,9 +45,9 @@ if (!resumed) {
   await mkdir(repo, { recursive: true });
   const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'main'); git('config', 'user.name', '架空の開発者'); git('config', 'user.email', 'demo@example.invalid');
-  const source = await readFile(join(root, 'examples/monshin/monshin.py'), 'utf8');
+  const source = await readFile(join(root, 'examples/medical/monshin/monshin.py'), 'utf8');
   await writeFile(join(repo, 'monshin.py'), source);
-  await writeFile(join(repo, 'README.md'), await readFile(join(root, 'examples/monshin/README.md'), 'utf8'));
+  await writeFile(join(repo, 'README.md'), await readFile(join(root, 'examples/medical/monshin/README.md'), 'utf8'));
   git('add', '.'); git('commit', '-qm', '架空の診療所の問診（最初の版）');
   git('checkout', '-q', '-b', 'fix/answer-access');
   const fixed = source.replace('CAN_READ_ANSWERS = {"doctor", "reception"}', 'CAN_READ_ANSWERS = {"doctor"}');

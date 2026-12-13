@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { buildRequest, loadWorkspace } from './openemr-trial-plan.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const recipe = JSON.parse(fs.readFileSync(path.join(root, 'examples/openemr-browser/soap-recipe.json')));
+const recipe = JSON.parse(fs.readFileSync(path.join(root, 'examples/medical/openemr-browser/soap-recipe.json')));
 function fixtures() {
   const before = { id: 'evidence-before', source: recipe.source, execution: { recipe: structuredClone(recipe) } };
   const after = structuredClone(before);

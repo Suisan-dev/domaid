@@ -267,8 +267,10 @@ fn display_does_not_establish_database_success_and_mixed_http_responses_are_unkn
 
 #[test]
 fn validates_the_pinned_openemr_recipe_without_running_it() {
-    let recipe: domaid::execution::Recipe =
-        serde_json::from_str(include_str!("../examples/openemr-browser/recipe.json")).unwrap();
+    let recipe: domaid::execution::Recipe = serde_json::from_str(include_str!(
+        "../examples/medical/openemr-browser/recipe.json"
+    ))
+    .unwrap();
     domaid::execution::validate_recipe(&recipe).unwrap();
     assert_eq!(recipe.browser.as_ref().unwrap().database.len(), 2);
 }
@@ -276,7 +278,7 @@ fn validates_the_pinned_openemr_recipe_without_running_it() {
 #[test]
 fn validates_the_pinned_openmrs_recipe_without_running_it() {
     let recipe: domaid::execution::Recipe = serde_json::from_str(include_str!(
-        "../examples/openmrs-browser/register-recipe.json"
+        "../examples/medical/openmrs-browser/register-recipe.json"
     ))
     .unwrap();
     domaid::execution::validate_recipe(&recipe).unwrap();
@@ -291,7 +293,7 @@ fn validates_the_pinned_openmrs_recipe_without_running_it() {
 #[test]
 fn validates_the_pinned_openelis_recipe_without_running_it() {
     let recipe: domaid::execution::Recipe = serde_json::from_str(include_str!(
-        "../examples/openelis-browser/register-recipe.json"
+        "../examples/medical/openelis-browser/register-recipe.json"
     ))
     .unwrap();
     domaid::execution::validate_recipe(&recipe).unwrap();
@@ -314,7 +316,7 @@ fn validates_the_pinned_openelis_recipe_without_running_it() {
 #[test]
 fn validates_the_recipe_made_from_recorded_operations_on_openelis() {
     let recipe: domaid::execution::Recipe = serde_json::from_str(include_str!(
-        "../examples/openelis-browser/recorded-recipe.json"
+        "../examples/medical/openelis-browser/recorded-recipe.json"
     ))
     .unwrap();
     domaid::execution::validate_recipe(&recipe).unwrap();
@@ -340,8 +342,10 @@ fn validates_the_recipe_made_from_recorded_operations_on_openelis() {
 
 #[test]
 fn relation_requires_existing_distinct_probes_and_columns() {
-    let mut recipe: domaid::execution::Recipe =
-        serde_json::from_str(include_str!("../examples/openemr-browser/soap-recipe.json")).unwrap();
+    let mut recipe: domaid::execution::Recipe = serde_json::from_str(include_str!(
+        "../examples/medical/openemr-browser/soap-recipe.json"
+    ))
+    .unwrap();
     domaid::execution::validate_recipe(&recipe).unwrap();
     let check = recipe
         .trial
@@ -435,8 +439,10 @@ fn unknown_response_body_never_passes_negative_body_check_and_expressions_are_va
         .0,
         Observed::NotObserved
     );
-    let mut recipe: domaid::execution::Recipe =
-        serde_json::from_str(include_str!("../examples/openemr-browser/recipe.json")).unwrap();
+    let mut recipe: domaid::execution::Recipe = serde_json::from_str(include_str!(
+        "../examples/medical/openemr-browser/recipe.json"
+    ))
+    .unwrap();
     recipe.trial.as_mut().unwrap().checks[1].text = Some("false".into());
     assert!(domaid::execution::validate_recipe(&recipe).is_err());
 }
@@ -884,7 +890,7 @@ fn validates_the_openelis_recipes_for_concerns_from_the_code() {
         recipe
     };
     let duplicate = read(include_str!(
-        "../examples/openelis-browser/duplicate-national-id-recipe.json"
+        "../examples/medical/openelis-browser/duplicate-national-id-recipe.json"
     ));
     let browser = duplicate.browser.as_ref().unwrap();
     // 配布物の初期データは国民識別番号の重複を許すので、準備で禁止に変えてから、既存の患者を登録する。
@@ -907,10 +913,10 @@ fn validates_the_openelis_recipes_for_concerns_from_the_code() {
     assert_eq!(watch.contains.as_deref(), Some("Yamada"));
 
     let access = read(include_str!(
-        "../examples/openelis-browser/national-id-access-log-recipe.json"
+        "../examples/medical/openelis-browser/national-id-access-log-recipe.json"
     ));
     let contact = read(include_str!(
-        "../examples/openelis-browser/empty-emergency-contact-recipe.json"
+        "../examples/medical/openelis-browser/empty-emergency-contact-recipe.json"
     ));
     // 患者の行の id から連絡先の行を読み、連絡先の行が無いことを確かめる。
     let reads = &contact.browser.as_ref().unwrap().database;

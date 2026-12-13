@@ -11,7 +11,7 @@ const root = path.resolve(import.meta.dirname, '..'), bin = process.env.REVIEW_B
 const perStep = process.argv.includes('--value-per-step');
 const output = path.join(root, 'evaluations', perStep ? 'openemr-tracking-per-step' : 'openemr-tracking');
 fs.rmSync(output, {recursive: true, force: true}); fs.mkdirSync(output, {recursive: true});
-const recipe = JSON.parse(fs.readFileSync(path.join(root, 'examples/openemr-browser/soap-recipe.json')));
+const recipe = JSON.parse(fs.readFileSync(path.join(root, 'examples/medical/openemr-browser/soap-recipe.json')));
 const repository = path.join(output, 'repository'); fs.mkdirSync(repository);
 for (const args of [['init', '-q', repository], ['-C', repository, 'remote', 'add', 'origin', 'https://github.com/' + recipe.source.repository + '.git'], ['-C', repository, 'fetch', '-q', '--depth', '1', 'origin', recipe.source.commit]]) execFileSync('git', args, {stdio: 'inherit'});
 function cli(args) {

@@ -2,7 +2,7 @@
 // 「人の操作」は、要素の位置へ実際のマウスとキーボードの入力を送って作る。どの要素かを知っているのは、
 // この台本だけである。記録の道具（browser-recorder.mjs）には、要素の指定を渡さない。
 // 使い方: node tools/openelis-recorder-live.mjs --origin https://127.0.0.1:PORT --secrets FILE --base RECIPE --out NEW_RECIPE [--steps NEW_FILE]
-//   --base  コンテナの設定を持つレシピ（examples/openelis-browser/register-recipe.json）。
+//   --base  コンテナの設定を持つレシピ（examples/medical/openelis-browser/register-recipe.json）。
 //   --out   記録した手順で組んだレシピ。手で書くのは、結果を読む手順1つと、表示の判定条件1つだけ。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

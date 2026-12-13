@@ -8,7 +8,7 @@ import { resolve, join, relative } from 'node:path';
 import { chromium } from 'playwright';
 const root = resolve(import.meta.dirname, '..'), live = process.argv.includes('--live');
 const temp = await mkdtemp(join(tmpdir(), 'eel-browser-handoff-')), data = join(temp, 'app');
-const original = JSON.parse(await readFile(join(root, 'examples/openemr-browser/soap-recipe.json'), 'utf8'));
+const original = JSON.parse(await readFile(join(root, 'examples/medical/openemr-browser/soap-recipe.json'), 'utf8'));
 const repository = original.source.repository, commit = original.source.commit, before = 'a'.repeat(40), path = original.source.path;
 const output = join(root, 'test-results');
 await mkdir(join(data, 'snapshots', repository), { recursive: true });
@@ -24,7 +24,7 @@ for (const sha of [before, commit]) await writeFile(join(data, 'snapshots', repo
 const secrets = join(temp, 'secrets.json');
 await writeFile(secrets, JSON.stringify({ username: 'eel-operator', password: 'eel-pass-trial' }), { mode: 0o600 });
 const child = spawn(process.env.REVIEW_BINARY || join(root, 'target/debug/domaid'), ['app', data, '--port', '0'], {
-  cwd: root, env: { ...process.env, EEL_BROWSER_SECRETS_FILE: relative(root, secrets), EEL_RECIPE_DIR: join(root, 'examples') }, stdio: ['ignore', 'pipe', 'pipe'],
+  cwd: root, env: { ...process.env, EEL_BROWSER_SECRETS_FILE: relative(root, secrets), EEL_RECIPE_DIR: join(root, 'examples', 'medical') }, stdio: ['ignore', 'pipe', 'pipe'],
 });
 let browser;
 try {

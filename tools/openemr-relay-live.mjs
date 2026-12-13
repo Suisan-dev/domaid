@@ -12,7 +12,7 @@ const output = path.join(root, 'evaluations', 'openemr-relay');
 // --reuse を付けると、保存済みの5回の試行（記録2回、切断3回）から、要約だけを作り直す。
 const reuse = process.argv.includes('--reuse');
 if (!reuse) { fs.rmSync(output, {recursive: true, force: true}); fs.mkdirSync(output, {recursive: true}); }
-const base = JSON.parse(fs.readFileSync(path.join(root, 'examples/openemr-browser/soap-recipe.json')));
+const base = JSON.parse(fs.readFileSync(path.join(root, 'examples/medical/openemr-browser/soap-recipe.json')));
 const repository = path.join(output, 'repository');
 if (!reuse) fs.mkdirSync(repository);
 for (const args of reuse ? [] : [['init', '-q', repository], ['-C', repository, 'remote', 'add', 'origin', 'https://github.com/' + base.source.repository + '.git'], ['-C', repository, 'fetch', '-q', '--depth', '1', 'origin', base.source.commit]]) execFileSync('git', args, {stdio: 'inherit'});

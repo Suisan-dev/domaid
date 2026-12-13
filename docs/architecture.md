@@ -25,7 +25,7 @@ OpenEMR、OHIF、MONAIの固定した試験用構成を扱う。実運用の構�
 {"op":"add_architecture_model","model":{"schema_version":1,"id":"…","version":1}}
 ```
 
-上のmodelは省略例。実際には`examples/openemr-browser/architecture.json`の全フィールドが必要。
+上のmodelは省略例。実際には`examples/medical/openemr-browser/architecture.json`の全フィールドが必要。
 
 ```json
 {"op":"add_architecture_link","link":{"id":"visit-row","model_id":"openemr-trial","model_version":1,"object_id":"db","target":{"kind":"evidence","evidence_id":"evidence-1","observation_id":"visit-row"}}}

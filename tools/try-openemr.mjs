@@ -28,7 +28,7 @@ import { createServer } from 'node:net';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
-const recipe = JSON.parse(await readFile(join(root, 'examples/openemr-browser/soap-recipe.json'), 'utf8'));
+const recipe = JSON.parse(await readFile(join(root, 'examples/medical/openemr-browser/soap-recipe.json'), 'utf8'));
 const { repository, commit } = recipe.source;
 const args = process.argv.slice(2), fromGit = args.includes('--snapshot-from-git');
 const output = resolve(args.find(a => !a.startsWith('--')) || join(root, 'evaluations', `openemr-flow-${new Date().toISOString().replace(/[:.]/g, '-')}`));
@@ -132,7 +132,7 @@ try {
   const agentUrl = await started(agent, /Uvicorn running on (http:\/\/127\.0\.0\.1:\d+)/, 'domaid-ai');
   const appEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENAI_|DOMAID_AI_)/.test(k)));
   // 同梱の試験の一覧は、EEL_RECIPE_DIR で指定したディレクトリから読む。指定しないと、設定画面に同梱のOpenEMR試験が出ない。
-  const app = spawn(binary, ['app', data, '--port', String(appPort)], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile, EEL_RECIPE_DIR: join(root, 'examples') }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const app = spawn(binary, ['app', data, '--port', String(appPort)], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile, EEL_RECIPE_DIR: join(root, 'examples', 'medical') }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   children.push(app);
   url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
   reviewToken = /name="review-token" content="([^"]+)"/.exec(await (await fetch(url + '/flow')).text())?.[1];

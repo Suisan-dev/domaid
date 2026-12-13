@@ -290,8 +290,9 @@ pub fn catalog() -> io::Result<Value> {
 }
 
 #[cfg(test)]
-pub(crate) fn examples() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples")
+/// 医療の見本の一覧。本体の試験はこの見本を固定データとして使う。
+pub(crate) fn medical_examples() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/medical")
 }
 
 #[cfg(test)]
@@ -300,9 +301,10 @@ mod tests {
 
     /// 一覧をファイルへ移す前の実装。移行後の出力が同じであることを確かめる基準として残す。
     fn embedded_before_externalizing() -> Value {
-        let normal: Value =
-            serde_json::from_str(include_str!("../examples/openemr-browser/soap-recipe.json"))
-                .unwrap();
+        let normal: Value = serde_json::from_str(include_str!(
+            "../examples/medical/openemr-browser/soap-recipe.json"
+        ))
+        .unwrap();
         let mut stopped = normal.clone();
         stopped["trial"]["fault"] = json!("database_stopped");
         let actions = stopped["browser"]["actions"].as_array_mut().unwrap();
@@ -351,7 +353,7 @@ mod tests {
             ),
         ] {
             recipes.push(json!({"id":id,"title":title,"recipe":recipe,
-                "origin":"examples/openemr-browser/soap-recipe.json",
+                "origin":"medical/openemr-browser/soap-recipe.json",
                 "note":"架空の患者と診療記録で試します。Gitの参照版と、実行するイメージのコードが同一であることは未確認です。"}));
         }
         json!({"schema_version":1,"recipes":recipes})
@@ -365,7 +367,7 @@ mod tests {
         ));
         fs::create_dir_all(dir.join("target")).unwrap();
         fs::copy(
-            examples().join("openemr-browser/soap-recipe.json"),
+            medical_examples().join("openemr-browser/soap-recipe.json"),
             dir.join("target/recipe.json"),
         )
         .unwrap();
@@ -385,7 +387,7 @@ mod tests {
 
     #[test]
     fn file_catalog_matches_the_embedded_output_byte_for_byte() {
-        let from_files = load(&examples()).unwrap();
+        let from_files = load(&medical_examples()).unwrap();
         let before = embedded_before_externalizing();
         assert_eq!(from_files, before);
         // キーの順序も含めて、画面へ返すJSONが変わらない。
@@ -446,7 +448,7 @@ mod tests {
 
     #[test]
     fn log_recipe_keeps_the_save_precondition_and_checks_both_containers() {
-        let value = load(&examples()).unwrap();
+        let value = load(&medical_examples()).unwrap();
         let logs = value["recipes"]
             .as_array()
             .unwrap()
@@ -467,7 +469,7 @@ mod tests {
 
     #[test]
     fn stopping_database_prepares_soap_but_still_attempts_save() {
-        let value = load(&examples()).unwrap();
+        let value = load(&medical_examples()).unwrap();
         let normal = &value["recipes"][0]["recipe"];
         let stopped = &value["recipes"][1]["recipe"];
         assert_eq!(normal["trial"]["fault"], "normal");

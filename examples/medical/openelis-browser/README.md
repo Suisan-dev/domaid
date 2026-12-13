@@ -10,7 +10,7 @@ npx playwright install --with-deps chromium
 cargo build --locked
 umask 077
 printf '%s' '{"username":"admin","password":"adminADMIN!"}' > /tmp/eel-openelis-secrets.json
-EEL_BROWSER_SECRETS_FILE=/tmp/eel-openelis-secrets.json node tools/recipe-live.mjs examples/openelis-browser/register-recipe.json openelis-register --track-only
+EEL_BROWSER_SECRETS_FILE=/tmp/eel-openelis-secrets.json node tools/recipe-live.mjs examples/medical/openelis-browser/register-recipe.json openelis-register --track-only
 ```
 
 Dockerのエンジンが必要。試行ごとに新しいDBとコンテナを作り、終了後に消す。既存のOpenELISや実患者のデータには接続しない。ログインの値は、配布物の構成に書かれている既定の管理者で、公開されている。試行の中のコンテナだけで使い、実環境には流用しない。結果は `evaluations/openelis-register/summary.json` に残る。
@@ -63,7 +63,7 @@ Dockerのエンジンが必要。試行ごとに新しいDBとコンテナを作
 
 入口のコンテナのログに試験値が出たのは、検索の要求の問い合わせ文字列がnginxのアクセスログに残るためである。候補の「入口のログに値が出ない」という条件を採用すると、期待と異なる結果になるはずだが、採用したレシピでの再実行は行っていない。
 
-`node tools/recipe-count.mjs examples/openelis-browser/register-recipe.json` で数えた手書きの項目は、セレクタ15、通信のURL 1、DBの読み出し先1、判定条件3の計20件。候補で置き換えられるのは、通信のURL、DBの読み出し先、判定条件のうちDBの行とHTTPの状態の計4件である。
+`node tools/recipe-count.mjs examples/medical/openelis-browser/register-recipe.json` で数えた手書きの項目は、セレクタ15、通信のURL 1、DBの読み出し先1、判定条件3の計20件。候補で置き換えられるのは、通信のURL、DBの読み出し先、判定条件のうちDBの行とHTTPの状態の計4件である。
 
 ここに至るまでの基盤では、次の結果だった。
 
@@ -80,9 +80,9 @@ Dockerのエンジンが必要。試行ごとに新しいDBとコンテナを作
 ```sh
 # 起動済みのOpenELIS（配布物の構成を docker compose で起動したもの）に対して記録する。
 node tools/openelis-recorder-live.mjs --origin https://127.0.0.1:PORT --secrets /tmp/eel-openelis-secrets.json \
-  --base examples/openelis-browser/register-recipe.json --out NEW_RECIPE
+  --base examples/medical/openelis-browser/register-recipe.json --out NEW_RECIPE
 # 記録から作ったレシピを実行し、値の追跡の候補を取り込んで、もう一度実行する。
-EEL_BROWSER_SECRETS_FILE=/tmp/eel-openelis-secrets.json node tools/recipe-live.mjs examples/openelis-browser/recorded-recipe.json openelis-recorded --track-only --adopt
+EEL_BROWSER_SECRETS_FILE=/tmp/eel-openelis-secrets.json node tools/recipe-live.mjs examples/medical/openelis-browser/recorded-recipe.json openelis-recorded --track-only --adopt
 ```
 
 記録のときの「人の操作」は、台本（`tools/openelis-recorder-live.mjs`）が、要素の位置へ実際のマウスとキーボードの入力を送って作った。どの要素かを知っているのは台本だけで、記録する道具には要素の指定を渡していない。人が画面を表示するブラウザで操作した記録ではない。
@@ -104,7 +104,7 @@ EEL_BROWSER_SECRETS_FILE=/tmp/eel-openelis-secrets.json node tools/recipe-live.m
 配布物の `nginx.conf` は、IPv6でも待ち受ける（`listen [::]:443 ssl`）。カーネルにIPv6がないホストでは、入口がこの行で起動に失敗する。レシピは配布物のファイルのままにしてある。そのホストで試す場合は、`--command` で、その実行に限って、置いたひな形からその行を外す起動コマンドに置き換える。
 
 ```sh
-EEL_BROWSER_SECRETS_FILE=/tmp/eel-openelis-secrets.json node tools/recipe-live.mjs examples/openelis-browser/register-recipe.json openelis-register --track-only \
+EEL_BROWSER_SECRETS_FILE=/tmp/eel-openelis-secrets.json node tools/recipe-live.mjs examples/medical/openelis-browser/register-recipe.json openelis-register --track-only \
   '--command=proxy=["/bin/sh","-c","sed -i '"'"'/\\[::\\]/d'"'"' /etc/nginx/nginx.conf.template && envsubst '"'"'$OE_NGINX_CERT $OE_NGINX_KEY $OE_HTTPS_PORT'"'"' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf && exec nginx -g '"'"'daemon off;'"'"'"]'
 ```
 

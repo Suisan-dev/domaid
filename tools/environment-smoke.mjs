@@ -7,7 +7,7 @@ const target=process.argv[2];
 assert(['ohif-build','monai-cpu'].includes(target),'target: ohif-build | monai-cpu');
 const output=path.resolve('evaluations/ci-environments',target);
 fs.mkdirSync(output,{recursive:true});
-const original=path.resolve('examples',target,'recipe.json');
+const original=path.resolve('examples','medical',target,'recipe.json');
 const recipe=JSON.parse(fs.readFileSync(original));
 const root=path.join(output,'repository');
 function command(program,args,options={}) {

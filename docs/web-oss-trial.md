@@ -8,7 +8,7 @@
 
 Docker Engine 28以降とDocker Compose v2が必要。Docker公式が説明する[旧版のlocalhost公開ポートへの外部到達](https://docs.docker.com/engine/network/port-publishing/#setting-the-default-bind-address-for-containers)を避けるため、起動時にEngineの版を確認する。既存のレシピが指定する`linux/amd64`のイメージを使う。Dockerが使えなければ停止し、ホストでの直接実行へ切り替えない。
 
-変更前のレシピは`examples/openemr-browser/soap-recipe.json`。参照するソースはコミット`d7ecc612e166c6f9f3adc9f50bc9f8cc68cac701`、OpenEMRとMariaDBはイメージのダイジェストで固定している。
+変更前のレシピは`examples/medical/openemr-browser/soap-recipe.json`。参照するソースはコミット`d7ecc612e166c6f9f3adc9f50bc9f8cc68cac701`、OpenEMRとMariaDBはイメージのダイジェストで固定している。
 
 変更後には、レビューしたOpenEMRの変更を含むイメージを用意し、レシピの`source`とOpenEMRサービスの`image`を更新する。A・Bには異なる固定コミットを指定し、変更前を上流、変更後を研究用のフォークで参照する場合も、それぞれのリポジトリを残す。タグだけのイメージ、未固定のコミットは受け付けない。ソース参照とイメージ内のコードの一致は、この準備ツールだけでは証明しない。ビルドの手順と使用したコミット、得られたダイジェストを別途記録する。
 
@@ -59,10 +59,10 @@ Aは`127.0.0.1`、Bは`localhost`を使い、Cookieのホスト名を分ける�
 
 `tools/openemr-trial-plan.mjs`は、同じ事例にあるA・Bのブラウザ検証記録から各版のコード参照を取り出し、試用計画の登録要求を作る。各版に既存の検証記録が1件以上必要。正常時と再試験が同じコミットを使う既存のSOAP試験を、そのまま変更前後の比較へ読み替えない。
 
-[入力例](../examples/openemr-browser/trial-plan-input.example.json)をコピーし、技術者の識別名・操作・初期条件・変更理由とPR参照、実際のURLと検証記録IDを記入する。入力例のままでは実行できない。認証情報は記入しない。
+[入力例](../examples/medical/openemr-browser/trial-plan-input.example.json)をコピーし、技術者の識別名・操作・初期条件・変更理由とPR参照、実際のURLと検証記録IDを記入する。入力例のままでは実行できない。認証情報は記入しない。
 
 ```bash
-cp examples/openemr-browser/trial-plan-input.example.json data/openemr-trial-001/plan-input.json
+cp examples/medical/openemr-browser/trial-plan-input.example.json data/openemr-trial-001/plan-input.json
 # plan-input.jsonを編集してから実行する。
 node tools/openemr-trial-plan.mjs \
   --case data/app/case \
@@ -96,7 +96,7 @@ python3 tools/openemr-trial.py down data/openemr-trial-001
 
 ```bash
 python3 tools/openemr-trial.py prepare data/openemr-setup-check \
-  --after-recipe examples/openemr-browser/soap-recipe.json --allow-identical
+  --after-recipe examples/medical/openemr-browser/soap-recipe.json --allow-identical
 python3 tools/openemr-trial.py up data/openemr-setup-check
 python3 tools/openemr-trial.py down data/openemr-setup-check
 ```
@@ -114,6 +114,6 @@ python3 tools/openemr-trial-smoke.py
 
 実Dockerの試験は同一の固定版を使う。ログイン画面への接続に加え、`docker inspect`でアプリ・DBの接続先が内部ネットワークだけであること、プロキシだけがbridgeとループバックの公開ポートを持つことを検査する。`evaluations/openemr-manual-trial/boundaries.json`にネットワークと公開ポートの必要な項目だけを残し、認証情報を含むinspect結果の原文は保存しない。`ready.json`に起動時の参照を残し、`trial.json`に削除後の状態を残す。人の試用や、改善の効果を確認する試験ではない。
 
-構成の根拠はDocker公式の[ポート設定](https://docs.docker.com/reference/compose-file/services/#ports)、[内部ネットワーク](https://docs.docker.com/reference/compose-file/networks/#internal)、[Composeの状態出力](https://docs.docker.com/reference/cli/docker/compose/ps/)。OpenEMRの操作の根拠と既存の自動試験は[固定版レシピ](../examples/openemr-browser/README.md)に記載する。
+構成の根拠はDocker公式の[ポート設定](https://docs.docker.com/reference/compose-file/services/#ports)、[内部ネットワーク](https://docs.docker.com/reference/compose-file/networks/#internal)、[Composeの状態出力](https://docs.docker.com/reference/cli/docker/compose/ps/)。OpenEMRの操作の根拠と既存の自動試験は[固定版レシピ](../examples/medical/openemr-browser/README.md)に記載する。
 
 TCP転送の根拠はnginx公式の[stream proxy](https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html)。固定版の[Alpineパッケージ設定](https://github.com/nginx/pkg-oss/blob/1.27.4-1/alpine/Makefile)は`--with-stream`を指定しており、この構成で追加の動的モジュールは読み込まない。

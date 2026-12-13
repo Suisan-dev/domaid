@@ -2,7 +2,7 @@ use domaid::{environment::*, recording::*};
 use std::{fs, path::Path};
 
 fn recipe() -> Recipe {
-    read_json(Path::new("examples/monai-cpu/recipe.json")).unwrap()
+    read_json(Path::new("examples/medical/monai-cpu/recipe.json")).unwrap()
 }
 #[test]
 fn rejects_unpinned_images_and_dependencies() {
@@ -32,7 +32,7 @@ fn refuses_changed_support_before_any_execution() {
     fs::write(dir.join("probe.py"), "raise RuntimeError('changed')\n").unwrap();
     write_json_new(&dir.join("recipe.json"), &r).unwrap();
     assert!(inspect(&dir.join("recipe.json")).is_err());
-    assert!(inspect(Path::new("examples/ohif-build/recipe.json")).is_ok());
+    assert!(inspect(Path::new("examples/medical/ohif-build/recipe.json")).is_ok());
 }
 fn record() -> Record {
     Record {

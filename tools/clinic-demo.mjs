@@ -1,4 +1,4 @@
-// 架空の診療所アプリ（examples/clinic-tasks）で、新しい流れを画面から通し、試験を実際に実行して記録する。
+// 架空の診療所アプリ（examples/medical/clinic-tasks）で、新しい流れを画面から通し、試験を実際に実行して記録する。
 // ガイドラインとの照合 → 検証案の了承 → 試験の設定と実行（既存の設定画面で人が入力する操作を再現）→ 結果 → 修正用プロンプト。
 // 実際の AIエージェント（domaid-ai）と実際のモデルを使う。送るのは架空のアプリの公開してよいコードと架空の説明だけ。
 // 必要なもの: Python 3、Playwright のブラウザ、domaid-ai のチェックアウト（DOMAID_AI_DIR、文書を取り込み済み）、
@@ -41,7 +41,7 @@ try {
   const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).trim();
   git('init', '-q'); git('config', 'user.name', '架空の開発者'); git('config', 'user.email', 'demo@example.invalid');
   git('remote', 'add', 'origin', `https://github.com/${REPO}.git`);
-  for (const f of ['clinic_tasks.py', 'README.md']) await writeFile(join(repo, f), await readFile(join(root, 'examples/clinic-tasks', f), 'utf8'));
+  for (const f of ['clinic_tasks.py', 'README.md']) await writeFile(join(repo, f), await readFile(join(root, 'examples/medical/clinic-tasks', f), 'utf8'));
   git('add', '.'); git('commit', '-qm', '架空の診療所の連絡タスク（最初の版）');
   const commit = git('rev-parse', 'HEAD');
   const data = join(temp, 'app');

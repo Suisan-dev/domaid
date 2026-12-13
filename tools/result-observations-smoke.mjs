@@ -217,7 +217,7 @@ export async function verifyResultObservations(page, { url, baseView, recipe, ch
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const root = resolve(import.meta.dirname, '..'), temp = await mkdtemp(join(tmpdir(), 'domaid-result-ui-'));
   const output = join(root, 'test-results'), data = join(temp, 'app');
-  const recipe = JSON.parse(await readFile(join(root, 'examples/openemr-browser/soap-recipe.json'), 'utf8'));
+  const recipe = JSON.parse(await readFile(join(root, 'examples/medical/openemr-browser/soap-recipe.json'), 'utf8'));
   const source = recipe.source, checkId = 'synthetic-result-check';
   await mkdir(join(data, 'snapshots', source.repository), { recursive: true }); await mkdir(output, { recursive: true });
   await writeFile(join(data, 'snapshots', source.repository, source.commit + '.json'), JSON.stringify({

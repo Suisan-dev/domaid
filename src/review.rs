@@ -294,6 +294,11 @@ fn handle_request(
                     });
                 return result_response(stream, result);
             }
+            ("POST", "/api/v1/agent/flow-profile") => {
+                let result = parse_body::<crate::agent::FlowProfileRequest>(&request.body)
+                    .and_then(|r| crate::agent::flow_profile(app.agent.as_ref(), &app.store, r));
+                return result_response(stream, result);
+            }
             ("POST", "/api/v1/agent/investigate") => {
                 // 了承の前は範囲だけを返す。了承した後は、範囲の中で往復を回し、記録を事例のディレクトリに残す。
                 let result = parse_body::<crate::investigation::InvestigateRequest>(&request.body)

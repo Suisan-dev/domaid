@@ -197,17 +197,29 @@ pub struct ProposeRequest {
 }
 
 /// 確認なら送らずに内容を返し（Ok(Some)）、送ってよい場合だけ Ok(None) を返す。
+const TO_MODEL: &str = "運営者が設定したAIエージェント（domaid-ai）と、その先のOpenAI API";
+
 fn preview_or_check(
     path: &str,
     payload: &Value,
     confirm: Option<&Confirm>,
+) -> io::Result<Option<Value>> {
+    preview_or_check_to(path, payload, confirm, TO_MODEL)
+}
+
+/// 送信先（destination）を指定する送る前の確認。モデルへ送らない経路（`/v1/profile`）は、そう示す。
+fn preview_or_check_to(
+    path: &str,
+    payload: &Value,
+    confirm: Option<&Confirm>,
+    destination: &str,
 ) -> io::Result<Option<Value>> {
     let bytes = serde_json::to_vec(payload).map_err(io::Error::other)?;
     let sha = format!("{:x}", Sha256::digest(&bytes));
     let Some(confirm) = confirm else {
         return Ok(Some(json!({
             "stage": "preview",
-            "destination": "運営者が設定したAIエージェント（domaid-ai）と、その先のOpenAI API",
+            "destination": destination,
             "path": path,
             "payload": payload,
             "payload_sha256": sha,
@@ -554,6 +566,7 @@ fn scan_result(
         "not_covered": strings(&answer["not_covered"]),
         "sources": answer["sources"].as_array().cloned().unwrap_or_default(),
         "groups": groups_of(&answer["groups"]),
+        "traits": answer["traits"],
         "model_call": answer["model_call"],
         "note": "照合の候補です。適合・準拠・安全性の判断ではなく、確認項目にも判定にも使いません。該当するかと確かめ方は人が確かめます。",
     }))
@@ -797,6 +810,10 @@ pub struct FlowScanRequest {
     /// 画面の構造の記録を添える場合の、事例の試行のID。
     #[serde(default)]
     pub screen_evidence: Option<String>,
+    /// 人が確かめたリポジトリの特徴（domaid-ai の一覧の特徴のID）。渡すと、AIエージェントは分野を問わない文書と、
+    /// 条件に当てはまる分野の文書だけで照合する。省略すると、従来どおりすべての文書で照合する。
+    #[serde(default)]
+    pub traits: Option<Vec<String>>,
 }
 
 pub fn flow_scan(
@@ -815,11 +832,160 @@ pub fn flow_scan(
         screens,
         false,
     )?;
-    let payload = json!({"system": system, "answers": request.answers});
+    let mut payload = json!({"system": system, "answers": request.answers});
+    if let Some(traits) = &request.traits {
+        if traits.len() > MAX_TRAITS || traits.iter().any(|t| !valid_trait_id(t)) {
+            return Err(invalid("リポジトリの特徴の指定が不正です"));
+        }
+        payload["traits"] = json!(traits);
+    }
     if let Some(preview) = preview_or_check("/v1/scan", &payload, request.confirm.as_ref())? {
         return Ok(preview);
     }
     scan_result(&config.post("/v1/scan", &payload)?, &sent_screens)
+}
+
+const MAX_TRAITS: usize = 50;
+const MAX_PROFILE_PATHS: usize = 20_000;
+const MAX_MANIFESTS: usize = 20;
+const MAX_MANIFEST_CHARS: usize = 200_000;
+
+fn valid_trait_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// 依存関係の定義のうち、AIエージェントが読める形式か。依存のパッケージの中身（node_modules・vendor）は除く。
+fn is_manifest(path: &str) -> bool {
+    if path
+        .split('/')
+        .any(|segment| matches!(segment, "node_modules" | "vendor"))
+    {
+        return false;
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    matches!(
+        name,
+        "package.json" | "pyproject.toml" | "Cargo.toml" | "go.mod"
+    ) || (name.starts_with("requirements") && name.ends_with(".txt"))
+}
+
+/// リポジトリの特徴の推定。送るのはファイルのパスの一覧、依存関係の定義、説明で、
+/// AIエージェントは決まった手がかりと照らすだけでモデル（OpenAI API）へは送らない。
+/// それでもAIエージェントへ送る内容なので、照合と同じく送る前に人が確かめる（AGENTS.md）。
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowProfileRequest {
+    pub repository: String,
+    pub commit: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub confirm: Option<Confirm>,
+}
+
+pub fn flow_profile(
+    config: Option<&Config>,
+    store: &crate::understanding::Store,
+    request: FlowProfileRequest,
+) -> io::Result<Value> {
+    let config = config.ok_or_else(|| invalid("AIエージェントは設定されていません"))?;
+    let summary = request.summary.trim();
+    if summary.chars().count() > MAX_SUMMARY {
+        return Err(invalid("システムの説明は8000文字以内にしてください"));
+    }
+    let snapshot = store.load(&request.repository, &request.commit)?;
+    // 秘密の値を持つことが多い種類のファイルは、パスも中身も送らない。
+    let exclusions = crate::code_tree::Exclusions::new(&[])?;
+    let paths: Vec<String> = snapshot["inventory"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|f| f["path"].as_str())
+        .filter(|p| !exclusions.excludes(p))
+        .map(str::to_owned)
+        .collect();
+    if paths.len() > MAX_PROFILE_PATHS {
+        return Err(invalid(format!(
+            "ファイルが{MAX_PROFILE_PATHS}件を超えるリポジトリの特徴は推定できません"
+        )));
+    }
+    let mut manifests = vec![];
+    for path in paths.iter().filter(|p| is_manifest(p)).take(MAX_MANIFESTS) {
+        let file = store.handle(crate::understanding::UnderstandRequest::File {
+            repository: request.repository.clone(),
+            commit: request.commit.clone(),
+            path: path.clone(),
+        })?;
+        // 上限を超えた定義は切って送る。切った定義は読めないことがあり、AIエージェントは理由を返して推定を続ける。
+        let text: String = file["file"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(MAX_MANIFEST_CHARS)
+            .collect();
+        manifests.push(json!({"path": path, "text": text}));
+    }
+    let payload = json!({"summary": summary, "paths": paths, "manifests": manifests});
+    if let Some(preview) = preview_or_check_to(
+        "/v1/profile",
+        &payload,
+        request.confirm.as_ref(),
+        "運営者が設定したAIエージェント（domaid-ai）。推定は決まった手がかりとの照合だけで、モデル（OpenAI API）へは送らない",
+    )? {
+        return Ok(preview);
+    }
+    profile_result(&config.post("/v1/profile", &payload)?)
+}
+
+fn profile_result(answer: &Value) -> io::Result<Value> {
+    let known: Vec<Value> = answer["known_traits"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|t| {
+            let id = t["id"].as_str().filter(|id| valid_trait_id(id))?;
+            Some(json!({"id": id, "label": t["label"].as_str().unwrap_or(id)}))
+        })
+        .collect();
+    let known_ids: Vec<&str> = known.iter().filter_map(|t| t["id"].as_str()).collect();
+    let traits = answer["traits"]
+        .as_array()
+        .ok_or_else(|| invalid("AIエージェントの特徴の推定の形が不正です"))?;
+    let mut out = vec![];
+    for trait_ in traits {
+        let id = trait_["id"].as_str().unwrap_or_default();
+        // 一覧にない特徴は、照合に渡すと拒否されるので受け取らない。
+        if !known_ids.contains(&id) {
+            return Err(invalid(format!(
+                "AIエージェントが一覧にない特徴を返しました: {id}"
+            )));
+        }
+        let evidence: Vec<Value> = trait_["evidence"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .map(|e| json!({"kind": e["kind"], "signal": e["signal"], "ref": e["ref"], "matched": e["matched"]}))
+            .collect();
+        out.push(json!({"id": id, "label": trait_["label"], "evidence": evidence}));
+    }
+    Ok(json!({
+        "stage": "sent",
+        "status": "candidate",
+        "method": answer["method"],
+        "limits": answer["limits"],
+        "traits": out,
+        "known_traits": known,
+        "uncovered_traits": answer["uncovered_traits"].as_array().cloned().unwrap_or_default(),
+        "manifests_skipped": answer["manifests_skipped"].as_array().cloned().unwrap_or_default(),
+        "note": "リポジトリの特徴の推定は候補です。人が確かめた特徴だけを照合に使います。",
+    }))
 }
 
 /// 利用者からの質問。取り込んだ文書だけを根拠に答える。

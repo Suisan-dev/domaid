@@ -316,12 +316,81 @@ async function filesScreen() {
 
 async function describeScreen() {
   const desc = h('textarea', { rows: 4, id: 'desc', class: 'field' }); /** @type {HTMLTextAreaElement} */ (desc).value = state.record?.summary || '';
+  const traits = traitsView(() => /** @type {HTMLTextAreaElement} */ (desc).value.trim());
   screen({
     sub: '1 照合の準備　3/4', title: 'どんなシステムかを書く', lead: '使う人や扱う情報を書くと、照合が具体的になります。書かずに進むこともできます。',
-    body: [h('label', { for: 'desc', class: 'field-label' }, 'システムの説明 ', h('span', { class: 'req' }, '任意')), h('p', { class: 'hint' }, '例：会員がスマートフォンで申し込み、受付の職員が管理画面で確かめる'), desc],
+    body: [h('label', { for: 'desc', class: 'field-label' }, 'システムの説明 ', h('span', { class: 'req' }, '任意')), h('p', { class: 'hint' }, '例：会員がスマートフォンで申し込み、受付の職員が管理画面で確かめる'), desc, traits.node],
     back: () => go('files'),
-    primary: primary('次へ', () => { state.record = { ...(state.record || {}), summary: /** @type {HTMLTextAreaElement} */ (desc).value.trim() }; go('confirmScan'); }),
+    primary: primary('次へ', () => { state.record = { ...(state.record || {}), summary: /** @type {HTMLTextAreaElement} */ (desc).value.trim(), traits: traits.chosen() }; go('confirmScan'); }),
   });
+}
+
+// ---------- リポジトリの特徴（照合に使う文書の分野）----------
+// AIエージェントが、ファイルのパス・依存関係の定義・説明を決まった手がかりと照らして特徴を推定する（モデルへは送らない）。
+// 推定は候補で、人が確かめた特徴だけを照合に渡す。推定しなければ、従来どおりすべての文書で照合する。
+const EVIDENCE_KIND = { packages: '依存', paths: 'パス', words: '説明' };
+function traitsView(/** @type {() => string} */ summary) {
+  const out = h('div', {});
+  /** @type {Map<string, HTMLInputElement>} */ const boxes = new Map();
+  const result = () => {
+    const p = state.record?.profile;
+    boxes.clear();
+    if (!p) return null;
+    const inferred = new Map((p.traits || []).map((/** @type {any} */ t) => [t.id, t]));
+    const chosen = new Set(Array.isArray(state.record?.traits) ? state.record.traits : [...inferred.keys()]);
+    const uncovered = new Set((p.uncovered_traits || []).map((/** @type {any} */ t) => t.id));
+    return h('div', { 'data-traits': '' },
+      h('p', { class: 'note' }, '推定は手がかりの語に当たったかだけで決めた候補です。根拠を見て、当てはまらない特徴は外してください。'),
+      (p.known_traits || []).map((/** @type {any} */ t) => {
+        const box = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: chosen.has(t.id), 'aria-label': t.label }));
+        boxes.set(t.id, box);
+        const found = inferred.get(t.id);
+        return h('div', { class: 'trait', 'data-trait': t.id },
+          h('label', { class: 'file-row' }, box, h('span', {}, t.label), found ? h('span', { class: 'note' }, '推定した') : null),
+          found ? h('ul', { class: 'note items', 'data-trait-evidence': '' }, found.evidence.map((/** @type {any} */ e) =>
+            h('li', {}, `${/** @type {any} */ (EVIDENCE_KIND)[e.kind] || e.kind}：`, h('span', { class: 'code' }, e.ref), ` に「${e.signal}」`))) : null,
+          uncovered.has(t.id) ? h('p', { class: 'note', 'data-trait-uncovered': '' }, 'この特徴に当てはまる文書は一覧にありません。分野を問わない文書だけで照合します。') : null);
+      }),
+      (p.manifests_skipped || []).length ? h('p', { class: 'note' }, `読めなかった依存関係の定義：${p.manifests_skipped.map((/** @type {any} */ m) => m.path).join('、')}`) : null);
+  };
+  const start = btn(state.record?.profile ? '推定し直す' : '特徴を推定する', () => guarded(async () => {
+    const body = { repository: state.source.repository, commit: state.source.commit, summary: summary() };
+    const preview = await api('POST', '/api/v1/agent/flow-profile', body);
+    const agree = h('input', { type: 'checkbox', id: 'agree-profile' });
+    const send = btn('この内容で推定する', () => guarded(async () => {
+      send.setAttribute('disabled', '');
+      setStatus('特徴を推定しています。');
+      try {
+        const r = await api('POST', '/api/v1/agent/flow-profile', { ...body, confirm: { payload_sha256: preview.payload_sha256, synthetic_only: /** @type {HTMLInputElement} */ (agree).checked } });
+        state.record = { ...(state.record || {}), profile: { ...r, summary: body.summary, at: new Date().toISOString() }, traits: (r.traits || []).map((/** @type {any} */ t) => t.id) };
+        await saveRecord();
+        render_();
+      } finally { setStatus(''); send.removeAttribute('disabled'); }
+    }), 'primary');
+    send.setAttribute('disabled', '');
+    agree.addEventListener('change', () => /** @type {HTMLInputElement} */ (agree).checked ? send.removeAttribute('disabled') : send.setAttribute('disabled', ''));
+    const manifests = (preview.payload.manifests || []).map((/** @type {any} */ m) => m.path);
+    fill(out, h('div', { class: 'box', 'data-profile-preview': '' },
+      h('div', { class: 'head' }, h('strong', {}, '送る内容の確認'), h('span', { class: 'note' }, `送り先：${preview.destination}`)),
+      h('div', { class: 'pad' },
+        h('dl', { class: 'facts' },
+          h('dt', {}, 'ファイルのパス'), h('dd', {}, `${count((preview.payload.paths || []).length)}件（秘密の値を持つことが多い種類のファイルは除く）`),
+          h('dt', {}, '依存関係の定義'), h('dd', { class: 'code' }, manifests.length ? manifests.join('、') : '（なし）'),
+          h('dt', {}, '説明'), h('dd', {}, preview.payload.summary || '（なし）')),
+        h('details', {}, h('summary', {}, '送る内容をすべて見る'), h('pre', { class: 'payload' }, JSON.stringify(preview.payload, null, 2))),
+        h('details', { class: 'tech' }, h('summary', {}, '技術的な詳細'), h('p', { class: 'code', 'data-payload-sha256': '' }, preview.payload_sha256)),
+        h('label', { class: 'agree' }, agree, h('span', {}, '送ってよいリポジトリで、実在の人の個人情報・認証情報を含まないことを確かめました')),
+        h('div', { class: 'actions' }, send))));
+  }));
+  const render_ = () => { fill(out, result()); start.textContent = state.record?.profile ? '推定し直す' : '特徴を推定する'; };
+  render_();
+  return {
+    node: card({ 'data-traits-card': '' }, h('h2', {}, '照合に使う文書の分野 ', h('span', { class: 'req' }, '任意')),
+      h('p', {}, 'ファイルの一覧と依存関係の定義から、扱う情報の特徴（診療の情報、決済など）を推定します。確かめた特徴に合う分野の文書と、分野を問わない文書だけで照合します。推定しなければ、すべての文書で照合します。'),
+      h('div', { class: 'actions' }, start), out),
+    // 推定していなければ null（すべての文書で照合する）。推定した後は、人が残した特徴のID。
+    chosen: () => state.record?.profile ? [...boxes].filter(([, b]) => b.checked).map(([id]) => id) : null,
+  };
 }
 
 /** 確かめ方（動かせるかの判定）の説明。 */
@@ -387,13 +456,20 @@ async function confirmScreen(/** @type {{ sub: string, title: string, lead: stri
 const fileList = (/** @type {string[]} */ files) => h('details', { class: 'inline' }, h('summary', {}, `${files.length}件（`, h('span', { class: 'code' }, files[0] || ''), files.length > 1 ? ' ほか）' : '）'),
   h('p', { class: 'code small' }, files.join('、')));
 
+/** 照合に使う文書の分野の説明。推定していなければ、すべての文書で照合する。 */
+function traitsLabel(/** @type {any} */ r) {
+  if (!Array.isArray(r.traits)) return 'すべての文書（特徴を推定していない）';
+  const labels = new Map((r.profile?.known_traits || []).map((/** @type {any} */ t) => [t.id, t.label]));
+  return r.traits.length ? `分野を問わない文書と、次の特徴に合う文書：${r.traits.map((/** @type {string} */ t) => labels.get(t) || t).join('、')}` : '分野を問わない文書だけ';
+}
+
 async function confirmScanScreen() {
   const r = state.record;
   const answers = answersOf(r), at = scanGeneration(r);
   await confirmScreen({
     sub: '1 照合の準備　4/4', title: 'AIエージェントに送る内容を確かめる', lead: '送るのは、選んだファイルと説明だけです。送る前に中身を確かめてください。',
-    path: '/api/v1/agent/flow-scan', body: { repository: state.source.repository, commit: state.source.commit, files: r.files, summary: r.summary || '', answers, ...screenOf(r) },
-    rows: [['ファイル', fileList(r.files)], ['確かめ方', howToCheck()], ['説明', r.summary || '（なし）'], answers.length ? ['回答', answers.map(a => `${a.question}：${a.answer}`).join('／')] : null],
+    path: '/api/v1/agent/flow-scan', body: { repository: state.source.repository, commit: state.source.commit, files: r.files, summary: r.summary || '', answers, ...screenOf(r), ...(Array.isArray(r.traits) ? { traits: r.traits } : {}) },
+    rows: [['ファイル', fileList(r.files)], ['確かめ方', howToCheck()], ['説明', r.summary || '（なし）'], ['文書の分野', traitsLabel(r)], answers.length ? ['回答', answers.map(a => `${a.question}：${a.answer}`).join('／')] : null],
     send: '照合を始める', back: () => go('describe'),
     wait: { sub: '2 照合とヒアリング', title: 'ガイドラインと照らし合わせています', lead: 'AIエージェントが、コードと取り込んだガイドラインを照らし合わせています。',
       items: ['送る内容をAIエージェントに送る', 'ガイドラインとの照らし合わせを待つ', '結果を記録する'], note: '応答までに1分ほどかかることがあります。' },

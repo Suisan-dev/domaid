@@ -1520,6 +1520,7 @@ fn guideline_flow_reads_chosen_files_and_validates_plans_and_answers() {
         answers: vec![],
         confirm,
         screen_evidence: None,
+        traits: None,
     };
     assert!(
         flow_scan(Some(&config), &store, request(vec![], None), None).is_err(),
@@ -1797,6 +1798,7 @@ fn screens_join_the_scan_input_only_when_chosen_and_unsent_screen_references_are
         answers: vec![],
         confirm,
         screen_evidence: None,
+        traits: None,
     };
     let confirm = |preview: &serde_json::Value| {
         Some(Confirm {
@@ -2181,4 +2183,168 @@ fn a_concern_candidate_is_sent_to_the_plan_with_its_source() {
         agent.received.lock().unwrap().is_empty(),
         "確認の段階では送らない"
     );
+}
+
+/// リポジトリの特徴の推定：送る前に確かめ、秘密のファイルと依存のパッケージの中身を送らず、
+/// 人が確かめた特徴を照合に渡す。
+#[test]
+fn repository_traits_are_profiled_after_confirmation_and_passed_to_the_scan() {
+    use domaid::agent::{Confirm, FlowProfileRequest, FlowScanRequest, flow_profile, flow_scan};
+    let f = Fixture::new("特徴の推定");
+    let commit = "c".repeat(40);
+    let snapshots = f.directory.join("snapshots");
+    fs::create_dir_all(snapshots.join("example/clinic")).unwrap();
+    fs::write(
+        snapshots.join(format!("example/clinic/{commit}.json")),
+        serde_json::json!({"schema": 1, "fullName": "example/clinic", "reference": commit, "commit": commit,
+            "inventory": [{"path": "package.json"}, {"path": "src/patients.ts"}, {"path": ".env"},
+                {"path": "node_modules/x/package.json"}],
+            "files": {"package.json": "{\"dependencies\": {\"fhir\": \"1\"}}", "src/patients.ts": "export {}"}, "omitted": []})
+        .to_string(),
+    )
+    .unwrap();
+    let store = domaid::understanding::Store::new(snapshots).unwrap();
+    let agent = FakeAgent::start(
+        &f.directory,
+        vec![
+            (
+                "/v1/profile",
+                200,
+                serde_json::json!({"status": "candidate", "method": "rules", "limits": "候補",
+                "traits": [{"id": "health_data", "label": "診療の情報", "evidence": [{"kind": "packages", "signal": "fhir", "ref": "package.json", "matched": "fhir"}]}],
+                "known_traits": [{"id": "health_data", "label": "診療の情報"}, {"id": "payment", "label": "決済"}],
+                "uncovered_traits": [], "manifests_skipped": []}),
+            ),
+            (
+                "/v1/scan",
+                200,
+                serde_json::json!({"findings": [], "questions": [], "sources": [], "not_covered": [], "traits": ["health_data"]}),
+            ),
+        ],
+    );
+    let config = agent.config();
+    let request = |confirm| FlowProfileRequest {
+        repository: "example/clinic".into(),
+        commit: commit.clone(),
+        summary: "架空の診療所".into(),
+        confirm,
+    };
+    let preview = flow_profile(Some(&config), &store, request(None)).unwrap();
+    assert_eq!(preview["stage"], "preview");
+    assert!(
+        preview["destination"]
+            .as_str()
+            .unwrap()
+            .contains("モデル（OpenAI API）へは送らない")
+    );
+    assert_eq!(
+        preview["payload"]["paths"],
+        serde_json::json!([
+            "package.json",
+            "src/patients.ts",
+            "node_modules/x/package.json"
+        ]),
+        "秘密の値を持つことが多いファイルはパスも送らない"
+    );
+    assert_eq!(
+        preview["payload"]["manifests"],
+        serde_json::json!([{"path": "package.json", "text": "{\"dependencies\": {\"fhir\": \"1\"}}"}]),
+        "依存のパッケージの中身の定義は送らない"
+    );
+    assert!(
+        agent.received.lock().unwrap().is_empty(),
+        "確認の段階では送らない"
+    );
+    let sha = preview["payload_sha256"].as_str().unwrap().to_owned();
+    assert!(
+        flow_profile(
+            Some(&config),
+            &store,
+            request(Some(Confirm {
+                payload_sha256: "0".repeat(64),
+                synthetic_only: true
+            }))
+        )
+        .is_err(),
+        "確かめた内容と違う内容は送らない"
+    );
+    let profiled = flow_profile(
+        Some(&config),
+        &store,
+        request(Some(Confirm {
+            payload_sha256: sha,
+            synthetic_only: true,
+        })),
+    )
+    .unwrap();
+    assert_eq!(profiled["traits"][0]["id"], "health_data");
+    assert_eq!(profiled["traits"][0]["evidence"][0]["ref"], "package.json");
+    assert_eq!(profiled["known_traits"][1]["id"], "payment");
+
+    let scan = |traits: Option<Vec<&str>>| FlowScanRequest {
+        repository: "example/clinic".into(),
+        commit: commit.clone(),
+        files: vec!["src/patients.ts".into()],
+        summary: String::new(),
+        answers: vec![],
+        confirm: None,
+        screen_evidence: None,
+        traits: traits.map(|t| t.into_iter().map(str::to_owned).collect()),
+    };
+    let with = flow_scan(Some(&config), &store, scan(Some(vec!["health_data"])), None).unwrap();
+    assert_eq!(
+        with["payload"]["traits"],
+        serde_json::json!(["health_data"])
+    );
+    let without = flow_scan(Some(&config), &store, scan(None), None).unwrap();
+    assert!(
+        without["payload"].get("traits").is_none(),
+        "特徴を渡さない照合は従来の形のまま"
+    );
+    assert!(flow_scan(Some(&config), &store, scan(Some(vec!["Health Data"])), None).is_err());
+}
+
+/// 一覧にない特徴を返す推定は受け取らない（照合に渡すと拒否されるため）。
+#[test]
+fn a_profile_with_an_unknown_trait_is_refused() {
+    use domaid::agent::{Confirm, FlowProfileRequest, flow_profile};
+    let f = Fixture::new("一覧にない特徴");
+    let commit = "d".repeat(40);
+    let snapshots = f.directory.join("snapshots");
+    fs::create_dir_all(snapshots.join("example/app")).unwrap();
+    fs::write(
+        snapshots.join(format!("example/app/{commit}.json")),
+        serde_json::json!({"schema": 1, "fullName": "example/app", "reference": commit, "commit": commit,
+            "inventory": [{"path": "README.md"}], "files": {}, "omitted": []})
+        .to_string(),
+    )
+    .unwrap();
+    let store = domaid::understanding::Store::new(snapshots).unwrap();
+    let agent = FakeAgent::start(
+        &f.directory,
+        vec![(
+            "/v1/profile",
+            200,
+            serde_json::json!({"traits": [{"id": "invented", "label": "x", "evidence": []}], "known_traits": []}),
+        )],
+    );
+    let config = agent.config();
+    let request = |confirm| FlowProfileRequest {
+        repository: "example/app".into(),
+        commit: commit.clone(),
+        summary: String::new(),
+        confirm,
+    };
+    let preview = flow_profile(Some(&config), &store, request(None)).unwrap();
+    let sha = preview["payload_sha256"].as_str().unwrap().to_owned();
+    let error = flow_profile(
+        Some(&config),
+        &store,
+        request(Some(Confirm {
+            payload_sha256: sha,
+            synthetic_only: true,
+        })),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("invented"));
 }

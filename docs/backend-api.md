@@ -196,7 +196,7 @@ npm run test:backend
 | 操作 | 内容 |
 | --- | --- |
 | GET /api/v1/profiles | 確認候補とカタログ版を返す。業務要件や判定結果ではない |
-| POST /api/v1/change、select_profile | actionにdomainをgeneralまたはmedicalで指定する。選択履歴を追記する |
+| POST /api/v1/change、select_profile | actionにdomainをgeneralで指定する。選択履歴を追記する。medical は2026-12-13に廃止し、指定すると拒否する（保存済みの事例の medical の記録は読める） |
 | POST /api/v1/change、add_profile_check | template_idとselection_versionを指定する。現在の候補を未確認の条件として追加する |
 | GET /api/v1/report | 一つの事例版の確認資料をJSONで返す |
 | GET /api/v1/report-html | 読み出した事例版の単独HTMLを返す |

@@ -45,7 +45,7 @@ fn apply(c: &Case, action: Change) -> WorkspaceView {
 }
 
 #[test]
-fn changing_domain_keeps_success_and_history_but_new_candidates_are_unknown() {
+fn selecting_a_profile_keeps_success_and_history_but_new_candidates_are_unknown() {
     let c = case();
     let path = c.0.join("case");
     support::import_pass(&path);
@@ -53,10 +53,14 @@ fn changing_domain_keeps_success_and_history_but_new_candidates_are_unknown() {
     let result = apply(
         &c,
         Change::SelectProfile {
-            domain: Domain::Medical,
+            domain: Domain::General,
         },
     );
     assert_eq!(result.workspace.schema_version, 2);
+    assert_eq!(
+        result.workspace.profile_history[0].catalog_version,
+        profile::CATALOG_VERSION
+    );
     let mut downgraded = result.workspace.clone();
     downgraded.schema_version = 1;
     assert!(validate(&downgraded).is_err());
@@ -68,7 +72,7 @@ fn changing_domain_keeps_success_and_history_but_new_candidates_are_unknown() {
     let result = apply(
         &c,
         Change::AddProfileCheck {
-            template_id: "medical-access".into(),
+            template_id: "general-data".into(),
             selection_version: 1,
         },
     );
@@ -77,25 +81,16 @@ fn changing_domain_keeps_success_and_history_but_new_candidates_are_unknown() {
         result.workspace.checks.last().unwrap().rule,
         Rule::ManualOnly
     );
-    let selected = apply(
-        &c,
-        Change::SelectProfile {
-            domain: Domain::General,
-        },
-    );
-    assert_eq!(selected.checks[0].verdict, Verdict::Satisfied);
-    assert_eq!(selected.checks.last().unwrap().verdict, Verdict::Unknown);
-    assert_eq!(selected.workspace.profile_history.len(), 2);
-    let before_invalid = serde_json::to_value(&selected.workspace).unwrap();
+    let before_invalid = serde_json::to_value(&result.workspace).unwrap();
     let invalid = change(
         &path,
         ChangeRequest {
-            expected_revision: selected.workspace.revision,
+            expected_revision: result.workspace.revision,
             actor: "合成".into(),
             reason: "古い設定".into(),
             action: Change::AddProfileCheck {
-                template_id: "general-data".into(),
-                selection_version: 1,
+                template_id: "general-network".into(),
+                selection_version: 0,
             },
         },
     );
@@ -104,7 +99,68 @@ fn changing_domain_keeps_success_and_history_but_new_candidates_are_unknown() {
         serde_json::to_value(load(&path).unwrap()).unwrap(),
         before_invalid
     );
-    assert!(profile::proposed_check(&selected.workspace, "medical-retention", 2).is_err());
+}
+
+#[test]
+fn the_retired_medical_profile_cannot_be_selected_or_proposed() {
+    let c = case();
+    let path = c.0.join("case");
+    let before = serde_json::to_value(load(&path).unwrap()).unwrap();
+    let refused = change(
+        &path,
+        ChangeRequest {
+            expected_revision: load(&path).unwrap().revision,
+            actor: "合成".into(),
+            reason: "廃止したモード".into(),
+            action: Change::SelectProfile {
+                domain: Domain::Medical,
+            },
+        },
+    );
+    assert!(refused.is_err());
+    assert_eq!(serde_json::to_value(load(&path).unwrap()).unwrap(), before);
+    assert!(
+        profile::templates()
+            .iter()
+            .all(|t| t.domain == Domain::General)
+    );
+    let selected = apply(
+        &c,
+        Change::SelectProfile {
+            domain: Domain::General,
+        },
+    );
+    for id in ["medical-display", "medical-access", "medical-retention"] {
+        assert!(profile::proposed_check(&selected.workspace, id, 1).is_err());
+    }
+}
+
+/// 廃止前に医療のモードを選んだ記録。保存した形のまま読めることを確かめる。
+fn saved_with_medical_profile() -> Workspace {
+    let mut workspace = support::workspace();
+    workspace.schema_version = workspace.schema_version.max(2);
+    workspace.revision = workspace.revision.max(2);
+    workspace.profile_history.push(profile::Selection {
+        version: 1,
+        domain: Domain::Medical,
+        catalog_version: "2026-10-18.1".into(),
+        recorded_revision: workspace.revision,
+    });
+    workspace
+}
+
+#[test]
+fn records_saved_with_the_retired_medical_profile_still_load() {
+    let saved = saved_with_medical_profile();
+    let value = serde_json::to_value(&saved).unwrap();
+    assert_eq!(value["profile_history"][0]["domain"], "medical");
+    let decoded: Workspace = serde_json::from_value(value).unwrap();
+    validate(&decoded).unwrap();
+    assert_eq!(profile::current(&decoded), (Domain::Medical, 1));
+    // 医療のモードを、廃止した後のカタログの版で記録したものは受け付けない。
+    let mut forged = saved_with_medical_profile();
+    forged.profile_history[0].catalog_version = profile::CATALOG_VERSION.into();
+    assert!(validate(&forged).is_err());
 }
 
 #[test]
@@ -114,20 +170,14 @@ fn selections_and_evidence_survive_backup_and_cannot_rewrite_earlier_selections(
     apply(
         &c,
         Change::SelectProfile {
-            domain: Domain::Medical,
+            domain: Domain::General,
         },
     );
     support::import_pass(&path);
     let original = load(&path).unwrap();
     assert_eq!(
         original.evidence[0].review_profile.as_ref().unwrap().domain,
-        Domain::Medical
-    );
-    apply(
-        &c,
-        Change::SelectProfile {
-            domain: Domain::General,
-        },
+        Domain::General
     );
     let snapshot = backup::snapshot(&path).unwrap();
     let restored = backup::restore(&c.0.join("restored"), &snapshot).unwrap();
@@ -136,7 +186,7 @@ fn selections_and_evidence_survive_backup_and_cannot_rewrite_earlier_selections(
         original.evidence[0].review_profile
     );
     let mut tampered = snapshot;
-    tampered.revisions.last_mut().unwrap().profile_history[0].domain = Domain::General;
+    tampered.revisions.last_mut().unwrap().profile_history[0].domain = Domain::Medical;
     assert!(backup::validate(&tampered).is_err());
 }
 

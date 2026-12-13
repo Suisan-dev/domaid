@@ -27,8 +27,8 @@ async function change(action, reason = '参照アプリの確認') {
   await writeFile(join(output, 'change.json'), JSON.stringify({ expected_revision: state.workspace.revision, actor: '合成の作成者', reason, action }));
   state = run('case', 'apply', casePath, join(output, 'change.json')); return state;
 }
-await change({ op: 'select_profile', domain: 'medical' });
-await change({ op: 'add_profile_check', template_id: 'medical-access', selection_version: 1 });
+await change({ op: 'select_profile', domain: 'general' });
+await change({ op: 'add_profile_check', template_id: 'general-data', selection_version: 1 });
 await change({ op: 'add_check', check: { id: 'queue', version: 1, text: '入力した架空の番号42がHTTPの表示と再起動後の表示に一致し、保存物を別プロセスで読み出せる', origin: '参照アプリの合成条件。実際の担当者の要件ではない', source, observation: null, rule: 'manual_only', dependencies: [], questions: [] } });
 const criterion = { assertion: 'queue_matches_input', subject: 'display-1' };
 await change({ op: 'configure_observation', check_id: 'queue', criterion });
@@ -104,11 +104,8 @@ for (const [fault, expected] of [['normal', 'satisfied'], ['storage_is_directory
   const result = await execute(fault); assert.equal(result.verdict, expected, JSON.stringify(result));
   results[fault] = result.verdict;
 }
-assert.equal(state.checks.find(c => c.check_id === 'profile-medical-access').verdict, 'unknown');
-assert.ok(state.workspace.evidence.every(e => e.review_profile?.domain === 'medical'));
-const evidence = JSON.stringify(state.workspace.evidence);
-await change({ op: 'select_profile', domain: 'general' });
-assert.equal(JSON.stringify(state.workspace.evidence), evidence);
+assert.equal(state.checks.find(c => c.check_id === 'profile-general-data').verdict, 'unknown');
+assert.ok(state.workspace.evidence.every(e => e.review_profile?.domain === 'general'));
 assert.equal(view().verdict, 'satisfied');
 const jsonPath = join(output, 'review.json'), htmlPath = join(output, 'review.html');
 execFileSync(binary, ['case', 'report', casePath, '--output', jsonPath]);
@@ -120,7 +117,7 @@ assert.ok(!(await readFile(htmlPath, 'utf8')).includes(rawSentinel));
 assert.equal(report.architecture_models.length, 2);
 assert.equal(report.architecture_links.length, 21);
 assert.equal(report.statements.length, 2);
-assert.equal(report.checks.find(c => c.definition.id === 'profile-medical-access').current.verdict, 'unknown');
+assert.equal(report.checks.find(c => c.definition.id === 'profile-general-data').current.verdict, 'unknown');
 const reference = report.checks.find(c => c.definition.id === 'queue');
 assert.equal(reference.current.evidence[0].observed.verdict, 'not_satisfied');
 assert.equal(reference.current.evidence[0].applicable, false);

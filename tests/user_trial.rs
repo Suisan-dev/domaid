@@ -243,7 +243,7 @@ fn schema_three_preserves_human_records_and_older_documents_still_load() {
         .unwrap();
     let changed = case
         .apply(Change::SelectProfile {
-            domain: profile::Domain::Medical,
+            domain: profile::Domain::General,
         })
         .unwrap();
     assert_eq!(changed.workspace.schema_version, 3);

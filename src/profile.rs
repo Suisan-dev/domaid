@@ -4,20 +4,24 @@ use crate::workspace::{Check, Rule, Workspace};
 use serde::{Deserialize, Serialize};
 use std::io;
 
-pub const CATALOG_VERSION: &str = "2026-10-18.1";
+pub const CATALOG_VERSION: &str = "2026-12-13.1";
+/// 医療の確認モードを廃止する前のカタログの版。保存済みの選択の記録を読むためだけに受け付ける。
+const RETIRED_CATALOG_VERSION: &str = "2026-10-18.1";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Domain {
     #[default]
     General,
+    /// 医療の確認モード。2026-12-13 に廃止した（本人の判断：domaid の本体を医療に依存させない）。
+    /// 保存済みの記録を読むためだけに残し、新しくは選べない。
     Medical,
 }
 impl Domain {
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "汎用",
-            Self::Medical => "医療",
+            Self::Medical => "医療（廃止）",
         }
     }
 }
@@ -63,27 +67,6 @@ pub fn templates() -> Vec<Template> {
             plain: "止まった後に何が残るかを確認し、再起動して必要な状態に戻せるか試します。",
             technical: "永続状態、終了時の状態、再起動後の読出しを照合します。新規環境での再試験と既存状態の復旧を区別します。",
         },
-        Template {
-            id: "medical-display",
-            domain: Domain::Medical,
-            text: "表示する情報と表示を見る人を確認できる",
-            plain: "患者や職員など、誰に何を見せる必要があるか確認します。実際の担当者への確認が必要です。",
-            technical: "表示項目、閲覧主体、対象者との対応を業務条件として確認し、誤表示・取り違えを別に試験します。",
-        },
-        Template {
-            id: "medical-access",
-            domain: Domain::Medical,
-            text: "必要な担当者の閲覧・変更範囲を確認できる",
-            plain: "誰が見たり変更したりできるかを確認します。モードの選択だけで権限は設定されません。",
-            technical: "認証と職種・利用者別の認可を分離して検証します。必要な権限は実際の担当者から確認します。",
-        },
-        Template {
-            id: "medical-retention",
-            domain: Domain::Medical,
-            text: "記録を残す期間と削除・復旧の扱いを確認できる",
-            plain: "何をいつまで残す必要があるか確認します。必要な期間はこの基盤が決めません。",
-            technical: "保存・ログ・バックアップごとの保持と削除を確認します。期間と復旧条件は未確認の業務要件から補いません。",
-        },
     ]
 }
 
@@ -95,6 +78,11 @@ pub fn current(workspace: &Workspace) -> (Domain, u32) {
 }
 
 pub fn select(workspace: &mut Workspace, domain: Domain) -> io::Result<()> {
+    if domain == Domain::Medical {
+        return Err(invalid(
+            "確認モード「医療」は2026-12-13に廃止しました。汎用のモードを選んでください",
+        ));
+    }
     if current(workspace).0 == domain && !workspace.profile_history.is_empty() {
         return Err(invalid("同じ確認モードが既に選択されています"));
     }
@@ -127,7 +115,7 @@ pub fn proposed_check(
     }
     let template = templates()
         .into_iter()
-        .find(|t| t.id == id && (t.domain == Domain::General || domain == Domain::Medical))
+        .find(|t| t.id == id && t.domain == Domain::General)
         .ok_or_else(|| invalid("現在のモードに該当する確認項目の候補がありません"))?;
     let check_id = format!("profile-{}", template.id);
     if workspace.checks.iter().any(|c| c.id == check_id) {
@@ -153,6 +141,17 @@ pub fn proposed_check(
     })
 }
 
+/// 選択の記録のカタログの版を確かめる。医療のモードは廃止前の版の記録だけを受け付ける。
+fn catalog_matches(selection: &Selection) -> bool {
+    match selection.domain {
+        Domain::General => {
+            selection.catalog_version == CATALOG_VERSION
+                || selection.catalog_version == RETIRED_CATALOG_VERSION
+        }
+        Domain::Medical => selection.catalog_version == RETIRED_CATALOG_VERSION,
+    }
+}
+
 pub fn validate(workspace: &Workspace) -> io::Result<()> {
     if workspace.schema_version == 1
         && (!workspace.profile_history.is_empty()
@@ -169,7 +168,7 @@ pub fn validate(workspace: &Workspace) -> io::Result<()> {
     let mut previous = 0;
     for (i, selection) in workspace.profile_history.iter().enumerate() {
         if selection.version as usize != i + 1
-            || selection.catalog_version != CATALOG_VERSION
+            || !catalog_matches(selection)
             || selection.recorded_revision <= 1
             || selection.recorded_revision <= previous
             || selection.recorded_revision > workspace.revision

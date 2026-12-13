@@ -345,7 +345,8 @@ fn review_reports_require_v1_auth_and_reject_a_stale_preview() {
         Some("test-token"),
         None,
     );
-    assert!(profiles.contains("medical-access"));
+    assert!(profiles.contains("general-data"));
+    assert!(!profiles.contains("medical-access"));
     assert!(profiles.contains("catalog_version"));
     let module = http(&case, "GET", "/ui/review-tools.js", "", None, None, None);
     assert!(module.starts_with("HTTP/1.1 404"));

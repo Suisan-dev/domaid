@@ -95,7 +95,7 @@ impl Config {
         read_answer(response, &token)
     }
     /// 送る前の確認で使う短い問い合わせ。応答が遅くても画面を長く止めない。
-    fn get(&self, path: &str) -> io::Result<Value> {
+    pub(crate) fn get(&self, path: &str) -> io::Result<Value> {
         let token = self.token()?;
         let response = http_agent(Duration::from_secs(5))
             .get(format!("{}{path}", self.base_url))
@@ -208,7 +208,7 @@ fn preview_or_check(
 }
 
 /// 送信先（destination）を指定する送る前の確認。モデルへ送らない経路（`/v1/profile`）は、そう示す。
-fn preview_or_check_to(
+pub(crate) fn preview_or_check_to(
     path: &str,
     payload: &Value,
     confirm: Option<&Confirm>,

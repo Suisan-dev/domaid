@@ -73,6 +73,25 @@ try {
       : { stage: 'preview', destination: '合成のAIエージェント（モデルへは送らない）', path: '/v1/profile', bytes: 10, payload_sha256: 'a'.repeat(64), note: '合成',
         payload: { summary: body.summary, paths: ['app/auth.py', 'package.json'], manifests: [{ path: 'package.json', text: '{}' }] } } });
   });
+  // 分野の発行元の洗い出し（合成の団体）。確認がなければ送る内容だけを返す。
+  const discoveries = [], decisions = [];
+  const org = (host, name, status, trust, extra = {}) => ({ host, name, short_name: '', kind: 'industry', issues: ['industry_standard'], paid: false, evidence: [{ url: `https://${host}/about`, quote: '合成の根拠', method: 'terms', round: 0 }], found_by: ['terms:0'], first_round: 0, listed: false,
+    check: { status, trust, reasons: status === 'rejected' ? ['ホストの最上位のページに団体名がない（似た名前のホストの疑い）'] : [], evidence: [], host_matches: status !== 'rejected' }, ...extra });
+  await page.route('**/api/v1/agent/publishers/discover', route => {
+    const body = route.request().postDataJSON(); discoveries.push(body);
+    if (!body.confirm) return route.fulfill({ json: { stage: 'preview', destination: '合成のAIエージェント（Web検索）', path: '/v1/publishers/discover', bytes: 50, payload_sha256: 'b'.repeat(64), note: '合成', payload: { target: body.target, summary: body.summary } } });
+    const orgs = [org('fake-kyokai.example.com', '合成の自動車協会', 'rejected', 1), org('jidosha.example.jp', '合成の自動車協会', 'verified', 3), org('gakkai.example.jp', '合成の学会', 'unverified', 1, { kind: 'academic', issues: ['academic_practice'] })];
+    const issues = { regulator: { label: '当局', organizations: [], none_found: null, filled: false }, industry_standard: { label: '業界団体', organizations: ['jidosha.example.jp'], none_found: null, filled: true } };
+    return route.fulfill({ json: body.map
+      ? { stage: 'sent', status: 'candidate', round: 1, done: true, stop_reason: 'saturated', saturation: { named: 3, known: 3, ratio: 1 }, issues, new_organizations: [], tokens_used: 400000, dropped: [], limits: '合成の限界', map: { ...body.map, round: 1 } }
+      : { stage: 'sent', status: 'candidate', round: 0, done: false, stop_reason: null, saturation: { named: 3, known: 0, ratio: 0 }, issues, new_organizations: orgs.map(o => o.host), tokens_used: 200000, dropped: [{ host: 'docplayer.jp', name: '転載', reason: '文書の転載サイト' }], limits: '合成の限界',
+        map: { round: 0, organizations: orgs, documents: [], terms: [], unexplored: [], none_found: [], tokens_used: 200000 } } });
+  });
+  for (const kind of ['approve', 'reject']) await page.route(`**/api/v1/agent/publishers/${kind}`, route => {
+    const body = route.request().postDataJSON(); decisions.push([kind, body]);
+    return route.fulfill({ json: kind === 'approve' ? { status: 'approved', publisher: { host: body.host, applies_to: [body.new_trait?.id || body.traits[0]] } } : { status: 'rejected', record: body } });
+  });
+  await page.route('**/api/v1/agent/usage', route => route.fulfill({ json: { status: 'recorded', month: '2026-12', spent_usd: 12.345, monthly_budget_usd: 80, state: 'ok' } }));
   await page.route('**/api/v1/agent/ask', route => {
     const body = route.request().postDataJSON();
     return route.fulfill({ json: sendOrPreview('ask', body, { question: body.question }, { stage: 'sent', answer: '合成の回答：法定保存年限以上保存する。', grounded: true, citations: [citation('provider-security', '合成の提供事業者ガイドライン', '37', 'ログの保存期間')] }) });
@@ -147,6 +166,44 @@ try {
   assert.equal(await page.getByRole('checkbox', { name: '合成の決済' }).isChecked(), false);
   await page.getByRole('checkbox', { name: '合成の決済' }).check();
   await page.getByRole('checkbox', { name: '合成の決済' }).uncheck();
+  // 分野の発行元の洗い出し：分野と説明だけを確かめて送り、次の周は確かめ直さずに前の周の地図を送り返す。
+  const publishers = page.locator('[data-publishers-card]');
+  assert.match(await publishers.locator('[data-usage]').innerText(), /2026-12、UTC）の利用額の見積もり：12\.35 ドル \/ 上限 80 ドル/);
+  await page.locator('#discover-target').selectOption('');
+  await page.locator('#discover-label').fill('合成の車載ソフトウェア');
+  await page.getByRole('button', { name: '洗い出す（0周目）' }).click();
+  await page.locator('[data-discover-preview]').waitFor();
+  assert.deepEqual(discoveries[0], { target: { label: '合成の車載ソフトウェア' }, summary: '合成の診療所のタスク管理' }, '確認の段階では送らない');
+  assert.equal(await page.getByRole('button', { name: 'この内容で洗い出す' }).isDisabled(), true);
+  await publishers.locator('#agree').check(); await page.getByRole('button', { name: 'この内容で洗い出す' }).click();
+  await publishers.locator('[data-discovery]').waitFor();
+  assert.deepEqual(discoveries[1].confirm, { payload_sha256: 'b'.repeat(64), synthetic_only: true });
+  assert.deepEqual(await publishers.locator('[data-org]').evaluateAll(rows => rows.map(r => r.dataset.org)), ['jidosha.example.jp', 'gakkai.example.jp', 'fake-kyokai.example.com'], '確かめた団体から並べ、似た名前の疑いは最後');
+  assert.match(await publishers.locator('[data-org="fake-kyokai.example.com"]').innerText(), /似た名前の疑い[\s\S]*最上位のページに団体名がない/);
+  // 一覧にない分野の団体を了承するには、作る特徴のIDが要る。
+  await publishers.locator('[data-org="jidosha.example.jp"]').getByRole('button', { name: '了承する' }).click();
+  assert.match(await page.locator('#alert').innerText(), /特徴のIDを書いてください/);
+  assert.equal(decisions.length, 0);
+  await page.locator('#discover-trait-id').fill('automotive');
+  await publishers.locator('[data-org="jidosha.example.jp"]').getByRole('button', { name: '了承する' }).click();
+  await publishers.locator('[data-org="jidosha.example.jp"] [data-org-decided="approved"]').waitFor();
+  assert.deepEqual(decisions[0][1].new_trait, { id: 'automotive', label: '合成の車載ソフトウェア' });
+  assert.equal(decisions[0][1].approved_by, '合成の開発者');
+  await publishers.locator('[data-org="fake-kyokai.example.com"] select').selectOption('similar_name');
+  await publishers.locator('[data-org="fake-kyokai.example.com"]').getByRole('button', { name: '却下する' }).click();
+  await publishers.locator('[data-org="fake-kyokai.example.com"] [data-org-decided="rejected"]').waitFor();
+  assert.deepEqual([decisions[1][0], decisions[1][1].reason, decisions[1][1].target], ['reject', 'similar_name', { label: '合成の車載ソフトウェア' }]);
+  // 同じ分野で次の周を回すと、作った特徴のIDで了承する（2つ目からは特徴を作らない）。
+  await publishers.locator('[data-org="gakkai.example.jp"]').getByRole('button', { name: '了承する' }).click();
+  await publishers.locator('[data-org="gakkai.example.jp"] [data-org-decided="approved"]').waitFor();
+  assert.deepEqual(decisions[2][1].traits, ['automotive']);
+  await page.getByRole('button', { name: '次の周を洗い出す（1周目）' }).click();
+  await publishers.locator('[data-discovery-done]').waitFor();
+  assert.equal(discoveries.length, 4, '次の周は確かめ直さない（送る内容の組み立てと送信の2回）');
+  assert.equal(discoveries[3].map.round, 0);
+  assert.deepEqual(discoveries[3].confirm, { payload_sha256: 'b'.repeat(64), synthetic_only: true });
+  assert.match(await publishers.innerText(), /1周目まで終わりました[\s\S]*飽和/);
+  assert.equal(await page.getByRole('button', { name: '最初から洗い出し直す' }).count(), 1);
   // その先のモデルを確かめられない場合は、送れない。
   agentStatus = { ...agentStatus, model: null, model_error: 'AIエージェントに接続できません: 合成' };
   await page.getByRole('button', { name: '次へ' }).click();

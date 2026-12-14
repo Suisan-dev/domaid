@@ -21,6 +21,7 @@ pub mod model;
 pub mod prepared_web;
 mod process;
 pub mod profile;
+pub mod publishers;
 pub mod python_env;
 pub mod reader;
 pub mod recording;

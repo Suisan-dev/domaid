@@ -1029,7 +1029,8 @@ impl FakeAgent {
                 log.lock().unwrap().push((
                     path.clone(),
                     token,
-                    serde_json::from_slice(&body).unwrap(),
+                    // GET の問い合わせ（/v1/health・/v1/usage）は本文がない。
+                    serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null),
                 ));
                 let (status, answer) = answers
                     .iter()
@@ -2182,6 +2183,134 @@ fn a_concern_candidate_is_sent_to_the_plan_with_its_source() {
     assert!(
         agent.received.lock().unwrap().is_empty(),
         "確認の段階では送らない"
+    );
+}
+
+/// 分野の発行元の洗い出し：送る前に分野と説明だけを確かめ、前の周の地図は確かめ直さずに送り返す。
+/// 了承・却下は判断した人の名前を付けて中継し、利用額はAIエージェントの記録をそのまま返す。
+#[test]
+fn publisher_discovery_confirms_the_target_and_summary_and_relays_decisions() {
+    use domaid::agent::Confirm;
+    use domaid::publishers::{DiscoverRequest, Target, approve, discover, reject, usage};
+    let f = Fixture::new("発行元の洗い出し");
+    let agent = FakeAgent::start(
+        &f.directory,
+        vec![
+            (
+                "/v1/publishers/discover",
+                200,
+                serde_json::json!({"status": "candidate", "round": 0, "done": false, "map": {"round": 0, "organizations": []}}),
+            ),
+            (
+                "/v1/publishers/approve",
+                200,
+                serde_json::json!({"status": "approved", "publisher": {"host": "x.example.jp", "applies_to": ["automotive"]}}),
+            ),
+            (
+                "/v1/publishers/reject",
+                200,
+                serde_json::json!({"status": "rejected"}),
+            ),
+            (
+                "/v1/usage",
+                200,
+                serde_json::json!({"status": "recorded", "spent_usd": 1.5, "monthly_budget_usd": 80.0, "state": "ok"}),
+            ),
+        ],
+    );
+    let config = agent.config();
+    let request = |map: Option<serde_json::Value>, confirm| DiscoverRequest {
+        target: Target {
+            trait_id: String::new(),
+            label: "架空の車載ソフトウェア".into(),
+            why: String::new(),
+        },
+        summary: "架空の車両管理".into(),
+        map,
+        confirm,
+    };
+    let preview = discover(Some(&config), request(None, None)).unwrap();
+    assert_eq!(preview["stage"], "preview");
+    assert_eq!(
+        preview["payload"],
+        serde_json::json!({"target": {"label": "架空の車載ソフトウェア", "why": ""}, "summary": "架空の車両管理"})
+    );
+    assert!(
+        agent.received.lock().unwrap().is_empty(),
+        "確認の段階では送らない"
+    );
+    let sha = preview["payload_sha256"].as_str().unwrap().to_owned();
+    let confirm = || {
+        Some(Confirm {
+            payload_sha256: sha.clone(),
+            synthetic_only: true,
+        })
+    };
+    let first = discover(Some(&config), request(None, confirm())).unwrap();
+    assert_eq!(first["stage"], "sent");
+    // 次の周：前の周の地図を足しても、確かめた内容（分野と説明）は同じなので送れる。
+    let map = first["map"].clone();
+    discover(Some(&config), request(Some(map.clone()), confirm())).unwrap();
+    {
+        let received = agent.received.lock().unwrap();
+        assert_eq!(received.len(), 2);
+        assert!(received[0].2.get("map").is_none());
+        assert_eq!(received[1].2["map"], map);
+    }
+    // 説明を変えたら、確かめ直すまで送らない。
+    let mut changed = request(None, confirm());
+    changed.summary = "別の説明".into();
+    assert!(discover(Some(&config), changed).is_err());
+    // 分野は一覧の特徴か名前のどちらか一つ。
+    let mut both = request(None, None);
+    both.target.trait_id = "payment".into();
+    assert!(discover(Some(&config), both).is_err());
+    let mut bad_id = request(None, None);
+    bad_id.target = Target {
+        trait_id: "Payment".into(),
+        label: String::new(),
+        why: String::new(),
+    };
+    assert!(discover(Some(&config), bad_id).is_err());
+
+    assert!(
+        approve(
+            Some(&config),
+            serde_json::json!({"host": "x.example.jp", "name": "X協会", "traits": ["payment"]})
+        )
+        .is_err(),
+        "判断した人の名前がなければ中継しない"
+    );
+    let approved = approve(
+        Some(&config),
+        serde_json::json!({"host": "x.example.jp", "name": "X協会", "new_trait": {"id": "automotive", "label": "車載"}, "approved_by": "試験者"}),
+    )
+    .unwrap();
+    assert_eq!(approved["status"], "approved");
+    reject(
+        Some(&config),
+        serde_json::json!({"host": "y.example.jp", "target": {"label": "車載"}, "reason": "unrelated", "rejected_by": "試験者"}),
+    )
+    .unwrap();
+    assert_eq!(usage(Some(&config)).unwrap()["spent_usd"], 1.5);
+    let paths: Vec<String> = agent
+        .received
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(p, _, _)| p.clone())
+        .collect();
+    assert_eq!(
+        &paths[2..],
+        [
+            "/v1/publishers/approve",
+            "/v1/publishers/reject",
+            "/v1/usage"
+        ]
+    );
+    assert!(
+        discover(None, request(None, None)).is_err(),
+        "AIエージェントが未設定なら送らない"
     );
 }
 

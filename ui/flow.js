@@ -319,7 +319,8 @@ async function describeScreen() {
   const traits = traitsView(() => /** @type {HTMLTextAreaElement} */ (desc).value.trim());
   screen({
     sub: '1 照合の準備　3/4', title: 'どんなシステムかを書く', lead: '使う人や扱う情報を書くと、照合が具体的になります。書かずに進むこともできます。',
-    body: [h('label', { for: 'desc', class: 'field-label' }, 'システムの説明 ', h('span', { class: 'req' }, '任意')), h('p', { class: 'hint' }, '例：会員がスマートフォンで申し込み、受付の職員が管理画面で確かめる'), desc, traits.node],
+    body: [h('label', { for: 'desc', class: 'field-label' }, 'システムの説明 ', h('span', { class: 'req' }, '任意')), h('p', { class: 'hint' }, '例：会員がスマートフォンで申し込み、受付の職員が管理画面で確かめる'), desc, traits.node,
+      publishersView(() => /** @type {HTMLTextAreaElement} */ (desc).value.trim())],
     back: () => go('files'),
     primary: primary('次へ', () => { state.record = { ...(state.record || {}), summary: /** @type {HTMLTextAreaElement} */ (desc).value.trim(), traits: traits.chosen() }; go('confirmScan'); }),
   });
@@ -391,6 +392,131 @@ function traitsView(/** @type {() => string} */ summary) {
     // 推定していなければ null（すべての文書で照合する）。推定した後は、人が残した特徴のID。
     chosen: () => state.record?.profile ? [...boxes].filter(([, b]) => b.checked).map(([id]) => id) : null,
   };
+}
+
+// ---------- 分野の発行元の洗い出し ----------
+// 照合に使う文書が一覧にない分野について、AIエージェントが Web検索でその分野のガイドラインを出している団体を洗い出す。
+// 1回の操作で1周。AIエージェントは状態を持たないので、前の周の地図を記録に残して送り返す。送る前の確認は、人が書いた
+// 部分（分野と説明）だけに掛け、確かめた SHA-256 を次の周でも添える（説明か分野を変えたら確かめ直す）。
+// 団体の了承・却下はモデルを呼ばない。了承した団体は、その分野の文書を集めるときの検索先になる。
+const ISSUE_LABEL = { regulator: '当局', industry_standard: '業界団体', international_standard: '国際規格', security_baseline: 'セキュリティの基準', academic_practice: '学会・実務' };
+const ORG_KIND = { government: '官公庁', industry: '業界団体', standards: '標準化団体', academic: '学会', other: 'その他' };
+const ORG_CHECK = { verified: ['確かめた', 'success'], unverified: ['確かめきれない', 'warning'], rejected: ['似た名前の疑い', 'error'] };
+const STOP_REASON = { saturated: '新しい団体がほとんど出なくなった（飽和）', issues_filled: 'どの論点にも団体が見つかったか、探したがなかった', max_rounds: '周の上限に達した', token_budget: 'トークンの上限に達した' };
+const REJECT_REASON = { unrelated: 'この分野と関係ない', similar_name: '似た名前の別の団体', outdated: '古い・活動していない', paid_unusable: '有償で使えない', other: 'その他' };
+const USAGE_STATE = { ok: '', no_budget: '（上限は設定されていません）', collection_stopped: '（上限の目安を超えたため、洗い出しと収集は止まっています）', stopped: '（上限に達したため、AIエージェントは止まっています）' };
+function publishersView(/** @type {() => string} */ summary) {
+  const usage = h('p', { class: 'note', 'data-usage': '' });
+  const out = h('div', {});
+  const pick = /** @type {HTMLSelectElement} */ (h('select', { class: 'field', id: 'discover-target' }));
+  const label = /** @type {HTMLInputElement} */ (h('input', { class: 'field', id: 'discover-label', placeholder: '例：車載ソフトウェア' }));
+  const traitId = /** @type {HTMLInputElement} */ (h('input', { class: 'field code', id: 'discover-trait-id', placeholder: '例：automotive' }));
+  const d = () => state.record?.discovery;
+  const targetOf = () => pick.value ? { trait: pick.value } : { label: label.value.trim() };
+  const sameTarget = (/** @type {any} */ a, /** @type {any} */ b) => (a?.trait || '') === (b?.trait || '') && (a?.label || '') === (b?.label || '');
+  const options = () => {
+    const p = state.record?.profile;
+    const uncovered = new Set((p?.uncovered_traits || []).map((/** @type {any} */ t) => t.id));
+    fill(pick, (p?.known_traits || []).map((/** @type {any} */ t) => h('option', { value: t.id }, uncovered.has(t.id) ? `${t.label}（文書なし）` : t.label)), h('option', { value: '' }, '一覧にない分野を書く'));
+    const saved = d()?.target;
+    pick.value = saved?.trait || (saved?.label ? '' : [...uncovered][0] || pick.options[0]?.value || '');
+    if (saved?.label) label.value = saved.label;
+    if (d()?.trait_id) traitId.value = d().trait_id;
+  };
+  const labelRow = h('div', { 'data-discover-label': '' }, h('label', { for: 'discover-label', class: 'field-label' }, '分野の名前'), label,
+    h('label', { for: 'discover-trait-id', class: 'field-label' }, '了承するときに作る特徴のID ', h('span', { class: 'req' }, '英小文字')), traitId);
+  const showLabel = () => { labelRow.hidden = Boolean(pick.value); };
+  pick.addEventListener('change', showLabel);
+  const loadUsage = () => api('GET', '/api/v1/agent/usage').then((/** @type {any} */ u) => {
+    if (u.status !== 'recorded') { usage.textContent = '利用額はAIエージェントに記録されていません。'; return; }
+    const limit = u.monthly_budget_usd ? ` / 上限 ${u.monthly_budget_usd} ドル` : '';
+    usage.textContent = `今月（${u.month}、UTC）の利用額の見積もり：${u.spent_usd.toFixed(2)} ドル${limit}${/** @type {any} */ (USAGE_STATE)[u.state] || ''}`;
+  }).catch(() => { usage.textContent = '利用額を問い合わせできませんでした。'; });
+
+  /** 1周を送る。確かめた SHA-256 が今の分野と説明のものなら、確かめ直さずに送る。 */
+  const round = () => guarded(async () => {
+    const target = targetOf();
+    if (!target.trait && !target.label) throw new Error('分野の名前を書いてください');
+    const cur = d();
+    const map = cur && sameTarget(cur.target, target) && !cur.result?.done ? cur.result?.map : undefined;
+    const body = { target, summary: summary(), ...(map ? { map } : {}) };
+    const preview = await loadPreview('/api/v1/agent/publishers/discover', body);
+    if (cur?.confirmed === preview.payload_sha256 && map) return send(body, preview.payload_sha256);
+    const send_ = btn('この内容で洗い出す', () => send(body, preview.payload_sha256), 'primary');
+    const panel = confirmPanel(preview, [['分野', target.trait ? pick.selectedOptions[0]?.textContent : target.label], ['説明', preview.payload.summary || '（なし）'],
+      ['費用', '1周でモデルを2回呼び、Web検索を最大16回使います。車載の例では2周で約2.3ドルでした。']], send_);
+    fill(out, h('div', { 'data-discover-preview': '' }, panel.nodes, h('div', { class: 'actions' }, send_)));
+    panel.agree.addEventListener('change', () => { confirmedAgree = /** @type {HTMLInputElement} */ (panel.agree).checked; });
+  });
+  let confirmedAgree = false;
+  const send = (/** @type {any} */ body, /** @type {string} */ sha) => guarded(async () => {
+    setStatus('発行元を洗い出しています。1周に数分かかります。');
+    try {
+      const r = await api('POST', '/api/v1/agent/publishers/discover', { ...body, confirm: { payload_sha256: sha, synthetic_only: confirmedAgree || d()?.confirmed === sha } });
+      const prev = d();
+      const keep = prev && sameTarget(prev.target, body.target);
+      state.record = { ...(state.record || {}), discovery: { target: body.target, confirmed: sha, result: r, decisions: keep ? prev.decisions || {} : {}, trait_id: keep ? prev.trait_id : undefined, at: new Date().toISOString() } };
+      await saveRecord();
+      render_();
+      loadUsage();
+    } finally { setStatus(''); }
+  });
+  const decide = (/** @type {any} */ o, /** @type {'approve' | 'reject'} */ kind, /** @type {string} */ reason = '') => guarded(async () => {
+    const cur = d(), target = cur.target;
+    let body;
+    if (kind === 'approve') {
+      const id = target.trait || cur.trait_id || traitId.value.trim();
+      if (!id) throw new Error('了承する前に、この分野の特徴のIDを書いてください（英小文字、例 automotive）');
+      const traits = target.trait || cur.trait_id ? { traits: [id] } : { new_trait: { id, label: target.label } };
+      body = { host: o.host, name: o.name, kind: o.kind, ...traits, approved_by: person(), organization: o, discovery: { round: cur.result.round, tokens_used: cur.result.tokens_used, at: cur.at } };
+    } else body = { host: o.host, name: o.name, target, reason, rejected_by: person() };
+    const r = await api('POST', `/api/v1/agent/publishers/${kind}`, body);
+    if (kind === 'approve' && !target.trait && !cur.trait_id) cur.trait_id = body.new_trait.id;
+    cur.decisions = { ...(cur.decisions || {}), [o.host]: kind === 'approve' ? { status: 'approved', applies_to: r.publisher?.applies_to } : { status: 'rejected', reason } };
+    await saveRecord();
+    render_();
+  });
+  const orgRow = (/** @type {any} */ o) => {
+    const check = o.check || {}, [checkLabel, tone] = /** @type {any} */ (ORG_CHECK)[check.status] || ['未確認', 'neutral'];
+    const decided = d()?.decisions?.[o.host];
+    const reason = /** @type {HTMLSelectElement} */ (h('select', { class: 'field', 'aria-label': `${o.name}を却下する理由` }, Object.entries(REJECT_REASON).map(([k, v]) => h('option', { value: k }, v))));
+    return h('li', { class: 'org', 'data-org': o.host },
+      h('div', {}, h('strong', {}, o.name), ' ', h('a', { href: `https://${o.host}/`, target: '_blank', rel: 'noopener noreferrer', class: 'code' }, o.host)),
+      h('div', { class: 'note' }, [ORG_KIND[/** @type {'other'} */ (o.kind)] || o.kind, (o.issues || []).length ? `論点：${o.issues.map((/** @type {string} */ i) => /** @type {any} */ (ISSUE_LABEL)[i] || i).join('・')}` : null, o.paid ? '有償の文書' : null, o.listed ? '既に検索先にある' : null].filter(Boolean).join(' / ')),
+      h('div', {}, badge(checkLabel, tone), ' ', badge(`確からしさ 段階${check.trust || 1}`, check.trust === 3 ? 'success' : check.trust === 2 ? 'neutral' : 'warning'),
+        (check.reasons || []).length ? h('span', { class: 'note' }, ` ${check.reasons.join('。')}`) : null),
+      (o.evidence || []).length ? h('details', { class: 'inline' }, h('summary', {}, `根拠のページ ${o.evidence.length}件`),
+        h('ul', { class: 'items' }, o.evidence.map((/** @type {any} */ e) => h('li', {}, h('a', { href: e.url, target: '_blank', rel: 'noopener noreferrer' }, e.url), e.quote ? h('div', { class: 'note' }, `「${e.quote}」`) : null)))) : null,
+      decided ? h('p', { class: 'note', 'data-org-decided': decided.status }, decided.status === 'approved' ? '了承しました（この分野の文書を集めるときの検索先になります）' : `却下しました（${/** @type {any} */ (REJECT_REASON)[decided.reason] || decided.reason}）`)
+        : h('div', { class: 'actions' }, btn('了承する', () => decide(o, 'approve')), reason, btn('却下する', () => decide(o, 'reject', reason.value), 'tertiary')));
+  };
+  const result = () => {
+    const r = d()?.result;
+    if (!r) return null;
+    // 了承の画面では確からしさの高い順に並べ、似た名前の疑いのある団体は最後に置く。
+    const rank = (/** @type {any} */ o) => (o.check?.status === 'rejected' ? 0 : 10) + (o.check?.status === 'verified' ? 5 : 0) + (o.check?.trust || 1);
+    const orgs = [...(r.map?.organizations || [])].sort((a, b) => rank(b) - rank(a));
+    const sat = r.saturation || {};
+    return h('div', { 'data-discovery': '' },
+      h('p', {}, `${r.round}周目まで終わりました。団体 ${orgs.length}件（この周の新しい団体 ${(r.new_organizations || []).length}件）。`,
+        sat.named ? `この周に挙がった ${sat.named}件のうち ${sat.known}件が既知でした。` : '', `トークンの累計 ${count(r.tokens_used)}。`),
+      r.done ? h('p', { class: 'note', 'data-discovery-done': '' }, `洗い出しを止めました：${/** @type {any} */ (STOP_REASON)[r.stop_reason] || r.stop_reason}`) : null,
+      h('ul', { class: 'note items', 'data-issues': '' }, Object.entries(r.issues || {}).map(([k, v]) => h('li', {}, `${v.filled ? '済' : '未'} ${v.label}：`,
+        v.organizations?.length ? `${v.organizations.length}団体` : v.none_found ? `探したがなかった（${v.none_found}）` : 'まだない'))),
+      h('p', { class: 'note' }, r.limits),
+      h('ol', { class: 'orgs' }, orgs.map(orgRow)),
+      (r.dropped || []).length ? h('details', { class: 'inline' }, h('summary', {}, `除いた団体 ${r.dropped.length}件`), h('ul', { class: 'items' }, r.dropped.map((/** @type {any} */ x) => h('li', {}, `${x.name}（${x.host}）：${x.reason}`)))) : null);
+  };
+  const start = btn('', round);
+  const render_ = () => {
+    const r = d()?.result;
+    start.textContent = !r ? '洗い出す（0周目）' : r.done ? '最初から洗い出し直す' : `次の周を洗い出す（${r.round + 1}周目）`;
+    fill(out, result());
+  };
+  options(); showLabel(); render_(); loadUsage();
+  return card({ 'data-publishers-card': '' }, h('h2', {}, '分野の発行元を洗い出す ', h('span', { class: 'req' }, '任意')),
+    h('p', {}, '照合に使う文書が一覧にない分野について、その分野のガイドラインを出している団体（官公庁・業界団体・標準化団体・学会）を、AIエージェントがWeb検索で洗い出します。1周に数分かかり、費用がかかります。了承した団体は、その分野の文書を集めるときの検索先になります。照合そのものは変わりません。'),
+    usage, h('label', { for: 'discover-target', class: 'field-label' }, '分野'), pick, labelRow, h('div', { class: 'actions' }, start), out);
 }
 
 /** 確かめ方（動かせるかの判定）の説明。 */

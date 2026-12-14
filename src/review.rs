@@ -299,6 +299,24 @@ fn handle_request(
                     .and_then(|r| crate::agent::flow_profile(app.agent.as_ref(), &app.store, r));
                 return result_response(stream, result);
             }
+            ("POST", "/api/v1/agent/publishers/discover") => {
+                let result = parse_body::<crate::publishers::DiscoverRequest>(&request.body)
+                    .and_then(|r| crate::publishers::discover(app.agent.as_ref(), r));
+                return result_response(stream, result);
+            }
+            ("POST", "/api/v1/agent/publishers/approve") => {
+                let result = parse_body::<serde_json::Value>(&request.body)
+                    .and_then(|r| crate::publishers::approve(app.agent.as_ref(), r));
+                return result_response(stream, result);
+            }
+            ("POST", "/api/v1/agent/publishers/reject") => {
+                let result = parse_body::<serde_json::Value>(&request.body)
+                    .and_then(|r| crate::publishers::reject(app.agent.as_ref(), r));
+                return result_response(stream, result);
+            }
+            ("GET", "/api/v1/agent/usage") => {
+                return result_response(stream, crate::publishers::usage(app.agent.as_ref()));
+            }
             ("POST", "/api/v1/agent/investigate") => {
                 // 了承の前は範囲だけを返す。了承した後は、範囲の中で往復を回し、記録を事例のディレクトリに残す。
                 let result = parse_body::<crate::investigation::InvestigateRequest>(&request.body)

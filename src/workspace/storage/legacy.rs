@@ -24,33 +24,88 @@ fn sql(error: rusqlite::Error) -> io::Error {
     io::Error::other(format!("旧形式の事例（SQLite）を読めません: {error}"))
 }
 
-/// 旧 SQLite の全版を、1つの読み取りトランザクションで読む。`query_only` で書き込みを禁止する。
-pub(super) fn read_sqlite(path: &Path) -> io::Result<Vec<Workspace>> {
-    let connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(sql)?;
-    connection
-        .pragma_update(None, "query_only", true)
+/// 旧形式の事例。1版ずつ読み、全版をメモリーに持たない（大きな本文を共用する事例でも移せるように）。
+pub(super) enum Source {
+    /// 読み取りトランザクションを開いたままの SQLite。`query_only` で書き込みを禁止する。
+    Sqlite(Connection),
+    /// SQLite より前の形式。版の番号とファイル。
+    Json(BTreeMap<u64, std::path::PathBuf>),
+}
+impl Source {
+    pub(super) fn sqlite(path: &Path) -> io::Result<Self> {
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
         .map_err(sql)?;
-    let schema: i64 = connection
-        .pragma_query_value(None, "user_version", |r| r.get(0))
-        .map_err(sql)?;
-    if schema != 1 {
-        return Err(invalid("未対応の旧保存形式です"));
+        connection
+            .pragma_update(None, "query_only", true)
+            .map_err(sql)?;
+        let schema: i64 = connection
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .map_err(sql)?;
+        if schema != 1 {
+            return Err(invalid("未対応の旧保存形式です"));
+        }
+        connection.execute_batch("BEGIN DEFERRED").map_err(sql)?;
+        Ok(Self::Sqlite(connection))
     }
-    connection.execute_batch("BEGIN DEFERRED").map_err(sql)?;
-    let latest: Option<i64> = connection
-        .query_row("SELECT MAX(revision) FROM revisions", [], |r| r.get(0))
-        .map_err(sql)?;
-    let latest = latest.ok_or_else(|| invalid("旧形式の事例に保存済みの版がありません"))?;
-    let mut revisions = vec![];
-    for revision in 1..=latest {
-        revisions.push(read_sqlite_revision(&connection, revision)?);
+    fn json(directory: &Path) -> io::Result<Self> {
+        let mut paths = BTreeMap::new();
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.len() == 25
+                && name.ends_with(".json")
+                && name[..20].bytes().all(|b| b.is_ascii_digit())
+            {
+                paths.insert(
+                    name[..20].parse::<u64>().map_err(io::Error::other)?,
+                    entry.path(),
+                );
+            }
+        }
+        Ok(Self::Json(paths))
     }
-    connection.execute_batch("COMMIT").map_err(sql)?;
-    Ok(revisions)
+    /// 最新版の番号。版は1から欠けずに並ぶ必要がある（欠けていれば読むときに止める）。
+    pub(super) fn latest(&self) -> io::Result<u64> {
+        let latest = match self {
+            Self::Sqlite(connection) => {
+                let latest: Option<i64> = connection
+                    .query_row("SELECT MAX(revision) FROM revisions", [], |r| r.get(0))
+                    .map_err(sql)?;
+                latest
+                    .map(|n| u64::try_from(n).map_err(io::Error::other))
+                    .transpose()?
+            }
+            Self::Json(paths) => paths.keys().next_back().copied(),
+        };
+        latest
+            .filter(|n| *n > 0)
+            .ok_or_else(|| invalid("旧形式の事例に保存済みの版がありません"))
+    }
+    pub(super) fn read(&self, revision: u64) -> io::Result<Workspace> {
+        match self {
+            Self::Sqlite(connection) => read_sqlite_revision(
+                connection,
+                i64::try_from(revision).map_err(io::Error::other)?,
+            ),
+            Self::Json(paths) => {
+                let path = paths
+                    .get(&revision)
+                    .ok_or_else(|| invalid("旧形式の事例の版が欠けています"))?;
+                if fs::metadata(path)?.len() > 4 * 1024 * 1024 {
+                    return Err(invalid("旧事例が4MiBを超えています"));
+                }
+                let workspace: Workspace = crate::recording::read_json(path)?;
+                if workspace.revision != revision {
+                    return Err(invalid("事例の版とファイル名が一致しません"));
+                }
+                Ok(workspace)
+            }
+        }
+    }
 }
 
 fn read_sqlite_revision(connection: &Connection, number: i64) -> io::Result<Workspace> {
@@ -137,51 +192,23 @@ fn read_sqlite_revision(connection: &Connection, number: i64) -> io::Result<Work
     Ok(workspace)
 }
 
-/// SQLite より前の形式（版ごとの JSON ファイル）を読む。
-fn read_json(directory: &Path) -> io::Result<Vec<Workspace>> {
-    let mut paths = BTreeMap::new();
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if name.len() == 25
-            && name.ends_with(".json")
-            && name[..20].bytes().all(|b| b.is_ascii_digit())
-        {
-            paths.insert(
-                name[..20].parse::<u64>().map_err(io::Error::other)?,
-                entry.path(),
-            );
-        }
-    }
-    let mut revisions = vec![];
-    for (revision, path) in paths {
-        if fs::metadata(&path)?.len() > 4 * 1024 * 1024 {
-            return Err(invalid("旧事例が4MiBを超えています"));
-        }
-        let workspace: Workspace = crate::recording::read_json(&path)?;
-        if workspace.revision != revision {
-            return Err(invalid("事例の版とファイル名が一致しません"));
-        }
-        revisions.push(workspace);
-    }
-    if revisions.is_empty() {
-        return Err(invalid("旧形式の事例に保存済みの版がありません"));
-    }
-    Ok(revisions)
-}
-
 fn same(a: &Workspace, b: &Workspace) -> io::Result<bool> {
     Ok(serde_json::to_value(a).map_err(io::Error::other)?
         == serde_json::to_value(b).map_err(io::Error::other)?)
 }
 
-/// 旧形式の事例を読む。SQLite があればそれを正とする（旧 JSON は SQLite へ取り込み済みの控え）。
-fn read_legacy(directory: &Path) -> io::Result<(&'static str, Vec<Workspace>)> {
-    if directory.join(SQLITE_FILE).exists() {
-        Ok(("sqlite", read_sqlite(&directory.join(SQLITE_FILE))?))
+/// 旧形式の事例を開く。SQLite があればそれを正とする（旧 JSON は SQLite へ取り込み済みの控え）。
+/// 移行の再開（`case.json` がある）では、改名済みの SQLite も移行元として扱う。
+/// SQLite を改名した後、`revisions/` の改名の前に止まった場合に、残った旧 JSON を正としないため。
+fn open_legacy(directory: &Path, resuming: bool) -> io::Result<(&'static str, Source)> {
+    let sqlite = directory.join(SQLITE_FILE);
+    let set_aside = directory.join(format!("{SQLITE_FILE}.migrated"));
+    if sqlite.exists() {
+        Ok(("sqlite", Source::sqlite(&sqlite)?))
+    } else if resuming && set_aside.exists() {
+        Ok(("sqlite", Source::sqlite(&set_aside)?))
     } else {
-        Ok(("json", read_json(&directory.join(JSON_REVISIONS))?))
+        Ok(("json", Source::json(&directory.join(JSON_REVISIONS))?))
     }
 }
 
@@ -247,11 +274,11 @@ pub fn migrate(directory: &Path) -> io::Result<Migration> {
         });
     }
     check_targets_free(directory)?;
-    let (source, legacy) = read_legacy(directory)?;
-    let count = legacy.len() as u64;
+    let (source_kind, source) = open_legacy(directory, existing.is_some())?;
+    let count = source.latest()?;
     let mut client = connect()?;
     if let Some(case) = existing {
-        // case.json を置いた後、元のファイルを改名する前に止まった場合。
+        // case.json を置いた後、元のファイルの改名を終える前に止まった場合。
         client
             .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .map_err(pg)?;
@@ -260,10 +287,10 @@ pub fn migrate(directory: &Path) -> io::Result<Migration> {
                 "case.json が指す事例と旧形式の記録の版の数が違います。どちらが正しいか確認してください",
             ));
         }
-        for workspace in &legacy {
+        for revision in 1..=count {
             if !same(
-                &read_revision(&mut client, &case, workspace.revision)?,
-                workspace,
+                &read_revision(&mut client, &case, revision)?,
+                &source.read(revision)?,
             )? {
                 return Err(invalid(
                     "case.json が指す事例と旧形式の記録の内容が違います。どちらが正しいか確認してください",
@@ -271,11 +298,12 @@ pub fn migrate(directory: &Path) -> io::Result<Migration> {
             }
         }
         client.batch_execute("COMMIT").map_err(pg)?;
+        drop(source);
         let migrated_to = set_aside(directory)?;
         return Ok(Migration {
             case_id: case,
             revisions: count,
-            source,
+            source: source_kind,
             migrated_to,
             already_migrated: false,
         });
@@ -288,33 +316,34 @@ pub fn migrate(directory: &Path) -> io::Result<Migration> {
         created: false,
         finished: false,
     };
-    for workspace in &legacy {
-        writer.append(workspace)?;
+    // 1版ずつ書いて、同じトランザクションの中で読み直して比べる。全版をメモリーに持たない。
+    for revision in 1..=count {
+        let workspace = source.read(revision)?;
+        writer.append(&workspace)?;
+        let case = writer.case.clone().unwrap_or_default();
+        if !same(
+            &read_revision(&mut writer.client, &case, revision)?,
+            &workspace,
+        )? {
+            return Err(invalid(format!(
+                "版{revision}を移した結果が元と一致しません。移行を取り消しました"
+            )));
+        }
     }
     let case = writer
         .case
         .clone()
         .ok_or_else(|| invalid("旧形式の事例に保存済みの版がありません"))?;
-    for workspace in &legacy {
-        if !same(
-            &read_revision(&mut writer.client, &case, workspace.revision)?,
-            workspace,
-        )? {
-            return Err(invalid(format!(
-                "版{}を移した結果が元と一致しません。移行を取り消しました",
-                workspace.revision
-            )));
-        }
-    }
-    // 確定 → case.json → 元のファイルの改名の順。改名の前に止まると、次の実行が上の分岐で完了させる。
+    // 確定 → case.json → 元のファイルの改名の順。改名を終える前に止まると、次の実行が上の分岐で完了させる。
     writer.client.batch_execute("COMMIT").map_err(pg)?;
     writer.finished = true;
+    drop(source);
     write_case_file(directory, &case)?;
     let migrated_to = set_aside(directory)?;
     Ok(Migration {
         case_id: case,
         revisions: count,
-        source,
+        source: source_kind,
         migrated_to,
         already_migrated: false,
     })

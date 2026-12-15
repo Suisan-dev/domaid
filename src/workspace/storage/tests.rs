@@ -338,8 +338,8 @@ fn legacy_sqlite_cases_are_migrated_with_every_revision_intact() {
     assert_eq!(again.revisions, 31);
     assert_eq!(cases_with_workspace_id(&id), 1);
     // 移行済みの控えは元の SQLite のまま読める。
-    let kept = legacy::read_sqlite(&case.0.join("workspace.sqlite3.migrated")).unwrap();
-    assert_eq!(kept.len(), 30);
+    let kept = legacy::Source::sqlite(&case.0.join("workspace.sqlite3.migrated")).unwrap();
+    assert_eq!(kept.latest().unwrap(), 30);
 }
 
 #[test]
@@ -440,4 +440,39 @@ fn readers_observe_one_committed_revision_during_updates() {
             });
         }
     });
+}
+
+#[test]
+fn a_migration_interrupted_between_renaming_the_sqlite_and_the_older_json_is_completed() {
+    // 旧 JSON から SQLite へ取り込んだ事例には、取り込み前の revisions/ が控えとして残る。
+    let case = Case::new("partial-rename");
+    let id = unique_id("partial-rename");
+    let legacy = legacy_revisions(&id, 6);
+    write_sqlite_fixture(&case.0, &legacy);
+    fs::create_dir_all(case.0.join(JSON_REVISIONS)).unwrap();
+    for workspace in &legacy[..2] {
+        crate::recording::write_json_new(
+            &case
+                .0
+                .join(JSON_REVISIONS)
+                .join(format!("{:020}.json", workspace.revision)),
+            workspace,
+        )
+        .unwrap();
+    }
+    let migration = workspace::migrate(&case.0).unwrap();
+    assert_eq!((migration.source, migration.revisions), ("sqlite", 6));
+    assert_eq!(migration.migrated_to.len(), 2);
+    // SQLite を改名した後、revisions/ の改名の前に止まった状態を作る。
+    fs::rename(
+        case.0.join("revisions.migrated"),
+        case.0.join(JSON_REVISIONS),
+    )
+    .unwrap();
+    assert!(workspace::load(&case.0).is_err());
+    let resumed = workspace::migrate(&case.0).unwrap();
+    assert_eq!((resumed.source, resumed.revisions), ("sqlite", 6));
+    assert_eq!(resumed.migrated_to, vec!["revisions.migrated".to_string()]);
+    assert_eq!(workspace::load(&case.0).unwrap().revision, 6);
+    assert_eq!(cases_with_workspace_id(&id), 1);
 }

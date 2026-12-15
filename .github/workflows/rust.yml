@@ -37,6 +37,22 @@ jobs:
       - run: cargo fmt --check
   rust:
     runs-on: ubuntu-latest
+    # 事例の保存先（PostgreSQL）。試験ごとに別の事例の行を作るので、消えてよい1つのデータベースを共用する。
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: domaid_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DOMAID_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/domaid_test
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -79,6 +95,22 @@ jobs:
     if: github.event_name != 'push'
     needs: rust
     runs-on: ubuntu-latest
+    # 事例の保存先（PostgreSQL）。試験ごとに別の事例の行を作るので、消えてよい1つのデータベースを共用する。
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: domaid_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DOMAID_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/domaid_test
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -259,15 +259,13 @@ pub fn validate(backup: &Backup) -> io::Result<()> {
     Ok(())
 }
 pub fn snapshot(directory: &Path) -> io::Result<Backup> {
-    let latest = workspace::load(directory)?;
-    if latest.revision > 1000 {
-        return Err(invalid("1000版を超える事例は分割して保存してください"));
-    }
     let mut revisions = vec![];
     let mut bytes = 0;
-    // 最新版より後の並行更新は含めず、開始時に読んだ固定版までを保存する。
-    for version in 1..=latest.revision {
-        let workspace = workspace::load_revision(directory, version)?;
+    // 開始時のスナップショットから読み、読んでいる間の並行更新は含めない。
+    workspace::each_revision(directory, |latest, workspace| {
+        if latest > 1000 {
+            return Err(invalid("1000版を超える事例は分割して保存してください"));
+        }
         bytes += serde_json::to_vec(&workspace)
             .map_err(io::Error::other)?
             .len() as u64;
@@ -275,10 +273,15 @@ pub fn snapshot(directory: &Path) -> io::Result<Backup> {
             return Err(invalid("バックアップが32MiBを超えています"));
         }
         revisions.push(workspace);
-    }
+        Ok(())
+    })?;
+    let case_id = revisions
+        .last()
+        .map(|w: &Workspace| w.id.clone())
+        .ok_or_else(|| invalid("事例の保存済みの版がありません"))?;
     let result = Backup {
         schema_version: 1,
-        case_id: latest.id,
+        case_id,
         revisions,
     };
     validate(&result)?;
@@ -294,6 +297,7 @@ pub fn read(path: &Path) -> io::Result<Backup> {
 }
 pub fn restore(directory: &Path, backup: &Backup) -> io::Result<workspace::WorkspaceView> {
     validate(backup)?;
+    workspace::check_storage()?;
     if let Some(parent) = directory.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }

@@ -1,5 +1,12 @@
 # 今回の実装で選んだこと
 
+## 2026年12月18日 組織 Suisan-dev への移転
+
+2026-12-18、本人が domaid と domaid-ai を、個人のアカウント `Suisan-neki` から組織 `Suisan-dev` へ GitHub の画面で移した。コード読取はリダイレクトを追わない（`max_redirects(0)`）ので、旧い場所を指したままの見本の構成図と tools は HTTP 301 で読取に失敗する。
+
+- 現行の文書のリンク、clone の手順、見本の構成図（`examples/**/architecture.json`）、`tools/backend-demo.mjs` と `tools/monai-workflow-smoke.mjs` が読むリポジトリ名を `Suisan-dev/domaid` に、AIエージェントへのリンクを `Suisan-dev/domaid-ai` にそろえた。改名前の `Suisan-neki/mugiurushi` を指していた現行の文書のリンクも、同じ番号の `Suisan-dev/domaid` に直した。
+- 過去の検証記録（`docs/validation-*.md`、`docs/demo-2026-10-25.md`、`docs/sprint-2026-10-07.md`）と、この文書の過去の項目は書き換えない。ブラウザーでは GitHub の転送で新しい場所に着く。
+
 ## 2026年12月10日 domaid への改名
 
 本人が決めた新しい名前 domaid（domain + aid、ドメイン知識を持つ人を支援する）に、Cargoパッケージとバイナリ、試験からの呼出先、tools の既定の実行ファイルのパス、CI、npm のパッケージ名、画面と現行の文書の名前をそろえる。日本語名「麦漆」は使わない（本人の判断、2026-12-10）。

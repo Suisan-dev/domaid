@@ -24,6 +24,23 @@ README.mdと対象機能の仕様・テストを読み、ブランチ、未コ�
 
 テストには架空のデータを用いる。修正した境界の不正入力と正常な操作の両方を確認する。Rustの変更ではcargo fmt --check、cargo check --locked、cargo test --locked、cargo clippy --locked --all-targets -- -D warningsを実行する。画面（`ui/`）の変更ではnpm run typecheck、npm run lintと、変更した画面の試験を実行する。PRで必須の確認の一覧は`.github/workflows/rust.yml`を正とし、手元での実行手順は[開発・実行の手引き](docs/development-guide.md)の「確認」に書く。外部サービスやDockerを使う試験は、決定的なテストと分ける。
 
+## 正の文書と作業の単位
+
+2026-12-18 から、「設計書を正とし、決まった手順で実装する」型を使う（本人の判断、2026-12-18：段階2を選び、コミットの型も入れる）。
+
+- 文書の層と正の決め方は [docs/README.md](docs/README.md)。要件 → 基本設計（一覧・決定待ち）→ 詳細設計 → テスト設計の順に導き、食い違ったら上流を正とする。実装から逆算して設計書を書き換えない。
+- 設計書に定めがない扱いは自分で決めない。「決めること」「おすすめ」「理由」を一覧にして止まる。作り手が決めてよいものは本文に【設計判断】として今の結論だけを書き、本人の判断が要るものは [docs/基本設計/決定待ち一覧.md](docs/基本設計/決定待ち一覧.md) に【本人確認】を付けて載せる。
+- 一覧の1行（[API一覧](docs/基本設計/API一覧.md)、[CLI のコマンドと画面の一覧](docs/基本設計/機能一覧.md)）＝1単位＝ブランチ1本＝PR1本。大きさ・名前・完了の条件は [docs/作業単位.md](docs/作業単位.md)。単位は `/unit start No.xx` で始め、`/test-design` → `/api-implement` → `/unit done No.xx` で終える（`.claude/skills/README.md`）。
+- 1単位に2つの目的を入れない。作業中に気づいた別の単位のことは、直さずに `docs/作業単位.md` の「単位をまたいで気づいたこと」の書き場所に1行書く。
+- 一覧に無い作業（依存の更新、CI、文書だけの変更など）は、この型の単位にせず、これまでどおり1つの目的の PR にする。
+- 新しい単位は、見本（[docs/見本の作り方.md](docs/見本の作り方.md) の一覧）を読んで形をそろえる。見本がまだない領域では、今回作るものが見本になる。
+- `.env`、`data/**/ai.json`（AI の接続先と API キー）、鍵などの認証情報は読まない（Claude Code では `.claude/settings.json` で読めないようにしてある）。`cases/`・`runs/`・`data/` の中の実際の事例や記録を、見本やテストデータに写さない。
+- テストには `docs/テスト設計/` の ID を、テストの直前の行に `// spec: 012-B03` の形で付ける。照合は `python3 scripts/check_spec_ids.py`（CI の `spec-ids.yml`）。
+
+## コミットメッセージ
+
+2026-12-18 から、件名を `<型>(<領域>): <日本語の件名>` にする（`commitlint.config.mjs`。領域は省略してよい）。型は `feat`・`fix`・`docs`・`test`・`refactor`・`chore`・`ci`・`build`・`perf`・`style`・`revert`。単位の中では工程ごとに `docs`（テスト設計・設計書）→ `test`（落ちるテスト）→ `feat`（実装）と分ける。それより前の型の無いコミットは書き換えない。手元では `npm install` のあと `npx lefthook install` でコミット時に検査し、PR では CI の `commit-messages.yml` が検査する。秘密情報は CI の `gitleaks.yml`（手元では gitleaks が入っていればフック）で検査する。
+
 ## 複数のエージェントでの分担（/swarm）
 
 複数のエージェントで分担して実装するときは、`/swarm` の手順（`.claude/skills/swarm/SKILL.md`）に従う。タスクには書いてよいパスを重ならないように割り当て、統合の前に `node tools/swarm/swarm.mjs verify` で、担当の外の変更、宣言のない新しいモジュール間の依存、実行ごとに結果の違う試験がないことを確かめる。統合は別のブランチで行い、main へ直接マージしない。詳しくは [docs/swarm.md](docs/swarm.md)。

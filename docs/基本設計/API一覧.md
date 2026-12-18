@@ -7,6 +7,7 @@
 | 日付 | 概要 |
 | :--- | :--- |
 | 2026-12-18 | 新規作成。[backend-api.md](../backend-api.md) の「APIの契約」の表の20件に、表の順で番号を振った |
+| 2026-12-18 | 契約の表に無かった経路のうち、残す15の経路を表に足し（`/api/v1/ai` は GET と POST を分けて16行）、No.021〜036 を振った（[決定待ち一覧](決定待ち一覧.md) の D-001） |
 
 ## 一覧
 
@@ -34,23 +35,29 @@
 | 018 | agent/plan | POST | `/api/v1/agent/plan` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
 | 019 | flow | GET/POST | `/api/v1/flow` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
 | 020 | link-changes | POST | `/api/v1/link-changes` | 操作トークン | — | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 021 | architecture | GET | `/api/v1/architecture` | 操作トークン | — | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 022 | profiles | GET | `/api/v1/profiles` | 操作トークン | — | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 023 | report | GET | `/api/v1/report` | 操作トークン | — | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 024 | report-html | GET/POST | `/api/v1/report-html` | 操作トークン | — | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 025 | browser-screenshot/{evidence_id}/{step_id} | GET | `/api/v1/browser-screenshot/{evidence_id}/{step_id}` | 操作トークン | — | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 026 | jobs/{id} | GET/DELETE | `/api/v1/jobs/{id}` | 操作トークン | — | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 027 | ai | GET | `/api/v1/ai` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 028 | ai | POST | `/api/v1/ai` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 029 | branches | POST | `/api/v1/branches` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 030 | runnable | POST | `/api/v1/runnable` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 031 | prepare | POST | `/api/v1/prepare` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 032 | browser-recipes | GET | `/api/v1/browser-recipes` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 033 | system-diagram | POST | `/api/v1/system-diagram` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 034 | system-diagram/question | POST | `/api/v1/system-diagram/question` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 035 | system-diagram/dialogue/read | POST | `/api/v1/system-diagram/dialogue/read` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 036 | system-diagram/dialogue | POST | `/api/v1/system-diagram/dialogue` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
 
 状態：未着手 → スタブ（形だけ作った）→ 実装中 → 実装済み
 
 2026-12-18 時点で「実装済み」の API は、この型を入れる前に作ったもので、テスト設計はまだない。手を入れる単位で、先にテスト設計を作る。
 
-## 契約の表に無い経路
+## 廃止した経路
 
-コード（`src/`）には、[backend-api.md](../backend-api.md) の「APIの契約」の表に無い `/api/v1/` の経路が次のとおりある（2026-12-18、`grep` で文字列を拾って文書と突き合わせただけで、実際に受け付けるかは未確認）。番号を振る前に、契約の表に足すか、廃止するかを決める（[決定待ち一覧.md](決定待ち一覧.md) の D-001）。
-
-| パス | 書いてある文書 |
+| パス | 扱い |
 | :--- | :--- |
-| `/api/v1/architecture` | [backend-api.md](../backend-api.md) の本文（表の外）、[architecture.md](../architecture.md) |
-| `/api/v1/browser-screenshot/` | [backend-api.md](../backend-api.md) の本文、[browser-trials.md](../browser-trials.md) |
-| `/api/v1/jobs/` | [backend-api.md](../backend-api.md) の本文 |
-| `/api/v1/profiles` | [backend-api.md](../backend-api.md) の本文 |
-| `/api/v1/report`、`/api/v1/report-html` | [backend-api.md](../backend-api.md) の本文 |
-| `/api/v1/repository` | [backend-api.md](../backend-api.md)：廃止して HTTP 410 を返す |
-| `/api/v1/browser-recipes` | [dialogue-browser-handoff.md](../dialogue-browser-handoff.md) |
-| `/api/v1/system-diagram`、`/api/v1/system-diagram/dialogue`、`/api/v1/system-diagram/dialogue/read`、`/api/v1/system-diagram/question` | [diagram-dialogue.md](../diagram-dialogue.md)、[repository-architecture.md](../repository-architecture.md) |
-| `/api/v1/ai`、`/api/v1/branches`、`/api/v1/prepare`、`/api/v1/runnable` | [repository-architecture.md](../repository-architecture.md) |
+| POST `/api/v1/repository` | 廃止。HTTP 410 を返す（[backend-api.md](../backend-api.md) の「起動と接続」）。番号は振らない |

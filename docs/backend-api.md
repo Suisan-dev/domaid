@@ -46,6 +46,22 @@ APIを呼ぶクライアントは`X-Review-Token`を指定する。POSTは`Conte
 | POST `/api/v1/agent/plan` | `{repository, commit, files[], summary?, answers?, findings[{id,requirement,how,source?}], confirm?, screen_evidence?, evidence[{path,start,end,commit?}]?}` | 画面版のみ。試験の案（`tests[{id,name,kind,finding_ids,steps,pass,observation,observation_label}]`）。渡していない候補・二つの試験に入った候補・判定に使えない観測の種類・手順か合格の条件のない試験を含む案は受け取らない。案は人が了承するまで実行されない。`source: "concern"` の候補は、コードをたどって出た懸念で、懸念が起きていないことを確かめる試験にする（省略はガイドラインの候補で、AIエージェントへ送る形は従来どおり）。`evidence` は懸念の候補の根拠の行で、行の前後10行を行番号つきで切り出し、照合で読んだファイルの抜粋とは別に送る（範囲は60件まで、1つ400行まで、合計10万文字まで、同じ範囲は一度だけ）。`files` が空でも `evidence` があれば受け付ける。`evidence.commit` を書くと、そのコミットの行を読み、参照に `@コミット` を付ける（前のコミットから引き継いだ懸念） |
 | GET/POST `/api/v1/flow` | POST は `{repository, commit, record}` | 画面版のみ。新しい流れの途中の記録（照合の結果・ヒアリング・試験の案・了承した試験・結果の控え）を事例のディレクトリの `flow.json` に保存する。判定と観測の状態は事例の記録が正で、ここには画面の流れを続けるための控えだけを置く。2MiBまで |
 | POST `/api/v1/link-changes` | `{check_id, recipe}` | 読み取り専用。確認項目に保存した対応づけごとに、これから実行する試験設定と指紋が一致するか（`unchanged`・`changed`・`not_in_trial`）と、対応づけた時点から変わった設定の値（区分・場所・前・後）を返す。比較できないことは`uncomparable`に示す。コンテナの環境変数の値は記録・比較しない |
+| GET `/api/v1/architecture` | 操作トークン | 事例の版、保存した構成モデルと対応づけ。返す項目は下の「図の配置との照合」を参照 |
+| GET `/api/v1/profiles` | 操作トークン | 確認候補のテンプレートとカタログ版。業務要件や判定結果ではない |
+| GET `/api/v1/report` | 操作トークン | 事例から組み立てた確認資料（JSON） |
+| GET/POST `/api/v1/report-html` | POST は `{expected_revision}` | 確認資料の単独HTML。POST は版が違えば409 |
+| GET `/api/v1/browser-screenshot/{evidence_id}/{step_id}` | 操作トークン | ブラウザ試行の画面写真（`image/png`）。対応するものが無ければ404 |
+| GET/DELETE `/api/v1/jobs/{id}` | 操作トークン | `Prefer: respond-async` で受け付けた処理の状態と結果。DELETE は待機中の処理を取り消す |
+| GET `/api/v1/ai` | 操作トークン | 画面版のみ。AI説明の設定の状態 |
+| POST `/api/v1/ai` | `{repository, commit, question, path?, line?}` | 画面版のみ。読取記録のコードについてのAIの説明 |
+| POST `/api/v1/branches` | `{url}` | 画面版のみ。読み取り専用。リポジトリのブランチの一覧。対象のコードは読まない |
+| POST `/api/v1/runnable` | `{repository, commit}` | 画面版のみ。読み取り専用。読み取ったコードから、依存の少ないアプリとして動かせるかを判定する。対象は起動しない |
+| POST `/api/v1/prepare` | `{repository, commit}` | 画面版のみ。実行の設定が要る。固定コミットの取得だけを行い、対象のコード・インストールスクリプトは起動しない |
+| GET `/api/v1/browser-recipes` | 操作トークン | 画面版のみ。運営者が指定したディレクトリにあるブラウザ試行の手順の一覧。未指定なら空 |
+| POST `/api/v1/system-diagram` | `{repository, commit, refresh?, revision?}` | 画面版のみ。システム構成図の生成（AIを使う） |
+| POST `/api/v1/system-diagram/question` | `{repository, commit, revision, object_id?, question}` | 画面版のみ。構成図についての質問への回答（AIを使う） |
+| POST `/api/v1/system-diagram/dialogue/read` | `{repository, commit, revision, object_id?}` | 画面版のみ。図の固定版に対応する対話の記録を読む |
+| POST `/api/v1/system-diagram/dialogue` | `{binding, expected_turn, audience, question}` | 画面版のみ。図についての対話を1往復進める（AI または Dify）。結果は AI の下書きとして保存する |
 
 POST入力は1MiBまで。更新は`expected_revision`を照合し、別の更新があればHTTP 409を返す。不正な形式や対応しない操作は400、トークン・Origin・権限の不一致は403、未定義のパス、未保存の読取記録・構成図は404。HTTP受付にはaxumを使い、長い読取・AI処理は4件まで同時に処理する。超過時は503。失敗した更新を成功した事例版として保存しない。
 

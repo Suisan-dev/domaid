@@ -2,7 +2,7 @@
 //! 事例ディレクトリの `case.json` が PostgreSQL の事例を指す。試行の出力などのファイルはディレクトリに残す。
 //! 旧形式（`workspace.sqlite3`・`revisions/*.json`）は `legacy` が移行のために読むだけで、書き込まない。
 use super::{MAX_WORKSPACE, Workspace, invalid, validate};
-use postgres::{Client, NoTls, error::SqlState};
+use postgres::{Client, error::SqlState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -14,8 +14,10 @@ use std::{
 };
 
 mod legacy;
+mod tls;
 pub use legacy::Migration;
 pub(super) use legacy::migrate;
+pub use tls::DATABASE_CA_FILE;
 
 /// 接続先の環境変数。domaid-ai の `DOMAID_AI_DATABASE_URL` と同じ形の URL を受け取る。
 pub const DATABASE_URL: &str = "DOMAID_DATABASE_URL";
@@ -92,9 +94,15 @@ fn pg(error: postgres::Error) -> io::Error {
             );
         }
     }
-    // 接続文字列は含めない（postgres::Error の表示に URL は出ない）。
+    // 原因の連鎖（TLS の検証の失敗、サーバーが拒否した理由など）も示す。接続文字列は含まれない。
+    let mut message = error.to_string();
+    let mut source = std::error::Error::source(&error);
+    while let Some(cause) = source {
+        message.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
     io::Error::other(format!(
-        "事例の保存先（PostgreSQL）でエラーが起きました: {error}"
+        "事例の保存先（PostgreSQL）でエラーが起きました: {message}"
     ))
 }
 
@@ -111,7 +119,7 @@ fn database_url() -> io::Result<String> {
 
 fn connect() -> io::Result<Client> {
     let url = database_url()?;
-    let mut client = Client::connect(&url, NoTls).map_err(pg)?;
+    let mut client = Client::connect(&url, tls::connector()?).map_err(pg)?;
     // SQLite の busy_timeout（5秒）と同じ待ち時間で、他の更新を待つのをやめる。
     client
         .batch_execute("SET lock_timeout = '5s'; SET statement_timeout = '60s'")

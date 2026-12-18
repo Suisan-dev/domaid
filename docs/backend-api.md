@@ -251,4 +251,6 @@ GET /api/v1/architectureのlayoutsに、保存した構成モデルのmodel_id�
 
 旧形式（`workspace.sqlite3`、さらに古い`revisions/*.json`）の事例は、開くと`domaid case migrate CASE_DIR`を案内して止まる。移行コマンドは旧形式を読むだけで書き込まず、全版を1つのトランザクションでPostgreSQLへ書き、確定前に全版を読み直して元と一致することを確かめる。一致しなければ何も確定しない。確定後に`case.json`を置き、元のファイルを`workspace.sqlite3.migrated`（または`revisions.migrated`）へ改名して残す。2回目以降は何もしない。`case.json`を置いた後、改名の前に止まった場合は、次の実行が全版の一致を確かめてから改名を終える。移行前の版のdomaidへ戻す場合は、`.migrated`を元の名前に戻し、`case.json`を消す（移行後に足した版は戻らない）。
 
+PostgreSQLへの接続を暗号化するかは、URLの`sslmode`で決める。`disable`は暗号化しない。`prefer`（省略時）はサーバーがTLSに対応していれば使い、対応していなければ暗号化せずにつなぐ。`require`はTLSでつなげなければ止まる。【設計判断】TLSを使うときは、`sslmode`によらずサーバーの証明書と名前を必ず検証する（libpqの`require`は検証しないが、検証しないTLSは成りすましを防げないため、`verify-full`と同じ扱いにする）。検証に使う認証局は、`DOMAID_DATABASE_CA_FILE`にPEMのファイルを指定すればそのファイルの証明書だけ、指定しなければOSの信頼する認証局（`rustls-platform-verifier`。GitHubの読み取りと同じ）を使う。TLSは`rustls`（暗号の実装は`ring`）で行い、SCRAMのチャネルバインディング（`channel_binding=require`）にも対応する。接続に失敗したときは、原因の連鎖（証明書の検証の失敗、サーバーが拒否した理由など）をエラーに含める。接続文字列は含めない。
+
 全版JSONバックアップと復元の形式は維持する。通常保存の上限は64MiB、互換バックアップは1000版・32MiBの上限がある。

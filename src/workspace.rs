@@ -681,7 +681,7 @@ pub(crate) fn each_revision(
 ) -> io::Result<()> {
     storage::each_revision(directory, visit)
 }
-pub use storage::{DATABASE_URL, Migration};
+pub use storage::{DATABASE_CA_FILE, DATABASE_URL, Migration};
 /// 旧形式（SQLite・JSON）の事例を PostgreSQL へ移す。移行済みなら何もしない。
 /// 保存先（PostgreSQL）へ接続できることを確かめる。
 pub(crate) fn check_storage() -> io::Result<()> {

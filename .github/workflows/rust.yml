@@ -53,6 +53,10 @@ jobs:
           --health-retries 10
     env:
       DOMAID_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/domaid_test
+      # 試験の実行ファイルが多く、完全なデバッグ情報と増分ビルドの中間物で runner のディスクが尽きる
+      # （2026-12-18、リンカが Bus error で落ちた）。行番号だけ残し、増分ビルドを切る。
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: '0'
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -71,6 +75,9 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo build --locked
+      - name: Connect to PostgreSQL over TLS
+        # TLS を必須にした PostgreSQL を Docker で起動し、証明書の検証とチャネルバインディングを確かめる。
+        run: bash .github/scripts/postgres-tls.sh target/debug/domaid
       - name: Build without the medical examples
         # 本体は医療の見本に依存させない（2026-12-10）。見本を外しても組み立てられることを確かめる。
         run: |
@@ -111,6 +118,10 @@ jobs:
           --health-retries 10
     env:
       DOMAID_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/domaid_test
+      # 試験の実行ファイルが多く、完全なデバッグ情報と増分ビルドの中間物で runner のディスクが尽きる
+      # （2026-12-18、リンカが Bus error で落ちた）。行番号だけ残し、増分ビルドを切る。
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: '0'
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

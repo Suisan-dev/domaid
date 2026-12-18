@@ -53,6 +53,10 @@ jobs:
           --health-retries 10
     env:
       DOMAID_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/domaid_test
+      # 試験の実行ファイルが多く、完全なデバッグ情報と増分ビルドの中間物で runner のディスクが尽きる
+      # （2026-12-18、リンカが Bus error で落ちた）。行番号だけ残し、増分ビルドを切る。
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: '0'
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -114,6 +118,10 @@ jobs:
           --health-retries 10
     env:
       DOMAID_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/domaid_test
+      # 試験の実行ファイルが多く、完全なデバッグ情報と増分ビルドの中間物で runner のディスクが尽きる
+      # （2026-12-18、リンカが Bus error で落ちた）。行番号だけ残し、増分ビルドを切る。
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: '0'
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

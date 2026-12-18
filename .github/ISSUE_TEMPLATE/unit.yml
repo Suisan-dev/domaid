@@ -1,0 +1,50 @@
+name: 作業単位
+description: docs/基本設計 の一覧（API一覧・機能一覧）の1行を1単位として進める
+title: "No.000 名前"
+labels: ["unit"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        1単位＝一覧の1行＝Issue 1枚＝ブランチ1本＝PR1本（docs/作業単位.md）。
+        タイトルは「No.<3桁> <一覧の名前>」にする。一覧に行が無ければ、先に一覧へ足す。
+  - type: input
+    id: no
+    attributes:
+      label: 一覧の番号
+      description: API は No.001〜499、CLI のコマンドと画面は No.501〜999
+      placeholder: No.037
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 種類
+      options:
+        - API
+        - CLI のコマンド
+        - 画面
+    validations:
+      required: true
+  - type: textarea
+    id: purpose
+    attributes:
+      label: 目的（1つだけ）
+      description: この単位で何ができるようになるか。要件の出典（docs/requirements.md・本人の発言と日付など）へのリンクも書く
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: 根拠の設計書
+      description: 詳細設計・backend-api.md の契約の表など。無ければ「これから書く」と書く
+  - type: textarea
+    id: done
+    attributes:
+      label: 完了の条件
+      value: |
+        - [ ] テスト設計（docs/テスト設計/）があり、python3 scripts/check_spec_ids.py が通る
+        - [ ] AGENTS.md の「記録と検証」の確認が通る
+        - [ ] 決めたことを設計書に【設計判断】で書き戻した、または決定待ち一覧に載せた
+        - [ ] 一覧の行の状態が「実装済み」
+        - [ ] /unit done の確認が済んだ

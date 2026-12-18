@@ -46,7 +46,7 @@ APIを呼ぶクライアントは`X-Review-Token`を指定する。POSTは`Conte
 | POST `/api/v1/agent/plan` | `{repository, commit, files[], summary?, answers?, findings[{id,requirement,how,source?}], confirm?, screen_evidence?, evidence[{path,start,end,commit?}]?}` | 画面版のみ。試験の案（`tests[{id,name,kind,finding_ids,steps,pass,observation,observation_label}]`）。渡していない候補・二つの試験に入った候補・判定に使えない観測の種類・手順か合格の条件のない試験を含む案は受け取らない。案は人が了承するまで実行されない。`source: "concern"` の候補は、コードをたどって出た懸念で、懸念が起きていないことを確かめる試験にする（省略はガイドラインの候補で、AIエージェントへ送る形は従来どおり）。`evidence` は懸念の候補の根拠の行で、行の前後10行を行番号つきで切り出し、照合で読んだファイルの抜粋とは別に送る（範囲は60件まで、1つ400行まで、合計10万文字まで、同じ範囲は一度だけ）。`files` が空でも `evidence` があれば受け付ける。`evidence.commit` を書くと、そのコミットの行を読み、参照に `@コミット` を付ける（前のコミットから引き継いだ懸念） |
 | GET/POST `/api/v1/flow` | POST は `{repository, commit, record}` | 画面版のみ。新しい流れの途中の記録（照合の結果・ヒアリング・試験の案・了承した試験・結果の控え）を事例のディレクトリの `flow.json` に保存する。判定と観測の状態は事例の記録が正で、ここには画面の流れを続けるための控えだけを置く。2MiBまで |
 | POST `/api/v1/link-changes` | `{check_id, recipe}` | 読み取り専用。確認項目に保存した対応づけごとに、これから実行する試験設定と指紋が一致するか（`unchanged`・`changed`・`not_in_trial`）と、対応づけた時点から変わった設定の値（区分・場所・前・後）を返す。比較できないことは`uncomparable`に示す。コンテナの環境変数の値は記録・比較しない |
-| GET `/api/v1/architecture` | 操作トークン | 事例の版（`revision`）、保存した構成モデル（`models`）と対応づけ（`links`） |
+| GET `/api/v1/architecture` | 操作トークン | 事例の版、保存した構成モデルと対応づけ。返す項目は下の「図の配置との照合」を参照 |
 | GET `/api/v1/profiles` | 操作トークン | 確認候補のテンプレートとカタログ版。業務要件や判定結果ではない |
 | GET `/api/v1/report` | 操作トークン | 事例から組み立てた確認資料（JSON） |
 | GET/POST `/api/v1/report-html` | POST は `{expected_revision}` | 確認資料の単独HTML。POST は版が違えば409 |

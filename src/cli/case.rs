@@ -62,6 +62,7 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
                     .unwrap_or("事例を初期化する。条件・発言・根拠は入力された範囲だけを扱う"),
             )?)
         }
+        "migrate" if args.len() == 2 => print_json(&workspace::migrate(&directory)?),
         "show" if args.len() == 2 => print_json(&workspace::view(workspace::load(&directory)?)),
         "report" => {
             let opts = options(&args[2..], &["--output", "--format"])?;

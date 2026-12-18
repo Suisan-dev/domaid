@@ -62,18 +62,17 @@ fn retired_rules_remain_readable_but_cannot_supply_success_or_be_added() {
     });
     validate(&historical).unwrap();
     assert_eq!(view(historical.clone()).checks[0].verdict, Verdict::Unknown);
-    // 旧JSON形式を作り、移行後も過去の記録を読めることを確認する。
-    fs::remove_file(root.join("case/workspace.sqlite3")).unwrap();
-    for suffix in ["-wal", "-shm"] {
-        let _ = fs::remove_file(root.join(format!("case/workspace.sqlite3{suffix}")));
-    }
-    fs::create_dir(root.join("case/revisions")).unwrap();
+    // 旧JSON形式の事例を作り、PostgreSQL へ移した後も過去の記録を読めることを確認する。
+    let legacy = root.join("legacy-case");
+    fs::create_dir_all(legacy.join("revisions")).unwrap();
     fs::write(
-        root.join("case/revisions/00000000000000000001.json"),
+        legacy.join("revisions/00000000000000000001.json"),
         serde_json::to_vec(&historical).unwrap(),
     )
     .unwrap();
-    let saved = backup::snapshot(&root.join("case")).unwrap();
+    assert!(load(&legacy).is_err());
+    domaid::workspace::migrate(&legacy).unwrap();
+    let saved = backup::snapshot(&legacy).unwrap();
     let restored = backup::restore(&root.join("restored"), &saved).unwrap();
     assert_eq!(
         restored.workspace.evidence[0].manifest.input,
@@ -82,7 +81,7 @@ fn retired_rules_remain_readable_but_cannot_supply_success_or_be_added() {
     assert_eq!(restored.checks[0].verdict, Verdict::Unknown);
     check.id = "new-retired-check".into();
     let result = change(
-        &root.join("case"),
+        &legacy,
         ChangeRequest {
             expected_revision: 1,
             actor: "試験".into(),
@@ -91,7 +90,7 @@ fn retired_rules_remain_readable_but_cannot_supply_success_or_be_added() {
         },
     );
     assert!(result.unwrap_err().to_string().contains("旧デモ"));
-    assert_eq!(load(&root.join("case")).unwrap().revision, 1);
+    assert_eq!(load(&legacy).unwrap().revision, 1);
     fs::remove_dir_all(root).unwrap();
 }
 

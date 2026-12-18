@@ -108,7 +108,7 @@ test('JSON case input and CLI preserve evidence and never overwrite output', t =
   const saved=fs.readFileSync(output,'utf8');assert.notEqual(run().status,0);assert.equal(fs.readFileSync(output,'utf8'),saved);
 });
 
-test('directory input reads new and migrated SQLite cases through the Rust CLI', t => {
+test('directory input reads PostgreSQL cases and legacy cases migrated by the Rust CLI', t => {
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'domaid-trial-plan-store-'));
   t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
   const binary=process.env.REVIEW_BINARY||path.join(root,'target/debug/domaid');
@@ -123,7 +123,9 @@ test('directory input reads new and migrated SQLite cases through the Rust CLI',
   update(casePath);
   const legacy=path.join(directory,'legacy');fs.mkdirSync(path.join(legacy,'revisions'),{recursive:true});
   fs.writeFileSync(path.join(legacy,'revisions','00000000000000000001.json'),JSON.stringify(first));
+  assert.throws(()=>loadWorkspace(legacy),/case migrate/);
+  assert.equal(cli('case','migrate',legacy).revisions,1);
   assert.equal(loadWorkspace(legacy).revision,1);update(legacy);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(legacy,'revisions','00000000000000000001.json'))).revision,1);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(legacy,'revisions.migrated','00000000000000000001.json'))).revision,1);
   fs.writeFileSync(path.join(legacy,'restore.pending'),'');assert.throws(()=>loadWorkspace(legacy),/復元が完了/);
 });

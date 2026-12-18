@@ -674,8 +674,21 @@ pub fn empty_workspace(id: String, title: String) -> Workspace {
 pub(crate) fn save_revision(directory: &Path, workspace: &Workspace) -> io::Result<()> {
     storage::Write::open(directory)?.save(workspace)
 }
-pub(crate) fn load_revision(directory: &Path, revision: u64) -> io::Result<Workspace> {
-    storage::load(directory, Some(revision))
+/// 版1から最新版までを、同じ時点の記録から順に渡す。`visit` には最新版の番号も渡す。
+pub(crate) fn each_revision(
+    directory: &Path,
+    visit: impl FnMut(u64, Workspace) -> io::Result<()>,
+) -> io::Result<()> {
+    storage::each_revision(directory, visit)
+}
+pub use storage::{DATABASE_URL, Migration};
+/// 旧形式（SQLite・JSON）の事例を PostgreSQL へ移す。移行済みなら何もしない。
+/// 保存先（PostgreSQL）へ接続できることを確かめる。
+pub(crate) fn check_storage() -> io::Result<()> {
+    storage::check_available()
+}
+pub fn migrate(directory: &Path) -> io::Result<Migration> {
+    storage::migrate(directory)
 }
 pub fn initialize(
     directory: &Path,
@@ -699,6 +712,7 @@ pub fn initialize(
     for check in &workspace.checks {
         active_rule(&check.rule)?;
     }
+    storage::check_available()?;
     if let Some(parent) = directory.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
@@ -1105,7 +1119,7 @@ pub fn change(directory: &Path, request: ChangeRequest) -> io::Result<WorkspaceV
     if directory.join("restore.pending").exists() {
         return Err(invalid("復元が完了していません"));
     }
-    let writer = storage::Write::open(directory)?;
+    let mut writer = storage::Write::open(directory)?;
     let mut workspace = writer.load()?;
     if workspace.revision != request.expected_revision {
         return Err(io::Error::new(

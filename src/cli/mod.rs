@@ -16,11 +16,13 @@ const HELP: &str = "domaid
   case report CASE_DIR --output NEW_FILE [--format json|html]
   case backup CASE_DIR --output NEW_JSON
   case restore NEW_CASE_DIR BACKUP_JSON
+  case migrate CASE_DIR
   case compare CASE_DIR --before EVIDENCE_ID --after EVIDENCE_ID --condition CHECK_ID
   case draft CASE_DIR --evidence EVIDENCE_ID
   repo prepare NEW_DIR RECIPE_JSON
   environment inspect|run|show|compare ...
 
+事例は DOMAID_DATABASE_URL の PostgreSQL に保存します。古い保存形式（SQLite・JSON）の事例は case migrate で移します。
 引数なしで現在のアプリを起動します。local方式はOSによる隔離を行いません。";
 
 fn print_json(value: &impl serde::Serialize) -> io::Result<()> {

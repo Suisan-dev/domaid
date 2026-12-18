@@ -1,124 +1,327 @@
-//! SQLiteのトランザクションで版を公開し、変更しない項目の本文を共用する。
-//! 通常の読出しでは最新版の索引だけを使い、旧JSON形式は初回に取り込む。
+//! 事例の版を PostgreSQL のトランザクションで公開し、変更しない項目の本文を事例の中で共用する。
+//! 事例ディレクトリの `case.json` が PostgreSQL の事例を指す。試行の出力などのファイルはディレクトリに残す。
+//! 旧形式（`workspace.sqlite3`・`revisions/*.json`）は `legacy` が移行のために読むだけで、書き込まない。
 use super::{MAX_WORKSPACE, Workspace, invalid, validate};
-use rusqlite::{Connection, OptionalExtension, params};
+use postgres::{Client, NoTls, error::SqlState};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, io, path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
 
-fn sql(error: rusqlite::Error) -> io::Error {
-    match &error {
-        rusqlite::Error::SqliteFailure(code, _)
-            if matches!(
-                code.code,
-                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
-            ) =>
+mod legacy;
+pub use legacy::Migration;
+pub(super) use legacy::migrate;
+
+/// 接続先の環境変数。domaid-ai の `DOMAID_AI_DATABASE_URL` と同じ形の URL を受け取る。
+pub const DATABASE_URL: &str = "DOMAID_DATABASE_URL";
+const CASE_FILE: &str = "case.json";
+const SQLITE_FILE: &str = "workspace.sqlite3";
+const JSON_REVISIONS: &str = "revisions";
+/// 表の作成を複数のプロセスで同時に行わないための、勧告ロックの番号（任意の固定値）。
+const SCHEMA_LOCK: i64 = 0x646f_6d61_6964_0001;
+
+/// 番号順に一度だけ当てる。当てた番号は `domaid.schema_migrations` に残す。
+const MIGRATIONS: &[(i32, &str)] = &[(
+    1,
+    "
+    CREATE TABLE domaid.cases (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        workspace_id text NOT NULL,
+        -- 認証を入れるまでは空。入れたら利用者ごとに絞る。
+        owner_id text,
+        created_at timestamptz NOT NULL DEFAULT now());
+    CREATE TABLE domaid.case_revisions (
+        case_id uuid NOT NULL REFERENCES domaid.cases(id) ON DELETE CASCADE,
+        revision bigint NOT NULL CHECK (revision > 0),
+        committed_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (case_id, revision));
+    CREATE TABLE domaid.case_fields (
+        case_id uuid NOT NULL REFERENCES domaid.cases(id) ON DELETE CASCADE,
+        name text NOT NULL,
+        kind smallint NOT NULL CHECK (kind IN (0, 1, 2)),
+        PRIMARY KEY (case_id, name));
+    -- 本文は jsonb にしない。jsonb はキーの順序を並べ替え、SHA-256 と保存時の順序が保てない。
+    CREATE TABLE domaid.case_objects (
+        case_id uuid NOT NULL REFERENCES domaid.cases(id) ON DELETE CASCADE,
+        sha text NOT NULL,
+        body bytea NOT NULL,
+        PRIMARY KEY (case_id, sha));
+    CREATE TABLE domaid.case_entries (
+        case_id uuid NOT NULL,
+        field text NOT NULL,
+        position text NOT NULL,
+        first_revision bigint NOT NULL,
+        until_revision bigint,
+        sha text NOT NULL,
+        PRIMARY KEY (case_id, field, position, first_revision),
+        FOREIGN KEY (case_id, field) REFERENCES domaid.case_fields ON DELETE CASCADE,
+        FOREIGN KEY (case_id, sha) REFERENCES domaid.case_objects ON DELETE CASCADE);
+    CREATE UNIQUE INDEX case_entries_current ON domaid.case_entries (case_id, field, position)
+        WHERE until_revision IS NULL;
+    CREATE INDEX case_entries_history ON domaid.case_entries (case_id, first_revision, until_revision);
+    ",
+)];
+
+fn pg(error: postgres::Error) -> io::Error {
+    if let Some(db) = error.as_db_error() {
+        let code = db.code();
+        if *code == SqlState::LOCK_NOT_AVAILABLE
+            || *code == SqlState::T_R_SERIALIZATION_FAILURE
+            || *code == SqlState::T_R_DEADLOCK_DETECTED
         {
-            io::Error::new(
+            return io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "別の更新が進行中です。読み直して再試行してください",
-            )
+            );
         }
-        _ => io::Error::other(error),
+        if *code == SqlState::QUERY_CANCELED {
+            return io::Error::new(
+                io::ErrorKind::TimedOut,
+                "事例の保存先の処理が時間内に終わりませんでした",
+            );
+        }
+        if *code == SqlState::UNIQUE_VIOLATION && db.constraint() == Some("case_revisions_pkey") {
+            return io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "別の更新があります。最新版を読み直してください",
+            );
+        }
     }
+    // 接続文字列は含めない（postgres::Error の表示に URL は出ない）。
+    io::Error::other(format!(
+        "事例の保存先（PostgreSQL）でエラーが起きました: {error}"
+    ))
 }
 
-fn sync_directory(directory: &Path) -> io::Result<()> {
-    fs::File::open(directory)?.sync_all()
+fn database_url() -> io::Result<String> {
+    std::env::var(DATABASE_URL)
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "事例の保存先の PostgreSQL が設定されていません。{DATABASE_URL} に接続先（例 postgresql://user@localhost/domaid）を設定してください"
+            ))
+        })
 }
 
-fn open(directory: &Path) -> io::Result<Connection> {
+fn connect() -> io::Result<Client> {
+    let url = database_url()?;
+    let mut client = Client::connect(&url, NoTls).map_err(pg)?;
+    // SQLite の busy_timeout（5秒）と同じ待ち時間で、他の更新を待つのをやめる。
+    client
+        .batch_execute("SET lock_timeout = '5s'; SET statement_timeout = '60s'")
+        .map_err(pg)?;
+    prepare_schema(&mut client, &url)?;
+    Ok(client)
+}
+
+/// 事例ディレクトリを作る前に、保存先へ接続できることを確かめる（失敗して空のディレクトリを残さない）。
+pub(super) fn check_available() -> io::Result<()> {
+    connect().map(drop)
+}
+
+fn prepare_schema(client: &mut Client, url: &str) -> io::Result<()> {
+    static PREPARED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let prepared = PREPARED.get_or_init(Default::default);
+    if prepared
+        .lock()
+        .map_err(|_| io::Error::other("lock poisoned"))?
+        .contains(url)
+    {
+        return Ok(());
+    }
+    let mut transaction = client.transaction().map_err(pg)?;
+    transaction
+        .execute("SELECT pg_advisory_xact_lock($1)", &[&SCHEMA_LOCK])
+        .map_err(pg)?;
+    transaction
+        .batch_execute(
+            "CREATE SCHEMA IF NOT EXISTS domaid;
+             CREATE TABLE IF NOT EXISTS domaid.schema_migrations (
+                 version integer PRIMARY KEY,
+                 applied_at timestamptz NOT NULL DEFAULT now())",
+        )
+        .map_err(pg)?;
+    let done: HashSet<i32> = transaction
+        .query("SELECT version FROM domaid.schema_migrations", &[])
+        .map_err(pg)?
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let known = MIGRATIONS.iter().map(|(v, _)| *v).max().unwrap_or(0);
+    if done.iter().any(|v| *v > known) {
+        return Err(invalid(
+            "事例の保存先が、この版の domaid より新しい形式です。domaid を更新してください",
+        ));
+    }
+    for (version, sql) in MIGRATIONS {
+        if !done.contains(version) {
+            transaction.batch_execute(sql).map_err(pg)?;
+            transaction
+                .execute(
+                    "INSERT INTO domaid.schema_migrations (version) VALUES ($1)",
+                    &[version],
+                )
+                .map_err(pg)?;
+        }
+    }
+    transaction.commit().map_err(pg)?;
+    prepared
+        .lock()
+        .map_err(|_| io::Error::other("lock poisoned"))?
+        .insert(url.to_owned());
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaseFile {
+    schema_version: u32,
+    case_id: String,
+}
+
+fn has_legacy(directory: &Path) -> bool {
+    directory.join(SQLITE_FILE).exists() || directory.join(JSON_REVISIONS).is_dir()
+}
+
+fn read_case_file(directory: &Path) -> io::Result<Option<String>> {
+    let path = directory.join(CASE_FILE);
+    if !path.exists() {
+        return Ok(None);
+    }
+    if fs::metadata(&path)?.len() > 4096 {
+        return Err(invalid("case.json が大きすぎます"));
+    }
+    let file: CaseFile = crate::recording::read_json(&path)?;
+    let id = file.case_id;
+    let uuid = id.len() == 36
+        && id.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        });
+    if file.schema_version != 1 || !uuid {
+        return Err(invalid("case.json の形式が不正です"));
+    }
+    Ok(Some(id.to_ascii_lowercase()))
+}
+
+/// 事例ディレクトリが指す PostgreSQL の事例。新しい（空の）ディレクトリなら None。
+fn case_of(directory: &Path) -> io::Result<Option<String>> {
     if !directory.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "事例の保存先がありません",
         ));
     }
-    let connection = Connection::open(directory.join("workspace.sqlite3")).map_err(sql)?;
-    connection
-        .busy_timeout(Duration::from_secs(5))
-        .map_err(sql)?;
-    let schema: i64 = connection
-        .pragma_query_value(None, "user_version", |r| r.get(0))
-        .map_err(sql)?;
-    if schema > 1 {
-        return Err(invalid("未対応の保存形式です"));
+    let case = read_case_file(directory)?;
+    if has_legacy(directory) {
+        return Err(invalid(match case {
+            Some(_) => {
+                "case.json と古い保存形式の記録が両方あります。domaid case migrate で移行を完了させてください"
+            }
+            None => {
+                "この事例は古い保存形式（SQLite または JSON）です。domaid case migrate <事例ディレクトリ> で PostgreSQL に移してください"
+            }
+        }));
     }
-    if schema == 0 {
-        connection
-            .pragma_update(None, "journal_mode", "WAL")
-            .map_err(sql)?;
-        connection
-            .pragma_update(None, "synchronous", "FULL")
-            .map_err(sql)?;
-        connection
-            .pragma_update(None, "foreign_keys", true)
-            .map_err(sql)?;
-        connection
-            .execute_batch(
-                "
-        CREATE TABLE IF NOT EXISTS revisions (revision INTEGER PRIMARY KEY);
-        CREATE TABLE IF NOT EXISTS fields (name TEXT PRIMARY KEY, kind INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS objects (sha TEXT PRIMARY KEY, body BLOB NOT NULL);
-        CREATE TABLE IF NOT EXISTS entries (
-            field TEXT NOT NULL REFERENCES fields(name), position TEXT NOT NULL,
-            first_revision INTEGER NOT NULL, until_revision INTEGER,
-            sha TEXT NOT NULL REFERENCES objects(sha),
-            PRIMARY KEY(field, position, first_revision));
-        CREATE UNIQUE INDEX IF NOT EXISTS current_entries ON entries(field, position)
-            WHERE until_revision IS NULL;
-        CREATE INDEX IF NOT EXISTS historical_entries ON entries(first_revision, until_revision);
-    ",
-            )
-            .map_err(sql)?;
-        connection
-            .pragma_update(None, "user_version", 1)
-            .map_err(sql)?;
-        sync_directory(directory)?;
-    }
-    connection
-        .pragma_update(None, "synchronous", "FULL")
-        .map_err(sql)?;
-    connection
-        .pragma_update(None, "foreign_keys", true)
-        .map_err(sql)?;
-    Ok(connection)
+    Ok(case)
+}
+
+fn write_case_file(directory: &Path, case: &str) -> io::Result<()> {
+    crate::recording::write_json_new(
+        &directory.join(CASE_FILE),
+        &CaseFile {
+            schema_version: 1,
+            case_id: case.to_owned(),
+        },
+    )?;
+    fs::File::open(directory)?.sync_all()
+}
+
+fn latest(client: &mut Client, case: &str) -> io::Result<Option<u64>> {
+    let latest: Option<i64> = client
+        .query_one(
+            "SELECT MAX(revision) FROM domaid.case_revisions WHERE case_id = $1::text::uuid",
+            &[&case],
+        )
+        .map_err(pg)?
+        .get(0);
+    latest
+        .map(|n| u64::try_from(n).map_err(io::Error::other))
+        .transpose()
 }
 
 pub(super) struct Write {
-    connection: Connection,
+    client: Client,
+    directory: PathBuf,
+    /// 既存の事例。新しいディレクトリでは最初の保存で作る。
+    case: Option<String>,
+    created: bool,
+    finished: bool,
 }
 impl Drop for Write {
     fn drop(&mut self) {
-        let _ = self.connection.execute_batch("ROLLBACK");
+        if !self.finished {
+            let _ = self.client.batch_execute("ROLLBACK");
+        }
     }
 }
 impl Write {
     pub(super) fn open(directory: &Path) -> io::Result<Self> {
-        let connection = open(directory)?;
-        connection.execute_batch("BEGIN IMMEDIATE").map_err(sql)?;
-        let writer = Self { connection };
-        if writer.latest()?.is_none() && directory.join("revisions").is_dir() {
-            writer.import_legacy(directory)?;
+        let case = case_of(directory)?;
+        let mut client = connect()?;
+        client.batch_execute("BEGIN").map_err(pg)?;
+        let mut writer = Self {
+            client,
+            directory: directory.to_path_buf(),
+            case: None,
+            created: false,
+            finished: false,
+        };
+        if let Some(case) = case {
+            writer.lock(&case)?;
+            writer.case = Some(case);
         }
         Ok(writer)
     }
-    fn latest(&self) -> io::Result<Option<u64>> {
-        let latest: Option<i64> = self
-            .connection
-            .query_row("SELECT MAX(revision) FROM revisions", [], |r| r.get(0))
-            .map_err(sql)?;
-        latest
-            .map(|n| u64::try_from(n).map_err(io::Error::other))
-            .transpose()
+    /// 同じ事例を更新する他の書き手を、このトランザクションが終わるまで待たせる。
+    fn lock(&mut self, case: &str) -> io::Result<()> {
+        let rows = self
+            .client
+            .query(
+                "SELECT 1 FROM domaid.cases WHERE id = $1::text::uuid FOR UPDATE",
+                &[&case],
+            )
+            .map_err(pg)?;
+        if rows.is_empty() {
+            return Err(invalid(
+                "case.json が指す事例が PostgreSQL にありません。DOMAID_DATABASE_URL の接続先を確認してください",
+            ));
+        }
+        Ok(())
     }
-    pub(super) fn load(&self) -> io::Result<Workspace> {
+    fn latest(&mut self) -> io::Result<Option<u64>> {
+        match self.case.clone() {
+            Some(case) => latest(&mut self.client, &case),
+            None => Ok(None),
+        }
+    }
+    pub(super) fn load(&mut self) -> io::Result<Workspace> {
         let revision = self
             .latest()?
             .ok_or_else(|| invalid("事例の保存済みの版がありません"))?;
-        read_revision(&self.connection, revision)
+        let case = self.case.clone().unwrap_or_default();
+        read_revision(&mut self.client, &case, revision)
     }
-    fn append(&self, workspace: &Workspace) -> io::Result<()> {
+    fn append(&mut self, workspace: &Workspace) -> io::Result<()> {
         validate(workspace)?;
         let revision = i64::try_from(workspace.revision).map_err(io::Error::other)?;
         let value = serde_json::to_value(workspace).map_err(io::Error::other)?;
@@ -134,30 +337,66 @@ impl Write {
                 "別の更新があります。最新版を読み直してください",
             ));
         }
+        let case = match self.case.clone() {
+            Some(case) => case,
+            None => {
+                let case: String = self
+                    .client
+                    .query_one(
+                        "INSERT INTO domaid.cases (workspace_id) VALUES ($1) RETURNING id::text",
+                        &[&workspace.id],
+                    )
+                    .map_err(pg)?
+                    .get(0);
+                self.case = Some(case.clone());
+                self.created = true;
+                case
+            }
+        };
         let object = value
             .as_object()
             .ok_or_else(|| invalid("事例の形式が不正です"))?;
+        let kinds: BTreeMap<String, i16> = self
+            .client
+            .query(
+                "SELECT name, kind FROM domaid.case_fields WHERE case_id = $1::text::uuid",
+                &[&case],
+            )
+            .map_err(pg)?
+            .iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect();
+        let current: BTreeMap<(String, String), String> = self
+            .client
+            .query(
+                "SELECT field, position, sha FROM domaid.case_entries
+                 WHERE case_id = $1::text::uuid AND until_revision IS NULL",
+                &[&case],
+            )
+            .map_err(pg)?
+            .iter()
+            .map(|row| ((row.get(0), row.get(1)), row.get(2)))
+            .collect();
         let mut next = BTreeMap::new();
         for (name, value) in object {
-            let kind: i64 = match value {
+            let kind: i16 = match value {
                 Value::Array(_) => 1,
                 Value::Object(_) => 2,
                 _ => 0,
             };
-            self.connection
-                .execute(
-                    "INSERT OR IGNORE INTO fields VALUES (?1,?2)",
-                    params![name, kind],
-                )
-                .map_err(sql)?;
-            let previous_kind: i64 = self
-                .connection
-                .query_row("SELECT kind FROM fields WHERE name=?1", [name], |r| {
-                    r.get(0)
-                })
-                .map_err(sql)?;
-            if kind != previous_kind {
-                return Err(invalid("事例の項目の形式が変わっています"));
+            match kinds.get(name) {
+                Some(previous) if *previous != kind => {
+                    return Err(invalid("事例の項目の形式が変わっています"));
+                }
+                Some(_) => {}
+                None => {
+                    self.client
+                        .execute(
+                            "INSERT INTO domaid.case_fields VALUES ($1::text::uuid, $2, $3)",
+                            &[&case, name, &kind],
+                        )
+                        .map_err(pg)?;
+                }
             }
             let items: Vec<(String, &Value)> = match value {
                 Value::Array(items) => items
@@ -171,100 +410,89 @@ impl Write {
             for (position, item) in items {
                 let body = serde_json::to_vec(item).map_err(io::Error::other)?;
                 let sha = format!("{:x}", Sha256::digest(&body));
-                self.connection
-                    .execute(
-                        "INSERT OR IGNORE INTO objects VALUES (?1, ?2)",
-                        params![sha, body],
-                    )
-                    .map_err(sql)?;
-                next.insert((name.clone(), position), sha);
+                let key = (name.clone(), position);
+                // 変わらない項目は本文を送らない（遠い PostgreSQL への往復を減らす）。
+                if current.get(&key) != Some(&sha) {
+                    self.client
+                        .execute(
+                            "INSERT INTO domaid.case_objects VALUES ($1::text::uuid, $2, $3)
+                             ON CONFLICT DO NOTHING",
+                            &[&case, &sha, &body],
+                        )
+                        .map_err(pg)?;
+                }
+                next.insert(key, sha);
             }
         }
-        let mut statement = self
-            .connection
-            .prepare("SELECT field,position,sha FROM entries WHERE until_revision IS NULL")
-            .map_err(sql)?;
-        let current: BTreeMap<(String, String), String> = statement
-            .query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))
-            .map_err(sql)?
-            .collect::<Result<_, _>>()
-            .map_err(sql)?;
         for ((field, position), sha) in &current {
             if next.get(&(field.clone(), position.clone())) != Some(sha) {
-                self.connection.execute("UPDATE entries SET until_revision=?1 WHERE field=?2 AND position=?3 AND until_revision IS NULL",params![revision,field,position]).map_err(sql)?;
+                self.client
+                    .execute(
+                        "UPDATE domaid.case_entries SET until_revision = $1
+                         WHERE case_id = $2::text::uuid AND field = $3 AND position = $4
+                           AND until_revision IS NULL",
+                        &[&revision, &case, field, position],
+                    )
+                    .map_err(pg)?;
             }
         }
         for ((field, position), sha) in next {
             if current.get(&(field.clone(), position.clone())) != Some(&sha) {
-                self.connection
+                self.client
                     .execute(
-                        "INSERT INTO entries VALUES (?1,?2,?3,NULL,?4)",
-                        params![field, position, revision, sha],
+                        "INSERT INTO domaid.case_entries VALUES ($1::text::uuid, $2, $3, $4, NULL, $5)",
+                        &[&case, &field, &position, &revision, &sha],
                     )
-                    .map_err(sql)?;
+                    .map_err(pg)?;
             }
         }
-        self.connection
-            .execute("INSERT INTO revisions VALUES (?1)", [revision])
-            .map_err(sql)?;
+        self.client
+            .execute(
+                "INSERT INTO domaid.case_revisions (case_id, revision) VALUES ($1::text::uuid, $2)",
+                &[&case, &revision],
+            )
+            .map_err(pg)?;
         Ok(())
     }
-    pub(super) fn save(self, workspace: &Workspace) -> io::Result<()> {
+    fn commit(&mut self) -> io::Result<()> {
+        self.client.batch_execute("COMMIT").map_err(pg)?;
+        self.finished = true;
+        if self.created
+            && let Some(case) = &self.case
+        {
+            // 確定してから印を置く。ここで止まっても、事例の行が使われずに残るだけ。
+            write_case_file(&self.directory, case)?;
+        }
+        Ok(())
+    }
+    pub(super) fn save(mut self, workspace: &Workspace) -> io::Result<()> {
         self.append(workspace)?;
-        self.connection.execute_batch("COMMIT").map_err(sql)
-    }
-    fn import_legacy(&self, directory: &Path) -> io::Result<()> {
-        let mut paths = BTreeMap::new();
-        for entry in fs::read_dir(directory.join("revisions"))? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else { continue };
-            if name.len() == 25
-                && name.ends_with(".json")
-                && name[..20].bytes().all(|b| b.is_ascii_digit())
-            {
-                paths.insert(
-                    name[..20].parse::<u64>().map_err(io::Error::other)?,
-                    entry.path(),
-                );
-            }
-        }
-        for (revision, path) in paths {
-            if fs::metadata(&path)?.len() > 4 * 1024 * 1024 {
-                return Err(invalid("旧事例が4MiBを超えています"));
-            }
-            let workspace: Workspace = crate::recording::read_json(&path)?;
-            if workspace.revision != revision {
-                return Err(invalid("事例の版とファイル名が一致しません"));
-            }
-            self.append(&workspace)?;
-        }
-        Ok(())
+        self.commit()
     }
 }
 
-fn read_revision(connection: &Connection, revision: u64) -> io::Result<Workspace> {
+fn read_revision(client: &mut Client, case: &str, revision: u64) -> io::Result<Workspace> {
     let number = i64::try_from(revision).map_err(io::Error::other)?;
-    let exists: Option<i64> = connection
-        .query_row(
-            "SELECT revision FROM revisions WHERE revision=?1",
-            [number],
-            |r| r.get(0),
+    let exists = client
+        .query_opt(
+            "SELECT 1 FROM domaid.case_revisions WHERE case_id = $1::text::uuid AND revision = $2",
+            &[&case, &number],
         )
-        .optional()
-        .map_err(sql)?;
+        .map_err(pg)?;
     if exists.is_none() {
         return Err(invalid("事例の版がありません"));
     }
     let mut object = Map::new();
-    let mut fields = connection
-        .prepare("SELECT name,kind FROM fields ORDER BY name")
-        .map_err(sql)?;
-    for row in fields
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-        .map_err(sql)?
+    // 並び順は SQLite と同じバイト順にする（データベースの照合順序に左右されない）。
+    for row in client
+        .query(
+            r#"SELECT name, kind FROM domaid.case_fields WHERE case_id = $1::text::uuid
+               ORDER BY name COLLATE "C""#,
+            &[&case],
+        )
+        .map_err(pg)?
     {
-        let (name, kind) = row.map_err(sql)?;
+        let (name, kind): (String, i16) = (row.get(0), row.get(1));
         object.insert(
             name,
             match kind {
@@ -275,27 +503,23 @@ fn read_revision(connection: &Connection, revision: u64) -> io::Result<Workspace
             },
         );
     }
-    let latest: i64 = connection
-        .query_row("SELECT MAX(revision) FROM revisions", [], |r| r.get(0))
-        .map_err(sql)?;
-    let query = if latest == number {
-        "SELECT field,position,objects.body FROM entries JOIN objects USING(sha) WHERE until_revision IS NULL AND first_revision<=?1 ORDER BY field,position"
+    let latest = latest(client, case)?;
+    let query = if latest == Some(revision) {
+        r#"SELECT e.field, e.position, o.body FROM domaid.case_entries e
+           JOIN domaid.case_objects o ON o.case_id = e.case_id AND o.sha = e.sha
+           WHERE e.case_id = $1::text::uuid AND e.until_revision IS NULL AND e.first_revision <= $2
+           ORDER BY e.field COLLATE "C", e.position COLLATE "C""#
     } else {
-        "SELECT field,position,objects.body FROM entries JOIN objects USING(sha) WHERE first_revision<=?1 AND (until_revision IS NULL OR until_revision>?1) ORDER BY field,position"
+        r#"SELECT e.field, e.position, o.body FROM domaid.case_entries e
+           JOIN domaid.case_objects o ON o.case_id = e.case_id AND o.sha = e.sha
+           WHERE e.case_id = $1::text::uuid AND e.first_revision <= $2
+             AND (e.until_revision IS NULL OR e.until_revision > $2)
+           ORDER BY e.field COLLATE "C", e.position COLLATE "C""#
     };
-    let mut statement = connection.prepare(query).map_err(sql)?;
     let mut size = 0_u64;
-    for row in statement
-        .query_map([number], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Vec<u8>>(2)?,
-            ))
-        })
-        .map_err(sql)?
-    {
-        let (field, position, body) = row.map_err(sql)?;
+    for row in client.query(query, &[&case, &number]).map_err(pg)? {
+        let (field, position, body): (String, String, Vec<u8>) =
+            (row.get(0), row.get(1), row.get(2));
         size += body.len() as u64;
         if size > MAX_WORKSPACE {
             return Err(invalid("事例が64MiBを超えています"));
@@ -331,218 +555,48 @@ fn read_revision(connection: &Connection, revision: u64) -> io::Result<Workspace
     Ok(workspace)
 }
 
-pub(super) fn load(directory: &Path, revision: Option<u64>) -> io::Result<Workspace> {
+/// 1つのスナップショットから読む。途中で他の版が確定しても、混ざった事例は返さない。
+fn read_only<T>(
+    directory: &Path,
+    read: impl FnOnce(&mut Client, &str) -> io::Result<T>,
+) -> io::Result<T> {
     if directory.join("restore.pending").exists() {
         return Err(invalid(
             "復元が完了していません。復元元と新しい保存先を確認してください",
         ));
     }
-    let connection = open(directory)?;
-    connection.execute_batch("BEGIN DEFERRED").map_err(sql)?;
-    let latest: Option<i64> = connection
-        .query_row("SELECT MAX(revision) FROM revisions", [], |r| r.get(0))
-        .map_err(sql)?;
-    match latest {
-        Some(latest) => read_revision(
-            &connection,
-            revision.unwrap_or(u64::try_from(latest).map_err(io::Error::other)?),
-        ),
-        None => {
-            drop(connection);
-            let writer = Write::open(directory)?;
-            let latest = writer
-                .latest()?
-                .ok_or_else(|| invalid("事例の保存済みの版がありません"))?;
-            let workspace = read_revision(&writer.connection, revision.unwrap_or(latest))?;
-            writer.connection.execute_batch("COMMIT").map_err(sql)?;
-            Ok(workspace)
+    let case = case_of(directory)?.ok_or_else(|| invalid("事例の保存済みの版がありません"))?;
+    let mut client = connect()?;
+    client
+        .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .map_err(pg)?;
+    let result = read(&mut client, &case);
+    let _ = client.batch_execute(if result.is_ok() { "COMMIT" } else { "ROLLBACK" });
+    result
+}
+
+pub(super) fn load(directory: &Path, revision: Option<u64>) -> io::Result<Workspace> {
+    read_only(directory, |client, case| {
+        let latest =
+            latest(client, case)?.ok_or_else(|| invalid("事例の保存済みの版がありません"))?;
+        read_revision(client, case, revision.unwrap_or(latest))
+    })
+}
+
+/// 版1から最新版までを、同じスナップショットから順に渡す。`visit` には最新版の番号も渡す。
+pub(super) fn each_revision(
+    directory: &Path,
+    mut visit: impl FnMut(u64, Workspace) -> io::Result<()>,
+) -> io::Result<()> {
+    read_only(directory, |client, case| {
+        let latest =
+            latest(client, case)?.ok_or_else(|| invalid("事例の保存済みの版がありません"))?;
+        for revision in 1..=latest {
+            visit(latest, read_revision(client, case, revision)?)?;
         }
-    }
+        Ok(())
+    })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workspace::{self, Audit, Change, ChangeRequest};
-    struct Case(std::path::PathBuf);
-    impl Case {
-        fn new(name: &str) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("domaid-sqlite-{}-{name}", std::process::id()));
-            Self(path)
-        }
-        fn initialize(&self) {
-            workspace::initialize(
-                &self.0,
-                workspace::empty_workspace("test".into(), "合成の保存試験".into()),
-                "合成",
-                "初期化",
-            )
-            .unwrap();
-        }
-    }
-    impl Drop for Case {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    #[test]
-    fn unchanged_large_values_are_stored_once_and_aborted_updates_roll_back() {
-        let case = Case::new("dedup");
-        case.initialize();
-        for revision in 1..=12 {
-            let action = if revision == 1 {
-                Change::SetContext {
-                    key: "large".into(),
-                    value: "x".repeat(128 * 1024),
-                }
-            } else {
-                Change::SetContext {
-                    key: "small".into(),
-                    value: revision.to_string(),
-                }
-            };
-            workspace::change(
-                &case.0,
-                ChangeRequest {
-                    expected_revision: revision,
-                    actor: "合成".into(),
-                    reason: "保存の確認".into(),
-                    action,
-                },
-            )
-            .unwrap();
-        }
-        let connection = open(&case.0).unwrap();
-        let count: i64 = connection
-            .query_row(
-                "SELECT count(*) FROM objects WHERE length(body)>100000",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(count, 1);
-        drop(connection);
-        {
-            let writer = Write::open(&case.0).unwrap();
-            let mut workspace = writer.load().unwrap();
-            workspace.revision += 1;
-            writer.append(&workspace).unwrap();
-            // COMMIT前の失敗と同様に、接続を閉じる。
-        }
-        assert_eq!(workspace::load(&case.0).unwrap().revision, 13);
-        fs::write(case.0.join("write.lock"), b"stale legacy lock").unwrap();
-        workspace::change(
-            &case.0,
-            ChangeRequest {
-                expected_revision: 13,
-                actor: "合成".into(),
-                reason: "旧ロックが残っている場合".into(),
-                action: Change::SetContext {
-                    key: "small".into(),
-                    value: "after rollback".into(),
-                },
-            },
-        )
-        .unwrap();
-    }
-    #[test]
-    fn a_case_larger_than_the_legacy_document_limit_can_be_backed_up_and_restored() {
-        let case = Case::new("large");
-        let restored = Case::new("large-restored");
-        let mut workspace = workspace::empty_workspace("test".into(), "大きい合成事例".into());
-        for i in 0..24 {
-            workspace
-                .context
-                .insert(format!("value-{i}"), "x".repeat(200 * 1024));
-        }
-        workspace::initialize(&case.0, workspace, "合成", "4MiBを超える事例の保存").unwrap();
-        let backup = crate::backup::snapshot(&case.0).unwrap();
-        assert!(serde_json::to_vec(&backup).unwrap().len() > 4 * 1024 * 1024);
-        let view = crate::backup::restore(&restored.0, &backup).unwrap();
-        assert_eq!(view.workspace.context.len(), 24);
-        assert_eq!(view.workspace.context["value-23"].len(), 200 * 1024);
-    }
-
-    #[test]
-    fn legacy_history_is_imported_atomically_and_later_reads_use_the_database() {
-        let case = Case::new("legacy");
-        fs::create_dir_all(case.0.join("revisions")).unwrap();
-        let mut workspace = workspace::empty_workspace("test".into(), "旧形式の合成事例".into());
-        for revision in 1..=2 {
-            workspace.revision = revision;
-            workspace.history.push(Audit {
-                revision,
-                unix_ms: revision,
-                actor: "合成".into(),
-                reason: "旧形式".into(),
-                operation: "initialize".into(),
-            });
-            crate::recording::write_json_new(
-                &case
-                    .0
-                    .join("revisions")
-                    .join(format!("{revision:020}.json")),
-                &workspace,
-            )
-            .unwrap();
-        }
-        assert_eq!(workspace::load(&case.0).unwrap().revision, 2);
-        fs::rename(case.0.join("revisions"), case.0.join("legacy-backup")).unwrap();
-        assert_eq!(workspace::load(&case.0).unwrap().revision, 2);
-        assert_eq!(crate::backup::snapshot(&case.0).unwrap().revisions.len(), 2);
-    }
-}
-
-#[cfg(test)]
-mod concurrent_tests {
-    use super::*;
-    #[test]
-    fn readers_observe_one_committed_revision_during_updates() {
-        let path =
-            std::env::temp_dir().join(format!("domaid-sqlite-concurrent-{}", std::process::id()));
-        crate::workspace::initialize(
-            &path,
-            crate::workspace::empty_workspace("test".into(), "合成の並行更新".into()),
-            "合成",
-            "初期化",
-        )
-        .unwrap();
-        let barrier = std::sync::Barrier::new(5);
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                barrier.wait();
-                for revision in 1..=30 {
-                    crate::workspace::change(
-                        &path,
-                        crate::workspace::ChangeRequest {
-                            expected_revision: revision,
-                            actor: "合成".into(),
-                            reason: "並行更新".into(),
-                            action: crate::workspace::Change::SetContext {
-                                key: "revision".into(),
-                                value: (revision + 1).to_string(),
-                            },
-                        },
-                    )
-                    .unwrap();
-                }
-            });
-            for _ in 0..4 {
-                scope.spawn(|| {
-                    barrier.wait();
-                    for _ in 0..100 {
-                        let workspace = crate::workspace::load(&path).unwrap();
-                        if workspace.revision > 1 {
-                            assert_eq!(
-                                workspace.context["revision"],
-                                workspace.revision.to_string()
-                            );
-                        }
-                    }
-                });
-            }
-        });
-        fs::remove_dir_all(path).unwrap();
-    }
-}
+mod tests;

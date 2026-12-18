@@ -8,6 +8,7 @@ rust-version = "1.99"
 thiserror = "=2.0.21"
 libc = "=0.2.191"
 rusqlite = { version = "=0.40.2", features = ["bundled"] }
+postgres = "=0.19.15"
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "=1.53.1", features = ["rt-multi-thread", "net", "time", "sync"] }
 hyper = { version = "=1.11.1", features = ["http1", "server"] }

@@ -63,7 +63,7 @@ def read_spec_ids(spec_dir: Path) -> tuple[dict[str, Path], list[str]]:
             m = ID_RE.match(first)
             where = f"{path}:{lineno}"
             if m is None:
-                errors.append(f"{where}: IDの形式が違う（{番号3桁}-{分類}{連番2桁}。分類はN/V/A/B/E/S/D/R）: {first}")
+                errors.append(f"{where}: IDの形式が違う（{{番号3桁}}-{{分類}}{{連番2桁}}。分類はN/V/A/B/E/S/D/R）: {first}")
                 continue
             if file_no and not m.group("no").startswith(file_no.group(1)):
                 errors.append(f"{where}: ファイル名の番号（No.{file_no.group(1)}）とIDの番号が違う: {first}")

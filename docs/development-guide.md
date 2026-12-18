@@ -7,7 +7,7 @@
 対応OSはLinux・macOSです。Unix固有のプロセス・ファイル操作を使うため、Windowsではビルドできません。Rust 1.99.0を使います。事例はPostgreSQL（16で確認）に保存するので、接続先を`DOMAID_DATABASE_URL`に設定します。データベースは空でよく、表は最初の接続で`domaid`スキーマに作ります。開発者・運営者が最初にAI接続を設定します。
 
 ```bash
-git clone https://github.com/Suisan-neki/domaid.git
+git clone https://github.com/Suisan-dev/domaid.git
 cd domaid
 # 例: Docker で手元に PostgreSQL を用意する
 docker run -d --name domaid-postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=domaid -p 5432:5432 postgres:16
@@ -20,7 +20,7 @@ cargo run
 
 表示されたlocalhostのURLを開きます。既定のデータの保存先は`data/app`（事例の記録はPostgreSQL、試行の出力などのファイルはこのディレクトリ）、ポートは8765です。以前の版で作った事例（`workspace.sqlite3`がある事例ディレクトリ）は、開く前に`cargo run -- case migrate data/app/case`でPostgreSQLへ移します。移行の前に`case backup`で全版のJSONを取っておくと安全です。接続はまだTLSに対応していないので、同じ機械か信頼できるネットワークの中のPostgreSQLを使います。設定ファイルはGitの管理対象外で、既存の設定は上書きしません。利用者向け画面にはキーの入力欄を設けません。
 
-ガイドラインとの照合・試験の案などを使う場合は、運営者が起動時に、AIエージェント（[domaid-ai](https://github.com/Suisan-neki/domaid-ai)）の接続先`EEL_AGENT_URL`と、共有トークンを書いたファイル`EEL_AGENT_TOKEN_FILE`を指定します（[構成図とAI接続](repository-architecture.md)）。未設定・失敗のときは、AIを使う欄を出さないか失敗を示し、確認項目・試験・判定はAIなしで使えます。GitHubのAPIの利用上限を広げる場合は、トークンを書いたファイルを`EEL_GITHUB_TOKEN_FILE`に指定します。読み取りは公開リポジトリだけで、非公開のリポジトリは拒否します。
+ガイドラインとの照合・試験の案などを使う場合は、運営者が起動時に、AIエージェント（[domaid-ai](https://github.com/Suisan-dev/domaid-ai)）の接続先`EEL_AGENT_URL`と、共有トークンを書いたファイル`EEL_AGENT_TOKEN_FILE`を指定します（[構成図とAI接続](repository-architecture.md)）。未設定・失敗のときは、AIを使う欄を出さないか失敗を示し、確認項目・試験・判定はAIなしで使えます。GitHubのAPIの利用上限を広げる場合は、トークンを書いたファイルを`EEL_GITHUB_TOKEN_FILE`に指定します。読み取りは公開リポジトリだけで、非公開のリポジトリは拒否します。
 
 ```bash
 cargo run -- app data/app --port 8765 --execution-mode local

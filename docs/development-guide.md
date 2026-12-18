@@ -90,7 +90,17 @@ npm run test:flow-rescan
 npm run test:flow-auto
 ```
 
-PRのCI（`.github/workflows/rust.yml`）は、このほかにも固定フィクスチャの試験を実行します。必須の一覧はワークフローを正とします。`test:ui`は構成図と対話を実Rustサーバー・合成AIで操作します。`test:flow`系は照合の画面（`/flow`）を合成AIで操作します。
+PRのCI（`.github/workflows/rust.yml`）は、このほかにも固定フィクスチャの試験を実行します。必須の一覧はワークフローを正とします。
+
+`rust.yml` とは別に、どの PR でも次の3つのワークフローが動きます（2026-12-18 から）。手元で同じ確認をするコマンドも並べます。
+
+| ワークフロー | 確かめること | 手元での確認 |
+| :--- | :--- | :--- |
+| `spec-ids.yml` | テスト設計（`docs/テスト設計/`）の ID の形式と、テストに付けた `// spec:` との対応 | `python3 scripts/check_spec_ids.py` |
+| `gitleaks.yml` | PR のコミットに秘密情報が入っていないか | `gitleaks git --redact --log-opts="origin/main..HEAD" .` |
+| `commit-messages.yml` | PR のコミットの件名が `<型>(<領域>): <件名>` の形か（`commitlint.config.mjs`） | `npx --no -- commitlint --from origin/main --to HEAD` |
+
+コミットのたびに同じ検査を自動で動かすには、`npm install` のあと `npx lefthook install` を一度実行します（`lefthook.yml`。gitleaks は入っていれば動き、無ければ注意だけ出します）。決まりは `AGENTS.md` の「正の文書と作業の単位」「コミットメッセージ」に書いてあります。`test:ui`は構成図と対話を実Rustサーバー・合成AIで操作します。`test:flow`系は照合の画面（`/flow`）を合成AIで操作します。
 
 `test:app`は公開リポジトリsjl/tを使って、検証・故障・改修・再試験・比較を操作します。公開GitHubに依存するため、PRでは実行せず、手動・週次のワークフロー（`.github/workflows/live-integration.yml`）で実行します。合成AIでの成功は実モデルの品質や利用者の理解を証明しません。
 

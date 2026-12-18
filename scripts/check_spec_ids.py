@@ -35,7 +35,9 @@ SKIP_DIRS = {"node_modules", ".venv", "venv", ".git", "build", "dist", "target",
 SKIP_SPEC_FILES = {"README.md", "_テンプレート.md"}
 
 ID_RE = re.compile(r"^(?P<no>\d{3}[a-z]?)-(?P<cat>[NVABESDR])(?P<seq>\d{2})$")
-ID_LIKE_RE = re.compile(r"\b\d{3}[a-z]?-[A-Z]\d{2}\b")
+# 表の1列目がこの形なら、テストパターンの行とみなす。正しい形（ID_RE）より広くとり、
+# 012-N1・012-n01・012-N001 のような書き誤りを読み飛ばさずにエラーにする
+ID_LIKE_RE = re.compile(r"\d{1,4}[A-Za-z]?-[A-Za-z]{1,3}\d{1,4}")
 FILE_NO_RE = re.compile(r"^No\.(\d{3})")
 PYTEST_MARK_RE = re.compile(r"mark\.spec\(([^)]*)\)")
 COMMENT_MARK_RE = re.compile(r"(?://|#)\s*spec:\s*(.+)")
@@ -61,7 +63,7 @@ def read_spec_ids(spec_dir: Path) -> tuple[dict[str, Path], list[str]]:
             m = ID_RE.match(first)
             where = f"{path}:{lineno}"
             if m is None:
-                errors.append(f"{where}: IDの形式が違う（分類はN/V/A/B/E/S/D/R）: {first}")
+                errors.append(f"{where}: IDの形式が違う（{{番号3桁}}-{{分類}}{{連番2桁}}。分類はN/V/A/B/E/S/D/R）: {first}")
                 continue
             if file_no and not m.group("no").startswith(file_no.group(1)):
                 errors.append(f"{where}: ファイル名の番号（No.{file_no.group(1)}）とIDの番号が違う: {first}")

@@ -12,7 +12,7 @@ description: domaid の作業単位（API・CLIのコマンド・画面の一覧
 1. 一覧で番号の行を探す。API は `docs/基本設計/API一覧.md`（No.001〜499）、CLI のコマンドと画面は `docs/基本設計/機能一覧.md`（No.501〜999）。行が無ければ、一覧に足す案（名前・入口・詳細設計の場所）を出して**止まる**
 2. 状態を確かめる。
    - ブランチ `feature/*-no<番号>` が手元か `origin` にあるか、開いている PR があるか（再開か新規か）
-   - `unit` ラベルの Issue で、タイトルが `No.<3桁>` で始まるものがあるか（`gh api 'repos/Suisan-neki/domaid/issues?labels=unit&state=all&per_page=100'`）
+   - `unit` ラベルの Issue で、タイトルが `No.<3桁>` で始まるものがあるか（`gh api 'repos/Suisan-dev/domaid/issues?labels=unit&state=all&per_page=100'`）
    - テスト設計 `docs/テスト設計/**/No.<3桁>_*.md` があるか
    - 未コミットの変更が無いか。あれば内容を示して**止まる**（破棄しない）
 3. 新規なら、次を実行して出力を示す。まず `--dry-run` で作るものを確かめる。

@@ -1,0 +1,26 @@
+# Gitのフック。入れ方: `npm install` のあと `npx lefthook install`
+commit-msg:
+  commands:
+    commitlint:
+      run: npx --no -- commitlint --edit {1}
+
+pre-commit:
+  parallel: true
+  commands:
+    # 秘密情報の検査。gitleaksが入っていなければ注意だけ出して通す（確実に止めるのはCI）
+    gitleaks:
+      run: |
+        if command -v gitleaks >/dev/null 2>&1; then
+          gitleaks git --pre-commit --staged --redact --no-banner --verbose
+        else
+          echo "gitleaksが入っていないため、秘密情報の検査を飛ばした（brew install gitleaks で入る）" >&2
+        fi
+    # テスト設計のIDの形式とテストの対応（テスト設計を置いた段階2以上で有効）
+    spec-ids:
+      glob: "{docs/テスト設計/**/*.md,tests/spec_pending.txt}"
+      run: |
+        if [ -f scripts/check_spec_ids.py ]; then python3 scripts/check_spec_ids.py --format-only; fi
+    # Rust の書式。重い検査（clippy・test）はフックに入れず、PR の CI（.github/workflows/rust.yml）に任せる
+    rustfmt:
+      glob: "*.rs"
+      run: cargo fmt --check

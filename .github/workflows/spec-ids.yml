@@ -1,0 +1,20 @@
+name: Spec IDs
+# テスト設計（docs/テスト設計/）のIDと、テストに付けた `// spec:` の対応を確かめる。
+# 手元では `python3 scripts/check_spec_ids.py` で同じ確認ができる。
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  spec-ids:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: python3 scripts/check_spec_ids.py

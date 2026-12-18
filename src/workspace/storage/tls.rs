@@ -56,12 +56,16 @@ fn build(ca_file: Option<&str>) -> io::Result<ClientConfig> {
     Ok(builder.with_root_certificates(roots).with_no_client_auth())
 }
 
-/// 接続に渡す TLS の設定。設定は認証局のファイルごとに一度だけ作る（OS の認証局の読み込みを毎回しない）。
-pub(super) fn connector() -> io::Result<MakeRustlsConnect> {
-    static CONFIGS: OnceLock<Mutex<HashMap<Option<String>, ClientConfig>>> = OnceLock::new();
-    let ca_file = std::env::var(DATABASE_CA_FILE)
+/// 指定された認証局のファイル（`DOMAID_DATABASE_CA_FILE`）。
+pub(super) fn ca_file() -> Option<String> {
+    std::env::var(DATABASE_CA_FILE)
         .ok()
-        .filter(|path| !path.trim().is_empty());
+        .filter(|path| !path.trim().is_empty())
+}
+
+/// 接続に渡す TLS の設定。設定は認証局のファイルごとに一度だけ作る（OS の認証局の読み込みを毎回しない）。
+pub(super) fn connector(ca_file: Option<String>) -> io::Result<MakeRustlsConnect> {
+    static CONFIGS: OnceLock<Mutex<HashMap<Option<String>, ClientConfig>>> = OnceLock::new();
     let mut configs = CONFIGS
         .get_or_init(Default::default)
         .lock()

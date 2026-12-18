@@ -280,7 +280,7 @@ pub fn migrate(directory: &Path) -> io::Result<Migration> {
     if let Some(case) = existing {
         // case.json を置いた後、元のファイルの改名を終える前に止まった場合。
         client
-            .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .begin("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .map_err(pg)?;
         if super::latest(&mut client, &case)? != Some(count) {
             return Err(invalid(
@@ -297,7 +297,7 @@ pub fn migrate(directory: &Path) -> io::Result<Migration> {
                 ));
             }
         }
-        client.batch_execute("COMMIT").map_err(pg)?;
+        client.end("COMMIT").map_err(pg)?;
         drop(source);
         let migrated_to = set_aside(directory)?;
         return Ok(Migration {
@@ -308,7 +308,7 @@ pub fn migrate(directory: &Path) -> io::Result<Migration> {
             already_migrated: false,
         });
     }
-    client.batch_execute("BEGIN").map_err(pg)?;
+    client.begin("BEGIN").map_err(pg)?;
     let mut writer = Write {
         client,
         directory: directory.to_path_buf(),
@@ -335,7 +335,7 @@ pub fn migrate(directory: &Path) -> io::Result<Migration> {
         .clone()
         .ok_or_else(|| invalid("旧形式の事例に保存済みの版がありません"))?;
     // 確定 → case.json → 元のファイルの改名の順。改名を終える前に止まると、次の実行が上の分岐で完了させる。
-    writer.client.batch_execute("COMMIT").map_err(pg)?;
+    writer.client.end("COMMIT").map_err(pg)?;
     writer.finished = true;
     drop(source);
     write_case_file(directory, &case)?;

@@ -14,9 +14,12 @@ use std::{
 };
 
 mod legacy;
+mod pool;
 mod tls;
 pub use legacy::Migration;
 pub(super) use legacy::migrate;
+pub use pool::DATABASE_MAX_CONNECTIONS;
+use pool::Pooled;
 pub use tls::DATABASE_CA_FILE;
 
 /// 接続先の環境変数。domaid-ai の `DOMAID_AI_DATABASE_URL` と同じ形の URL を受け取る。
@@ -117,15 +120,20 @@ fn database_url() -> io::Result<String> {
         })
 }
 
-fn connect() -> io::Result<Client> {
+/// 保存先への接続をプールから借りる。新しく開くときだけ、TLS・待ち時間の設定と表の準備をする。
+fn connect() -> io::Result<Pooled> {
     let url = database_url()?;
-    let mut client = Client::connect(&url, tls::connector()?).map_err(pg)?;
-    // SQLite の busy_timeout（5秒）と同じ待ち時間で、他の更新を待つのをやめる。
-    client
-        .batch_execute("SET lock_timeout = '5s'; SET statement_timeout = '60s'")
-        .map_err(pg)?;
-    prepare_schema(&mut client, &url)?;
-    Ok(client)
+    let ca_file = tls::ca_file();
+    pool::Pool::global()?.get((url.clone(), ca_file.clone()), || {
+        let mut client = Client::connect(&url, tls::connector(ca_file)?).map_err(pg)?;
+        // SQLite の busy_timeout（5秒）と同じ待ち時間で、他の更新を待つのをやめる。
+        // 接続ごとの設定なので、使い回しても残る。
+        client
+            .batch_execute("SET lock_timeout = '5s'; SET statement_timeout = '60s'")
+            .map_err(pg)?;
+        prepare_schema(&mut client, &url)?;
+        Ok(client)
+    })
 }
 
 /// 事例ディレクトリを作る前に、保存先へ接続できることを確かめる（失敗して空のディレクトリを残さない）。
@@ -268,7 +276,7 @@ fn latest(client: &mut Client, case: &str) -> io::Result<Option<u64>> {
 }
 
 pub(super) struct Write {
-    client: Client,
+    client: Pooled,
     directory: PathBuf,
     /// 既存の事例。新しいディレクトリでは最初の保存で作る。
     case: Option<String>,
@@ -278,7 +286,7 @@ pub(super) struct Write {
 impl Drop for Write {
     fn drop(&mut self) {
         if !self.finished {
-            let _ = self.client.batch_execute("ROLLBACK");
+            let _ = self.client.end("ROLLBACK");
         }
     }
 }
@@ -286,7 +294,7 @@ impl Write {
     pub(super) fn open(directory: &Path) -> io::Result<Self> {
         let case = case_of(directory)?;
         let mut client = connect()?;
-        client.batch_execute("BEGIN").map_err(pg)?;
+        client.begin("BEGIN").map_err(pg)?;
         let mut writer = Self {
             client,
             directory: directory.to_path_buf(),
@@ -463,7 +471,7 @@ impl Write {
         Ok(())
     }
     fn commit(&mut self) -> io::Result<()> {
-        self.client.batch_execute("COMMIT").map_err(pg)?;
+        self.client.end("COMMIT").map_err(pg)?;
         self.finished = true;
         if self.created
             && let Some(case) = &self.case
@@ -576,10 +584,10 @@ fn read_only<T>(
     let case = case_of(directory)?.ok_or_else(|| invalid("事例の保存済みの版がありません"))?;
     let mut client = connect()?;
     client
-        .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .begin("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .map_err(pg)?;
     let result = read(&mut client, &case);
-    let _ = client.batch_execute(if result.is_ok() { "COMMIT" } else { "ROLLBACK" });
+    let _ = client.end(if result.is_ok() { "COMMIT" } else { "ROLLBACK" });
     result
 }
 

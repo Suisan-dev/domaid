@@ -9,6 +9,12 @@ thiserror = "=2.0.21"
 libc = "=0.2.191"
 rusqlite = { version = "=0.40.2", features = ["bundled"] }
 postgres = "=0.19.15"
+# PostgreSQL への TLS 接続。元の tokio-postgres-rustls は SCRAM のチャネルバインディングが動かないため、修正済みの派生を使う。
+# 暗号の実装は ureq と同じ ring にそろえる（aws-lc-rs の C のビルドを足さない）。
+tokio-postgres-rustls-improved = { version = "=0.17.1", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+rustls-pki-types = { version = "1", features = ["std"] }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "=1.53.1", features = ["rt-multi-thread", "net", "time", "sync"] }
 hyper = { version = "=1.11.1", features = ["http1", "server"] }

@@ -18,7 +18,7 @@ cargo run -- ai test
 cargo run
 ```
 
-表示されたlocalhostのURLを開きます。既定のデータの保存先は`data/app`（事例の記録はPostgreSQL、試行の出力などのファイルはこのディレクトリ）、ポートは8765です。以前の版で作った事例（`workspace.sqlite3`がある事例ディレクトリ）は、開く前に`cargo run -- case migrate data/app/case`でPostgreSQLへ移します。移行の前に`case backup`で全版のJSONを取っておくと安全です。接続はまだTLSに対応していないので、同じ機械か信頼できるネットワークの中のPostgreSQLを使います。設定ファイルはGitの管理対象外で、既存の設定は上書きしません。利用者向け画面にはキーの入力欄を設けません。
+表示されたlocalhostのURLを開きます。既定のデータの保存先は`data/app`（事例の記録はPostgreSQL、試行の出力などのファイルはこのディレクトリ）、ポートは8765です。以前の版で作った事例（`workspace.sqlite3`がある事例ディレクトリ）は、開く前に`cargo run -- case migrate data/app/case`でPostgreSQLへ移します。移行の前に`case backup`で全版のJSONを取っておくと安全です。別の機械やマネージドのPostgreSQLにつなぐときは、URLに`sslmode=require`を付けてTLSを必須にします。TLSではサーバーの証明書と名前を必ず検証します。サーバーが独自の認証局を使う場合（クラウドのマネージドのサービスなど）は、その認証局のPEMファイルを`DOMAID_DATABASE_CA_FILE`に指定します（[事例の保存形式](backend-api.md#事例の保存形式)）。設定ファイルはGitの管理対象外で、既存の設定は上書きしません。利用者向け画面にはキーの入力欄を設けません。
 
 ガイドラインとの照合・試験の案などを使う場合は、運営者が起動時に、AIエージェント（[domaid-ai](https://github.com/Suisan-neki/domaid-ai)）の接続先`EEL_AGENT_URL`と、共有トークンを書いたファイル`EEL_AGENT_TOKEN_FILE`を指定します（[構成図とAI接続](repository-architecture.md)）。未設定・失敗のときは、AIを使う欄を出さないか失敗を示し、確認項目・試験・判定はAIなしで使えます。GitHubのAPIの利用上限を広げる場合は、トークンを書いたファイルを`EEL_GITHUB_TOKEN_FILE`に指定します。読み取りは公開リポジトリだけで、非公開のリポジトリは拒否します。
 
@@ -67,7 +67,7 @@ Cargoパッケージ名とバイナリ名は`domaid`です。旧名称はmugiuru
 
 ## 確認
 
-Rustの試験と`tools/`の結合試験は、`DOMAID_DATABASE_URL`のPostgreSQLを使います。試験は事例ごとに別の行を作るので、消えてよいデータベースを1つ用意すれば共用できます。CIは`postgres:16`のサービスを使います。
+Rustの試験と`tools/`の結合試験は、`DOMAID_DATABASE_URL`のPostgreSQLを使います。試験は事例ごとに別の行を作るので、消えてよいデータベースを1つ用意すれば共用できます。CIは`postgres:16`のサービスを使います。TLSの接続は、CIがTLSを必須にしたPostgreSQLをDockerで起動して確かめます（`.github/scripts/postgres-tls.sh`。手元でも`bash .github/scripts/postgres-tls.sh target/debug/domaid`で実行できます）。
 
 ```bash
 export DOMAID_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/domaid_test

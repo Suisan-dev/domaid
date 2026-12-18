@@ -71,6 +71,9 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo build --locked
+      - name: Connect to PostgreSQL over TLS
+        # TLS を必須にした PostgreSQL を Docker で起動し、証明書の検証とチャネルバインディングを確かめる。
+        run: bash .github/scripts/postgres-tls.sh target/debug/domaid
       - name: Build without the medical examples
         # 本体は医療の見本に依存させない（2026-12-10）。見本を外しても組み立てられることを確かめる。
         run: |

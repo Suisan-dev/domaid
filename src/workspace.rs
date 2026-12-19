@@ -808,6 +808,19 @@ pub fn create_case(
     result
 }
 
+pub use storage::CaseSummary;
+
+/// データの保存先にある事例の一覧の1ページ（No.038）。`DATA_DIR/cases` にディレクトリがあり、
+/// PostgreSQL に版がある事例だけを、最新版の時刻の新しい順に返す。`after` は前のページの最後の
+/// （時刻のマイクロ秒, 事例ID）。
+pub fn list_cases(
+    data: &Path,
+    limit: usize,
+    after: Option<(i64, String)>,
+) -> io::Result<Vec<CaseSummary>> {
+    storage::summaries(&case_ids(data)?, limit, after)
+}
+
 /// 1つの事例だけを置いていた形（`DATA_DIR/case`）を、`DATA_DIR/cases/{case_id}` へ名前を変えて移す。
 /// 中身は変えない。移す先がすでにあれば止まる。移したら、その ID を返す。
 pub fn move_single_case(data: &Path) -> io::Result<Option<String>> {

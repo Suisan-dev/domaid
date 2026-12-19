@@ -242,3 +242,274 @@ fn the_history_records_who_created_the_case_and_why() {
     assert_eq!(history[0]["actor"], "作成者");
     assert_eq!(history[0]["reason"], "新しい事例");
 }
+
+// ---- No.038 事例の一覧 ----
+
+fn list(data: &Data, query: &str) -> Reply {
+    call(&data.0, "GET", &format!("/api/v1/cases{query}"), None)
+}
+
+/// 名前を変えて事例を作り、事例IDを返す。
+fn create_titled(data: &Data, title: &str) -> String {
+    let mut body = valid();
+    body["title"] = title.into();
+    let reply = create(data, &body);
+    assert_eq!(reply.status, 201, "{}", reply.body);
+    reply.body["case_id"].as_str().unwrap().to_owned()
+}
+
+fn ids_of(reply: &Reply) -> Vec<String> {
+    reply.body["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["case_id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.ffffffZ` の形か（数字の位置と区切りの文字を見る）。
+fn assert_rfc3339_utc(text: &str) {
+    let ok = text.len() == 27
+        && text.char_indices().all(|(i, c)| match i {
+            4 | 7 => c == '-',
+            10 => c == 'T',
+            13 | 16 => c == ':',
+            19 => c == '.',
+            26 => c == 'Z',
+            _ => c.is_ascii_digit(),
+        });
+    assert!(ok, "{text}");
+}
+
+// spec: 038-N01
+#[test]
+fn an_empty_data_directory_lists_nothing() {
+    let data = Data::new();
+    let reply = list(&data, "");
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.body["cases"], json!([]));
+    assert_eq!(reply.body["next"], Value::Null);
+}
+
+// spec: 038-N02
+#[test]
+fn cases_are_listed_newest_first_with_their_summary() {
+    let data = Data::new();
+    let older = create_titled(&data, "先に作った事例");
+    let newer = create_titled(&data, "後に作った事例");
+    let reply = list(&data, "");
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(ids_of(&reply), [newer.clone(), older]);
+    for (case, title) in reply.body["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["後に作った事例", "先に作った事例"])
+    {
+        assert_eq!(case["id"], "notice-001");
+        assert_eq!(case["title"], title);
+        assert_eq!(case["revision"], 1);
+        assert_rfc3339_utc(case["updated_at"].as_str().unwrap());
+    }
+    assert_eq!(reply.body["next"], Value::Null);
+}
+
+// spec: 038-N03
+#[test]
+fn an_updated_case_moves_to_the_top() {
+    let data = Data::new();
+    let older = create_titled(&data, "先に作った事例");
+    let newer = create_titled(&data, "後に作った事例");
+    let change = json!({"expected_revision": 1, "actor": "作成者", "reason": "版を足す",
+        "action": {"op": "set_context", "key": "environment", "value": "test"}});
+    let changed = call(
+        &data.0,
+        "POST",
+        &format!("/api/v1/cases/{older}/change"),
+        Some(&change),
+    );
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    let reply = list(&data, "");
+    assert_eq!(ids_of(&reply), [older, newer]);
+    let cases = reply.body["cases"].as_array().unwrap();
+    assert_eq!(cases[0]["revision"], 2);
+    assert!(cases[0]["updated_at"].as_str().unwrap() > cases[1]["updated_at"].as_str().unwrap());
+}
+
+// spec: 038-N04
+#[test]
+fn pages_follow_next_until_every_case_appears_once() {
+    let data = Data::new();
+    for i in 0..5 {
+        create_titled(&data, &format!("事例{i}"));
+    }
+    let all = ids_of(&list(&data, ""));
+    assert_eq!(all.len(), 5);
+    let mut seen = vec![];
+    let mut sizes = vec![];
+    let mut query = "?limit=2".to_owned();
+    loop {
+        let reply = list(&data, &query);
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        let page = ids_of(&reply);
+        sizes.push(page.len());
+        seen.extend(page);
+        match reply.body["next"].as_str() {
+            Some(next) => query = format!("?limit=2&after={next}"),
+            None => break,
+        }
+    }
+    assert_eq!(sizes, [2, 2, 1]);
+    assert_eq!(seen, all);
+}
+
+// spec: 038-N05
+#[test]
+fn cases_saved_at_the_same_time_are_ordered_by_case_id_descending() {
+    let data = Data::new();
+    let a = create_titled(&data, "事例A");
+    let b = create_titled(&data, "事例B");
+    let url = std::env::var("DOMAID_DATABASE_URL").unwrap();
+    let mut client = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+    client
+        .execute(
+            "UPDATE domaid.case_revisions SET committed_at = '2026-01-01T00:00:00Z'
+             WHERE case_id = ANY($1::text[]::uuid[])",
+            &[&vec![a.clone(), b.clone()]],
+        )
+        .unwrap();
+    let mut seen = vec![];
+    let mut query = "?limit=1".to_owned();
+    loop {
+        let reply = list(&data, &query);
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        seen.extend(ids_of(&reply));
+        match reply.body["next"].as_str() {
+            Some(next) => query = format!("?limit=1&after={next}"),
+            None => break,
+        }
+    }
+    let mut expected = vec![a, b];
+    expected.sort();
+    expected.reverse();
+    assert_eq!(seen, expected);
+}
+
+// spec: 038-V01
+#[test]
+fn a_limit_outside_1_to_200_is_rejected() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    for limit in ["0", "201", "abc", "-1"] {
+        let reply = list(&data, &format!("?limit={limit}"));
+        assert_eq!(reply.status, 400, "{limit}: {}", reply.body);
+    }
+}
+
+// spec: 038-V02
+#[test]
+fn a_limit_of_1_or_200_is_accepted() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    let one = list(&data, "?limit=1");
+    assert_eq!(one.status, 200, "{}", one.body);
+    assert_eq!(ids_of(&one).len(), 1);
+    assert_eq!(one.body["next"], Value::Null);
+    assert_eq!(list(&data, "?limit=200").status, 200);
+}
+
+// spec: 038-V03
+#[test]
+fn an_unreadable_after_is_rejected() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    for after in ["x", "1.not-a-case"] {
+        let reply = list(&data, &format!("?after={after}"));
+        assert_eq!(reply.status, 400, "{after}: {}", reply.body);
+    }
+}
+
+// spec: 038-V04
+#[test]
+fn an_unknown_query_item_is_rejected() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    assert_eq!(list(&data, "?offset=1").status, 400);
+}
+
+// spec: 038-V05
+#[test]
+fn a_repeated_or_empty_query_item_is_rejected() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    for query in ["?limit=1&limit=2", "?limit=", "?after="] {
+        let reply = list(&data, query);
+        assert_eq!(reply.status, 400, "{query}: {}", reply.body);
+    }
+}
+
+// spec: 038-V06
+#[test]
+fn a_percent_encoded_query_is_rejected() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    for query in ["?%6Cimit=1", "?limit=%35"] {
+        let reply = list(&data, query);
+        assert_eq!(reply.status, 400, "{query}: {}", reply.body);
+    }
+}
+
+// spec: 038-B01
+#[test]
+fn only_cases_under_the_data_directory_with_revisions_are_listed() {
+    let data = Data::new();
+    let listed = create_titled(&data, "一覧に出る事例");
+    // DATA_DIR/cases の外に CLI と同じ方法で作った事例。
+    workspace::initialize(
+        &data.0.join("outside"),
+        workspace::empty_workspace("outside".into(), "外の事例".into()),
+        "作成者",
+        "外に作る",
+    )
+    .unwrap();
+    let root = workspace::cases_root(&data.0);
+    // case.json の無いディレクトリ。
+    fs::create_dir(root.join("00000000-0000-4000-8000-000000000001")).unwrap();
+    // case.json はあるが、その事例IDの版が PostgreSQL に無いディレクトリ。
+    let missing = "00000000-0000-4000-8000-000000000002";
+    fs::create_dir(root.join(missing)).unwrap();
+    fs::write(
+        root.join(missing).join("case.json"),
+        json!({"schema_version": 1, "case_id": missing}).to_string(),
+    )
+    .unwrap();
+    let reply = list(&data, "");
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(ids_of(&reply), [listed]);
+}
+
+// spec: 038-B02
+#[test]
+fn a_directory_whose_name_differs_from_its_case_file_is_not_listed() {
+    let data = Data::new();
+    let id = create_titled(&data, "元の事例");
+    let root = workspace::cases_root(&data.0);
+    let copy = root.join("00000000-0000-4000-8000-000000000003");
+    fs::create_dir(&copy).unwrap();
+    fs::copy(root.join(&id).join("case.json"), copy.join("case.json")).unwrap();
+    let reply = list(&data, "");
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(ids_of(&reply), [id]);
+}
+
+// spec: 038-D01
+#[test]
+fn listing_does_not_change_a_case() {
+    let data = Data::new();
+    let id = create_titled(&data, "事例");
+    for _ in 0..2 {
+        assert_eq!(list(&data, "").status, 200);
+    }
+    let read = call(&data.0, "GET", &format!("/api/v1/cases/{id}/case"), None);
+    assert_eq!(read.body["workspace"]["revision"], 1);
+}

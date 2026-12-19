@@ -625,3 +625,73 @@ pub(super) fn each_revision(
 
 #[cfg(test)]
 mod tests;
+
+/// 一覧の1件（No.038）。名前と中の ID は最新版の値。
+pub struct CaseSummary {
+    pub case_id: String,
+    pub id: String,
+    pub title: String,
+    pub revision: u64,
+    /// 最新版を保存した時刻（UNIX 時刻のマイクロ秒）。次のページの位置に使う。
+    pub updated_micros: i64,
+    /// 同じ時刻の RFC 3339（UTC、マイクロ秒まで、末尾 `Z`）。桁をそろえてあり、文字列の順が時刻の順になる。
+    pub updated_at: String,
+}
+
+/// `ids` の事例のうち版のあるものを、最新版の時刻の新しい順（同じ時刻は事例IDの降順）に `limit` 件まで読む。
+/// `after` は前のページの最後の（時刻, 事例ID）で、それより後ろだけを返す。
+///
+/// 名前と中の ID は1つの問い合わせでまとめて読む（事例ごとに問い合わせない。事例.md#no038-事例の一覧）。
+/// `id`・`title` は保存のたびに必ず書く項目なので内部結合で読む。どちらかの行が無い壊れた事例は一覧に出ない。
+pub(super) fn summaries(
+    ids: &[String],
+    limit: usize,
+    after: Option<(i64, String)>,
+) -> io::Result<Vec<CaseSummary>> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let limit = i64::try_from(limit).map_err(io::Error::other)?;
+    let (after_micros, after_case) = after.unzip();
+    let mut client = connect()?;
+    let rows = client
+        .query(
+            "WITH latest AS (
+                 SELECT DISTINCT ON (case_id) case_id, revision,
+                        (extract(epoch FROM committed_at) * 1000000)::bigint AS micros,
+                        to_char(committed_at AT TIME ZONE 'UTC',
+                                'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS updated_at
+                 FROM domaid.case_revisions
+                 WHERE case_id = ANY($1::text[]::uuid[])
+                 ORDER BY case_id, revision DESC)
+             SELECT l.case_id::text, l.revision, l.micros, l.updated_at,
+                    convert_from(oi.body, 'UTF8'), convert_from(ot.body, 'UTF8')
+             FROM latest l
+             JOIN domaid.case_entries ei ON ei.case_id = l.case_id AND ei.field = 'id'
+                  AND ei.position = '' AND ei.until_revision IS NULL
+             JOIN domaid.case_objects oi ON oi.case_id = ei.case_id AND oi.sha = ei.sha
+             JOIN domaid.case_entries et ON et.case_id = l.case_id AND et.field = 'title'
+                  AND et.position = '' AND et.until_revision IS NULL
+             JOIN domaid.case_objects ot ON ot.case_id = et.case_id AND ot.sha = et.sha
+             WHERE $2::bigint IS NULL OR (l.micros, l.case_id) < ($2, $3::text::uuid)
+             ORDER BY l.micros DESC, l.case_id DESC
+             LIMIT $4",
+            &[&ids, &after_micros, &after_case, &limit],
+        )
+        .map_err(pg)?;
+    rows.iter()
+        .map(|row| {
+            let text = |index: usize| -> io::Result<String> {
+                serde_json::from_str(row.get::<_, &str>(index)).map_err(io::Error::other)
+            };
+            Ok(CaseSummary {
+                case_id: row.get(0),
+                revision: u64::try_from(row.get::<_, i64>(1)).map_err(io::Error::other)?,
+                updated_micros: row.get(2),
+                updated_at: row.get(3),
+                id: text(4)?,
+                title: text(5)?,
+            })
+        })
+        .collect()
+}

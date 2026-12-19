@@ -597,6 +597,11 @@ fn handle_request(
             );
             result_response(stream, result)
         }
+        ("GET", path) if path == "/api/v1/cases" || path.starts_with("/api/v1/cases?") => {
+            // No.038 事例の一覧。読むだけで、事例を変えない。
+            let query = path.split_once('?').map_or("", |(_, query)| query);
+            result_response(stream, cases::list(data, query))
+        }
         ("POST", "/api/v1/cases") => {
             // No.037 事例の作成。201 と、作った事例を読む経路を Location で返す。
             let result = parse_body::<cases::CreateRequest>(&request.body)

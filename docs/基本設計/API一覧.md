@@ -53,7 +53,7 @@
 | 034 | system-diagram/question | POST | `/api/v1/system-diagram/question` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
 | 035 | system-diagram/dialogue/read | POST | `/api/v1/system-diagram/dialogue/read` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
 | 036 | system-diagram/dialogue | POST | `/api/v1/cases/{case_id}/system-diagram/dialogue` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
-| 037 | cases（作成） | POST | `/api/v1/cases` | 操作トークン | — | [事例.md](../詳細設計/API設計/事例.md#no037-事例の作成) | 未着手 |
+| 037 | cases（作成） | POST | `/api/v1/cases` | 操作トークン | — | [事例.md](../詳細設計/API設計/事例.md#no037-事例の作成) | 実装済み |
 | 038 | cases（一覧） | GET | `/api/v1/cases` | 操作トークン | — | [事例.md](../詳細設計/API設計/事例.md#no038-事例の一覧) | 未着手 |
 
 状態：未着手 → スタブ（形だけ作った）→ 実装中 → 実装済み

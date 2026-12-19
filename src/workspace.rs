@@ -780,7 +780,10 @@ pub fn create_case(
     reason: &str,
 ) -> io::Result<(String, WorkspaceView)> {
     let root = cases_root(data);
-    fs::create_dir_all(&root)?;
+    // 置き場所を作れないのは利用者の入力では直せないので、原因の種類によらず保存の失敗（500）にする
+    // （【設計判断】docs/詳細設計/API設計/事例.md#no037-事例の作成 の「エラー」）。
+    fs::create_dir_all(&root)
+        .map_err(|e| io::Error::other(format!("事例の置き場所を作れません: {e}")))?;
     let mut bytes = [0u8; 12];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     let temporary = root.join(format!(

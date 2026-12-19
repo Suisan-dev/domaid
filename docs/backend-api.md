@@ -32,6 +32,7 @@ APIを呼ぶクライアントは`X-Review-Token`を指定する。POSTは`Conte
 | メソッド・パス | 入力 | 出力・処理 |
 | --- | --- | --- |
 | GET `/api/v1/capabilities` | なし。トークン不要 | API版、機能、上限、解析の限界 |
+| POST `/api/v1/cases` | `{title, id?, actor, reason}` | 事例を作る（No.037）。201 と `{case_id, view}`、`Location: /api/v1/cases/{case_id}/case`。`id` を省くと `case`。知らない項目（テンプレートや事例の中身）は400。同じ内容でも呼ぶたびに別の事例になる。詳細は[事例のAPI設計](詳細設計/API設計/事例.md#no037-事例の作成) |
 | GET `/api/v1/cases/{case_id}/case` | 操作トークン | 最新のWorkspaceView。現在と観測時の判定、適用範囲、未回答、次の確認 |
 | POST `/api/v1/cases/{case_id}/change` | ChangeRequest | 条件・出所・質問・依存先・判断の更新、報告観測の取り込み。更新後のWorkspaceView |
 | POST `/api/v1/cases/{case_id}/compare` | expected_revision、check_id、before_id、after_id | 同じ確認事項の異なる二試行の判定と構成の差・不足 |

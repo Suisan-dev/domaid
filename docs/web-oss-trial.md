@@ -78,7 +78,7 @@ cargo run -- case apply data/app/case data/openemr-trial-001/add-plan.json
 
 生成ツールは要求ファイルを新規に保存するだけで、対象アプリの起動・事例の更新・APIへの送信は行わない。`case apply`を実行する前に内容を確認する。生成後に事例が更新された場合は登録を拒否するため、最新の事例から別の出力ファイル名で作り直す。事例ファイル自体を編集して検証記録を作らない。
 
-`app DATA_DIR`の画面は`DATA_DIR/case`を使う。上の例では`cargo run -- app data/app`を起動して`/user-trial`を開く。API専用サーバーはこの画面を配信しない。計画を登録したことと、実利用者が操作したことは別々に記録する。
+`app DATA_DIR`の画面は`DATA_DIR/cases/{case_id}`の事例を使う（2026-12-19から。以前の`DATA_DIR/case`は起動時にここへ移す）。上の例では`cargo run -- app data/app`を起動して`/user-trial`を開く（事例が1つなら`/cases/{case_id}/user-trial`へ移る）。API専用サーバーはこの画面を配信しない。計画を登録したことと、実利用者が操作したことは別々に記録する。
 
 ## 終了と再試用
 

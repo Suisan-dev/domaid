@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import path from 'node:path';
 import {spawn, spawnSync, execFileSync} from 'node:child_process';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const bin = process.env.REVIEW_BINARY || path.join(root, 'target/debug/domaid'), out = process.env.OUT || path.join(root, 'evaluations/live-openemr-logs'); fs.mkdirSync(out, {recursive: true});
 // 1. 同梱の一覧を、そのバイナリのappから取り出す（手で作り直さない）。
@@ -19,10 +20,11 @@ try {
     app.stderr.on('data', d => { err += d; });
     app.stdout.on('data', d => { s += d; const m = /http:\/\/127\.0\.0\.1:\d+/.exec(s); if (m) { clearTimeout(t); ok(m[0]); } });
   });
+  const at = caseUrl(url, await appCaseId(url));
   const html = await (await fetch(url + '/workbench')).text();
   const token = /name="review-token" content="([^"]+)"/.exec(html)?.[1];
   assert(token, '画面から確認用の識別子を読めない');
-  const response = await fetch(url + '/api/v1/browser-recipes', {headers: {'X-Review-Token': token}});
+  const response = await fetch(at('/api/v1/browser-recipes'), {headers: {'X-Review-Token': token}});
   assert.equal(response.status, 200, '同梱一覧を取得できない');
   catalog = await response.json();
 } finally {

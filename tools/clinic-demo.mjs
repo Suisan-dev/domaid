@@ -15,6 +15,7 @@ import { join, resolve, relative } from 'node:path';
 import { createServer } from 'node:net';
 import { chromium } from 'playwright';
 import { checkIdOf } from '../ui/flow-record.js';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
@@ -68,13 +69,14 @@ try {
   const app = spawn(binary, ['app', data, '--port', '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
   const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  const at = caseUrl(url, await appCaseId(url));
   stage('domaid-ai と domaid を起動した', { agent_commit: record.agent_commit });
 
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 }); page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const sent = [];
-  page.on('response', async r => { if (r.url().includes('/api/v1/agent/')) sent.push({ path: new URL(r.url()).pathname, status: r.status(), body: await r.json().catch(() => null) }); });
+  page.on('response', async r => { if (/\/api\/v1\/(cases\/[^/]+\/)?agent\//.test(r.url())) sent.push({ path: new URL(r.url()).pathname.replace(/^\/api\/v1\/cases\/[^/]+\//, '/api/v1/'), status: r.status(), body: await r.json().catch(() => null) }); });
   await page.addInitScript(() => sessionStorage.setItem('eel-person', JSON.stringify({ name: '架空の開発者', role: 'developer' })));
   const poster = async (name, locator) => { if (locator) await locator.scrollIntoViewIfNeeded(); else await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: join(output, `poster-${name}.png`) }); };
   const shot = async (name, locator) => (locator || page).screenshot({ path: join(output, `clinic-demo-${name}.png`), ...(locator ? {} : { fullPage: true }) });
@@ -228,8 +230,8 @@ try {
 
 async function view(page, url) {
   const token = await page.locator('meta[name=review-token]').getAttribute('content');
-  const v = await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': token } })).json();
-  const flow = await (await page.request.get(url + '/api/v1/flow', { headers: { 'X-Review-Token': token } })).json();
+  const v = await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': token } })).json();
+  const flow = await (await page.request.get(at('/api/v1/flow'), { headers: { 'X-Review-Token': token } })).json();
   const rec = Object.values(flow.records)[0]?.record || {};
   return { view: v, revision: v.workspace.revision, flowChecks: (rec.plan?.tests || []).map(t => checkIdOf(rec.approved?.[t.id])) };
 }

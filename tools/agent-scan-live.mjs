@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, relative } from 'node:path';
 import { createServer } from 'node:net';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
@@ -63,17 +64,18 @@ try {
   const app = spawn(binary, ['app', data, '--port', '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
   const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  const at = caseUrl(url, await appCaseId(url));
   stage('domaidを起動（AIエージェントの設定つき）');
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const agentResponses = [];
-  page.on('response', async r => { if (r.url().includes('/api/v1/agent/')) agentResponses.push({ path: new URL(r.url()).pathname, status: r.status(), body: await r.json().catch(() => null) }); });
+  page.on('response', async r => { if (/\/api\/v1\/(cases\/[^/]+\/)?agent\//.test(r.url())) agentResponses.push({ path: new URL(r.url()).pathname.replace(/^\/api\/v1\/cases\/[^/]+\//, '/api/v1/'), status: r.status(), body: await r.json().catch(() => null) }); });
   await page.addInitScript(() => sessionStorage.setItem('eel-person', JSON.stringify({ name: '架空の開発者', role: 'developer' })));
   const target = new URL(url + '/workbench'); target.search = new URLSearchParams({ url: 'https://github.com/' + REPO, ref: commit }); target.hash = 'expect';
   await page.goto(target.href);
   const scan = page.locator('[data-guideline-scan]'); await scan.waitFor();
-  const before = (await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json()).workspace;
+  const before = (await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json()).workspace;
   stage('確認項目の画面で、ガイドラインとの照合の欄を開いた');
 
   // 4. 架空のシステムの説明を書き、送る内容を確認 → 架空のデータとして確認して送る → 候補を受け取る。
@@ -107,7 +109,7 @@ try {
   }
   assert(sent.body.sources.some(s => s.status === 'used'), '断片を渡した出典が無い');
   assert.equal(await scan.locator('[data-scan-finding]').count(), findings.length);
-  const after = (await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json()).workspace;
+  const after = (await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json()).workspace;
   assert.equal(after.revision, before.revision, '照合で事例の記録は変わらない');
   await scan.locator('details').evaluateAll(ds => ds.forEach(d => { d.open = true; }));
   await scan.screenshot({ path: join(output, 'agent-scan-live-result.png') });
@@ -120,7 +122,7 @@ try {
   await page.locator('#expect-text').fill(written);
   await page.getByRole('button', { name: 'この動作を確かめる' }).click();
   let saved;
-  for (let i = 0; i < 60 && !saved; i++) { saved = (await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json()).workspace.checks.find(c => c.text === written); if (!saved) await new Promise(r => setTimeout(r, 250)); }
+  for (let i = 0; i < 60 && !saved; i++) { saved = (await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json()).workspace.checks.find(c => c.text === written); if (!saved) await new Promise(r => setTimeout(r, 250)); }
   assert(saved, '確認項目が保存されていない');
   assert.match(saved.origin, /ガイドライン照合のAI候補/); assert.match(saved.origin, new RegExp(pick.citations[0].sha256));
   assert.equal(saved.observation, null); assert.deepEqual(saved.aspects ?? [], []);

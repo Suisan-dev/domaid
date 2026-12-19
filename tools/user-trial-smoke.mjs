@@ -5,6 +5,7 @@ import { mkdtemp, rm, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 const root = resolve(import.meta.dirname, '..');
 const temporary = await mkdtemp(join(tmpdir(), 'domaid-user-trial-'));
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
@@ -32,6 +33,8 @@ async function stop() {
 }
 try {
   let url = await start();
+  // 再起動するとポートが変わるので、事例の経路は起動のたびに作り直す（事例IDは変わらない）。
+  let at = caseUrl(url, await appCaseId(url));
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(10000);
@@ -40,8 +43,8 @@ try {
   await page.getByText('試用計画がまだありません。', { exact: false }).waitFor();
   let token = await page.locator('meta[name=review-token]').getAttribute('content');
   const headers = () => ({ 'X-Review-Token': token, 'Content-Type': 'application/json' });
-  const get = async () => (await page.request.get(url + '/api/v1/case', { headers: headers() })).json();
-  const post = async body => page.request.post(url + '/api/v1/change', { headers: headers(), data: body });
+  const get = async () => (await page.request.get(at('/api/v1/case'), { headers: headers() })).json();
+  const post = async body => page.request.post(at('/api/v1/change'), { headers: headers(), data: body });
   await page.getByText('技術者が試用を準備する', { exact: true }).click();
   await page.locator('#preparer').fill('合成の準備者');
   await page.locator('#concern').fill('保存完了が分からないという仮想相談');
@@ -104,9 +107,9 @@ try {
   assert.equal(await page.getByRole('button', { name: 'この内容を試す', exact: true }).count(), 0, '条件変更済み計画から新しい試用を開始できてしまう');
   await page.getByRole('button', { name: '記録を見る', exact: true }).click();
   await page.getByText('A・Bの記録を保存しました。', { exact: false }).waitFor();
-  assert.equal((await page.request.get(url + '/api/v1/case')).status(), 403);
+  assert.equal((await page.request.get(at('/api/v1/case'))).status(), 403);
   const id = session.id;
-  await stop(); url = await start();
+  await stop(); url = await start(); at = caseUrl(url, await appCaseId(url));
   await page.goto(url + '/user-trial?session=' + id);
   await page.getByText('A・Bの記録を保存しました。', { exact: false }).waitFor();
   token = await page.locator('meta[name=review-token]').getAttribute('content');

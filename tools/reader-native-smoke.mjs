@@ -4,6 +4,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
+import {placeCase} from './case-routes.mjs';
 const root=resolve(import.meta.dirname,'..');
 const binary=process.env.REVIEW_BINARY||join(root,'target/debug/domaid');
 const temp=await mkdtemp(join(tmpdir(),'eel-native-reader-'));
@@ -11,14 +12,16 @@ const emptyPath=join(temp,'empty-path');await mkdir(emptyPath);
 const caseDir=join(temp,'case'),tokenPath=join(temp,'api-token');
 const env={...process.env,PATH:emptyPath};
 execFileSync(binary,['case','init',caseDir,'--template','general','--id','native-reader','--title','架空の読取試験','--actor','架空の確認者','--reason','Rustへの移植確認'],{env,stdio:'pipe'});
-const server=spawn(binary,['api',caseDir,'--port','0','--token-file',tokenPath],{env,stdio:['ignore','pipe','pipe']});
+// API はデータの保存先を受け取る。読取（understand）はサーバー全体の経路で、読取記録はデータの保存先の snapshots/ に置く。
+const data=join(temp,'data');placeCase(caseDir,data);
+const server=spawn(binary,['api',data,'--port','0','--token-file',tokenPath],{env,stdio:['ignore','pipe','pipe']});
 let stderr='';server.stderr.on('data',d=>{stderr+=d;});
 try {
  const url=await new Promise((accept,reject)=>{let text='';const timer=setTimeout(()=>reject(Error('native server startup timeout: '+stderr)),10000);server.stdout.on('data',d=>{text+=d;const m=/http:\/\/127\.0\.0\.1:\d+/.exec(text);if(m){clearTimeout(timer);accept(m[0]);}});server.once('exit',code=>{clearTimeout(timer);reject(Error('server exited '+code+': '+stderr));});});
  const token=await readFile(tokenPath,'utf8');
  async function request(body,expected=200){const r=await fetch(url+'/api/v1/understand',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':token},body:JSON.stringify(body)});const data=await r.json();assert.equal(r.status,expected,JSON.stringify(data));return data;}
  const {snapshot}=JSON.parse(await readFile(join(root,'tests/fixtures/reader/navigation.json'),'utf8'));
- async function seed(snapshot){const directory=join(caseDir,'snapshots',snapshot.fullName);await mkdir(directory,{recursive:true});await writeFile(join(directory,snapshot.commit+'.json'),JSON.stringify(snapshot));return {repository:snapshot.fullName,commit:snapshot.commit};}
+ async function seed(snapshot){const directory=join(data,'snapshots',snapshot.fullName);await mkdir(directory,{recursive:true});await writeFile(join(directory,snapshot.commit+'.json'),JSON.stringify(snapshot));return {repository:snapshot.fullName,commit:snapshot.commit};}
  const source=await seed(snapshot);
  const analysis=await request({operation:'analyze',...source,path:'ui/app.ts',line:8});
  assert.equal(analysis.guide.calls.find(c=>c.name==='persist').candidates[0].path,'ui/store.js');

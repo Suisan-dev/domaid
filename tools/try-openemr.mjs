@@ -25,6 +25,7 @@ import { mkdir, writeFile, readFile, access } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
@@ -95,7 +96,7 @@ await writeFile(tokenFile, token, { mode: 0o600 });
 const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const agent = spawn('uv', ['run', '--directory', agentDir, 'domaid-ai', 'serve', '--port', String(port)], { env: { ...process.env, DOMAID_AI_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 children.push(agent);
-let url, reviewToken, stopping = false;
+let url, at, reviewToken, stopping = false;
 const stop = async code => {
   if (stopping) return; stopping = true;
   try { if (url && reviewToken) await collect(); } catch (e) { console.error(`記録の書き出しに失敗しました: ${e.message}`); code = code || 1; }
@@ -108,7 +109,7 @@ process.on('SIGINT', () => stop(0)); process.on('SIGTERM', () => stop(0));
 // 人が対応づけた判定条件、試行と判定を写す。合否はdomaidの値をそのまま写す。
 async function collect() {
   const headers = { 'X-Review-Token': reviewToken };
-  const [view, flow] = await Promise.all([fetch(url + '/api/v1/case', { headers }).then(r => r.json()), fetch(url + '/api/v1/flow', { headers }).then(r => r.json())]);
+  const [view, flow] = await Promise.all([fetch(at('/api/v1/case'), { headers }).then(r => r.json()), fetch(at('/api/v1/flow'), { headers }).then(r => r.json())]);
   const record = flow.records?.[`${repository}@${commit}`]?.record || null;
   const flowChecks = new Set(Object.values(record?.approved || {}).map(a => a?.check_id).filter(Boolean));
   const summary = {
@@ -135,6 +136,7 @@ try {
   const app = spawn(binary, ['app', data, '--port', String(appPort)], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile, EEL_RECIPE_DIR: join(root, 'examples', 'medical') }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   children.push(app);
   url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  at = caseUrl(url, await appCaseId(url));
   reviewToken = /name="review-token" content="([^"]+)"/.exec(await (await fetch(url + '/flow')).text())?.[1];
   assert(reviewToken, '画面から確認用の識別子を読めない');
   const flowUrl = new URL(url + '/flow'); flowUrl.search = new URLSearchParams({ url: 'https://github.com/' + repository, ref: commit }).toString();

@@ -10,6 +10,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const REPO = 'example/monshin';
@@ -49,6 +50,7 @@ try {
     child.stderr.on('data', d => { err += d; });
     child.once('exit', () => { clearTimeout(timer); no(Error(err)); });
   });
+  const at = caseUrl(url, await appCaseId(url));
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url });
@@ -65,13 +67,13 @@ try {
   const citation = (document, page, excerpt) => ({ passage_id: 'mhlw-security:p1:1', source_id: 'mhlw-security', document_id: 'mhlw-security-main', source: document, publisher: '合成', document, version: null, page, origin: 'file:合成', sha256: 'd'.repeat(64), fetched_at: '2026-11-21T00:00:00+00:00', excerpt });
   const finding = (requirement, priority, method) => ({ status: 'candidate', requirement, relevance: 'likely', citations: [citation('合成の安全管理ガイドライン', '24', '利用者の職種に応じて閲覧できる情報を制限する。')], system_refs: ['monshin.py'], personal_data: true, priority, unknowns: [],
     verification: { method, method_label: method, observation: method, support: 'judged', support_note: '合成', executable_check: true, how: '合成' } });
-  await page.route('**/api/v1/agent/flow-scan', route => {
+  await page.route('**/api/v1/cases/*/agent/flow-scan', route => {
     const body = route.request().postDataJSON(); requests.scan.push(body);
     if (!body.confirm) return route.fulfill({ json: preview(body, { system: { summary: body.summary, files: body.files } }) });
     return route.fulfill({ json: { stage: 'sent', status: 'candidate', findings: [finding('閲覧の権限がない職員に、問診の回答を表示しない', 'high', 'readback_output'), finding('問診の回答を、その患者本人の記録に保存する', 'medium', 'stored_file')],
       questions: [{ id: 'q1', text: '院外から使いますか', why: '外部接続の項目に使う', options: ['はい', 'いいえ'] }], sources: [], not_covered: [], priority_rule: '優先度は決まった規則で付けています（合成）', model_call: { response_id: 'fake-scan', response_model: 'fake' } } });
   });
-  await page.route('**/api/v1/agent/plan', route => {
+  await page.route('**/api/v1/cases/*/agent/plan', route => {
     const body = route.request().postDataJSON(); requests.plan.push(body);
     if (!body.confirm) return route.fulfill({ json: preview(body, { findings: body.findings, run: body.run }) });
     const args = (...a) => ['--dir', '.', ...a];
@@ -162,7 +164,7 @@ try {
   // 実行中の画面で、試験ごとに完了の印が付く。
   await page.locator('[data-screen=waiting] [data-progress]').first().waitFor();
   await page.locator('[data-screen=result]').waitFor({ timeout: 120000 });
-  const registered = (await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json()).workspace.checks.filter(c => c.id.startsWith('flow-'));
+  const registered = (await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json()).workspace.checks.filter(c => c.id.startsWith('flow-'));
   assert.equal(registered.length, 2, 'やり直しで確認項目を二重に作らない');
   const states = await page.locator('[data-result]').evaluateAll(rows => rows.map(r => [r.getAttribute('data-finding'), r.getAttribute('data-result')]));
   assert.deepEqual(states, [['f-1', 'ng'], ['f-2', 'ok']], JSON.stringify(states));

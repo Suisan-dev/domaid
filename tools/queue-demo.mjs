@@ -47,7 +47,9 @@ await change({ op: 'add_statement', statement: { id: 'queue-question', kind: 'un
 await change({ op: 'add_architecture_link', link: { id: 'queue-question-link', model_id: 'queue-reference', model_version: 1, object_id: 'request', target: { kind: 'statement', statement_id: 'queue-question' } } });
 // 解析には実際に読んだ固定版のファイルだけを渡す。対象を解析経路で実行しない。
 const tokenPath = join(output, 'api-token');
-const apiServer = spawn(binary, ['api', casePath, '--port', '0', '--token-file', tokenPath], { stdio: ['ignore', 'pipe', 'pipe'] });
+// API はデータの保存先を受け取る。読取の解析（understand）はサーバー全体の経路で、事例は使わない。
+const apiData = join(output, 'api-data'); await mkdir(apiData, { recursive: true });
+const apiServer = spawn(binary, ['api', apiData, '--port', '0', '--token-file', tokenPath], { stdio: ['ignore', 'pipe', 'pipe'] });
 try {
   const url = await new Promise((accept, reject) => {
     let text = ''; const timer = setTimeout(() => reject(Error('reader API timeout')), 10000);
@@ -58,7 +60,7 @@ try {
   const line = content.split('\n').findIndex(line => line.trim().startsWith('def call(')) + 1;
   assert.ok(line > 0);
   const snapshot = { schema: 1, fullName: source.repository, commit: beforeCommit, reference: beforeCommit, truncated: false, files: { [appPath]: content }, inventory: [{ path: appPath, size: Buffer.byteLength(content), mode: '100644', sha: git('rev-parse', beforeCommit + ':' + appPath) }], omitted: [] };
-  const snapshotDirectory=join(casePath,'snapshots',snapshot.fullName);await mkdir(snapshotDirectory,{recursive:true});await writeFile(join(snapshotDirectory,snapshot.commit+'.json'),JSON.stringify(snapshot));
+  const snapshotDirectory=join(apiData,'snapshots',snapshot.fullName);await mkdir(snapshotDirectory,{recursive:true});await writeFile(join(snapshotDirectory,snapshot.commit+'.json'),JSON.stringify(snapshot));
   const response = await fetch(url + '/api/v1/understand', { method: 'POST', headers: { 'X-Review-Token': await readFile(tokenPath, 'utf8'), 'Content-Type': 'application/json' }, body: JSON.stringify({ operation: 'analyze', repository: snapshot.fullName, commit: snapshot.commit, path: appPath, line }) });
   const analysis = await response.json(); assert.equal(response.status, 200, JSON.stringify(analysis));
   assert.ok(JSON.stringify(analysis).includes('call'));

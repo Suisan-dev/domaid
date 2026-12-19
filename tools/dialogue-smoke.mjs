@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
 import { startSyntheticArchitectureAI } from './system-diagram-fixture.mjs';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 const root=resolve(import.meta.dirname,'..'), temp=await mkdtemp(join(tmpdir(),'eel-dialogue-')), data=join(temp,'app');
 const snapshot=JSON.parse(await readFile(join(root,'tests/fixtures/reader/system.json'),'utf8'));
 snapshot.inventory.push({path:'interface/forms/soap/save.php',mode:'100644'});
@@ -55,11 +56,12 @@ const child=spawn(binary,['app',data,'--port','0'],{env,stdio:['ignore','pipe','
 let browser,page;
 try{
   const url=await new Promise((ok,no)=>{let out='',error='';const timer=setTimeout(()=>no(Error(error||'startup timeout')),15000);child.stderr.on('data',d=>error+=d);child.stdout.on('data',d=>{out+=d;const m=/http:\/\/127\.0\.0\.1:\d+/.exec(out);if(m){clearTimeout(timer);ok(m[0]);}});child.once('exit',()=>{clearTimeout(timer);no(Error(error));});});
+  const at = caseUrl(url, await appCaseId(url));
   if(process.env.EEL_DIALOGUE_API_ONLY==='1'){
     const queries=()=>native?ai.state.sent.filter(v=>v.messages[0].content.includes('request_id')).map(v=>({query:JSON.parse(v.messages[1].content.split('今回の入力:\n')[1])})):calls;
     const html=await (await fetch(url)).text(),token=/name="review-token" content="([^"]+)"/.exec(html)[1],headers={'X-Review-Token':token,'Content-Type':'application/json'};
-    const post=async(path,data)=>{const r=await fetch(url+'/api/v1/'+path,{method:'POST',headers,body:JSON.stringify(data)});return {status:r.status,body:await r.json()};};
-    const view=async()=> (await fetch(url+'/api/v1/case',{headers})).json();
+    const post=async(path,data)=>{const r=await fetch(at('/api/v1/' + path),{method:'POST',headers,body:JSON.stringify(data)});return {status:r.status,body:await r.json()};};
+    const view=async()=> (await fetch(at('/api/v1/case'),{headers})).json();
     const change=async(action)=>{const v=await view(),r=await post('change',{expected_revision:v.workspace.revision,actor:'合成の開発者',reason:'対話から検証結果への接続確認',action});assert.equal(r.status,200,JSON.stringify(r.body));return r.body;};
     const generated=await post('system-diagram',{repository:snapshot.fullName,commit:snapshot.commit});assert.equal(generated.status,200);
     const binding={repository:snapshot.fullName,commit:snapshot.commit,revision:generated.body.result.model_revision,object_id:generated.body.result.nodes.find(n=>n.role==='database').id};
@@ -91,8 +93,8 @@ try{
   browser=await chromium.launch({headless:true,executablePath:process.env.REVIEW_BROWSER_EXECUTABLE||undefined,args:['--no-sandbox']});
   page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(url);const token=await page.locator('meta[name=review-token]').getAttribute('content'), headers={'X-Review-Token':token,'Content-Type':'application/json'};
-  const post=async(path,data)=>{const r=await page.request.post(url+'/api/v1/'+path,{headers,data});return {status:r.status(),body:await r.json()};};
-  const view=async()=> (await page.request.get(url+'/api/v1/case',{headers})).json();
+  const post=async(path,data)=>{const r=await page.request.post(at('/api/v1/' + path),{headers,data});return {status:r.status(),body:await r.json()};};
+  const view=async()=> (await page.request.get(at('/api/v1/case'),{headers})).json();
   const change=async(action)=>{const v=await view();const r=await post('change',{expected_revision:v.workspace.revision,actor:'合成の開発者',reason:'対話から検証結果へ接続する試験',action});assert.equal(r.status,200,JSON.stringify(r.body));return r.body;};
   await page.locator('#repository-url').fill('https://github.com/'+snapshot.fullName);
   await page.getByText('ブランチ・コミットを指定する',{exact:true}).click();await page.locator('#repository-ref').fill(snapshot.commit);await page.getByRole('button',{name:'構成図を作成する',exact:true}).click();

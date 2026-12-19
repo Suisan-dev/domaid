@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, relative } from 'node:path';
 import { createServer } from 'node:net';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
@@ -63,18 +64,19 @@ try {
   const app = spawn(binary, ['app', data, '--port', '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
   const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  const at = caseUrl(url, await appCaseId(url));
   stage('domaidを起動（AIエージェントの設定つき）');
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const agentResponses = [];
-  page.on('response', async r => { if (r.url().includes('/api/v1/agent/')) agentResponses.push({ path: new URL(r.url()).pathname, status: r.status(), body: await r.json().catch(() => null) }); });
+  page.on('response', async r => { if (/\/api\/v1\/(cases\/[^/]+\/)?agent\//.test(r.url())) agentResponses.push({ path: new URL(r.url()).pathname.replace(/^\/api\/v1\/cases\/[^/]+\//, '/api/v1/'), status: r.status(), body: await r.json().catch(() => null) }); });
   await page.addInitScript(() => sessionStorage.setItem('eel-person', JSON.stringify({ name: '架空の開発者', role: 'developer' })));
   await page.goto(url + '/workbench');
   const reviewToken = await page.locator('meta[name=review-token]').getAttribute('content'), headers = { 'X-Review-Token': reviewToken, 'Content-Type': 'application/json' };
-  const view = async () => (await page.request.get(url + '/api/v1/case', { headers })).json();
+  const view = async () => (await page.request.get(at('/api/v1/case'), { headers })).json();
   const checkId = 'sjl-t-agent';
-  const r = await page.request.post(url + '/api/v1/change', { headers, data: { expected_revision: (await view()).workspace.revision, actor: '架空の開発者', reason: 'AIエージェントの通し確認', action: { op: 'add_check', check: {
+  const r = await page.request.post(at('/api/v1/change'), { headers, data: { expected_revision: (await view()).workspace.revision, actor: '架空の開発者', reason: 'AIエージェントの通し確認', action: { op: 'add_check', check: {
     id: checkId, version: 1, text: '架空のタスクを追加すると、保存先に書き込まれ、後から一覧で読み直せる', origin: '架空の確認項目（通し確認用）',
     source: { repository: REPO, commit, path: 't.py', line: 1, end_line: 1 }, observation: null, rule: 'manual_only', dependencies: [], questions: [] } } } });
   assert.equal(r.status(), 200, await r.text());

@@ -12,6 +12,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..'), live = process.argv.includes('--live');
 const recipe = JSON.parse(await readFile(join(root, 'examples/medical/openemr-browser/soap-recipe.json'), 'utf8'));
@@ -59,12 +60,13 @@ try {
     child.stderr.on('data', d => { err += d; });
     child.once('exit', () => { clearTimeout(timer); no(Error(err)); });
   });
+  const at = caseUrl(url, await appCaseId(url));
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(15000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => sessionStorage.setItem('eel-person', JSON.stringify({ name: '合成の開発者', role: 'developer' })));
   const token = async () => page.locator('meta[name=review-token]').getAttribute('content');
-  const view = async () => (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': await token() } })).json();
+  const view = async () => (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': await token() } })).json();
   const send = async name => { await page.locator('[data-preview]').waitFor(); await page.locator('#agree').check(); await page.getByRole('button', { name, exact: true }).click(); };
   const flowUrl = sha => { const u = new URL(url + '/flow'); u.search = new URLSearchParams({ url: 'https://github.com/' + repository, ref: sha }).toString(); return u.href; };
   const flowToResults = async sha => {
@@ -113,7 +115,7 @@ try {
   let sent;
   if (!live) {
     await page.route('**/api/v1/prepare', route => route.fulfill({ json: { executed: false } }));
-    await page.route('**/api/v1/execute', route => { sent = route.request().postDataJSON(); return route.fulfill({ status: 400, json: { error: '合成試験：実行直前で停止' } }); });
+    await page.route('**/api/v1/cases/*/execute', route => { sent = route.request().postDataJSON(); return route.fulfill({ status: 400, json: { error: '合成試験：実行直前で停止' } }); });
   }
   await page.getByRole('button', { name: '試験を始める', exact: true }).click();
   let liveSummary = null;
@@ -164,7 +166,7 @@ try {
   // 別の版の試験に実行済みの結果（期待と異なる・観測した）があっても、照合したコミットの不足・期待どおりとして数えない。
   // 事例の記録の観測の状態を差し替えて確かめる。
   let observedAs = null;
-  await page.route('**/api/v1/case', async route => {
+  await page.route('**/api/v1/cases/*/case', async route => {
     const response = await route.fetch(); const json = await response.json();
     if (observedAs) for (const cv of json.checks) for (const a of cv.coverage?.aspects || []) if (a.id === 'f-2') {
       Object.assign(a, observedAs === 'contradicted' ? { status: 'contradicted', status_label: '期待と異なる', detail: '合成の結果' } : { status: 'observed', status_label: '観測した', detail: '合成の結果' });

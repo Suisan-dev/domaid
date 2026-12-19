@@ -1,4 +1,4 @@
-import { apiRequest } from "./api.js";
+import { apiRequest, caseBase, screenUrl } from "./api.js";
 import { mountDiagram, objectTitle, selectDiagramObject, resizeDiagram, zoomDiagram } from '/ui/repository-diagram.js';
 const $ = id => document.getElementById(id);
 const state = { audience: 'developer', source: null, overview: null, graph: null, selected: null, view: null, sequence: 0, loading: false, saving: false, draftKey: null, preparation: null, dialogue: null, dialogueSequence: 0 };
@@ -120,7 +120,7 @@ function setExplanation(audience) {
   if (state.source) { screen('system'); renderOverview(); run(renderGraph); selectNode(state.selected); renderConcerns(); }
 }
 $('change-detail').addEventListener('click', () => { saveDraft(); setExplanation(state.audience === 'developer' ? 'operator' : 'developer'); });
-$('change-repository').addEventListener('click', () => { saveDraft(); state.sequence++; state.dialogueSequence++; state.dialogue = null; state.loading = false; $('load-repository').disabled = false; status(''); state.source = null; state.overview = null; state.graph = null; state.selected = null; state.draftKey = null; state.preparation = null; $('repository-url').value = ''; $('repository-ref').value = ''; document.querySelector('.repository-options').open = false; screen('repository'); renderVerificationHistory(); history.pushState(null, '', '/'); });
+$('change-repository').addEventListener('click', () => { saveDraft(); state.sequence++; state.dialogueSequence++; state.dialogue = null; state.loading = false; $('load-repository').disabled = false; status(''); state.source = null; state.overview = null; state.graph = null; state.selected = null; state.draftKey = null; state.preparation = null; $('repository-url').value = ''; $('repository-ref').value = ''; document.querySelector('.repository-options').open = false; screen('repository'); renderVerificationHistory(); history.pushState(null, '', caseBase()); });
 $('select-whole').addEventListener('click', () => selectNode(null));
 $('diagram-fit').addEventListener('click', () => resizeDiagram($('repository-diagram'), 'fit'));
 $('diagram-readable').addEventListener('click', () => resizeDiagram($('repository-diagram'), 'readable'));
@@ -166,7 +166,7 @@ async function openRepository(url, reference, record = true) {
     selectNode(focus); renderConcerns(); screen('system');
     await renderGraph();
     if (seq !== state.sequence) return;
-    if (record) history.pushState(null, '', `/?url=${encodeURIComponent(url)}&ref=${encodeURIComponent(read.source.commit)}&diagram=${encodeURIComponent(map.result.model_revision)}${focus ? `&focus=${encodeURIComponent(focus.id)}` : ''}`);
+    if (record) history.pushState(null, '', `${caseBase()}?url=${encodeURIComponent(url)}&ref=${encodeURIComponent(read.source.commit)}&diagram=${encodeURIComponent(map.result.model_revision)}${focus ? `&focus=${encodeURIComponent(focus.id)}` : ''}`);
     status('構成図を表示しました。気になる部分を選んでください。');
   }, () => seq === state.sequence);
   if (seq === state.sequence) { state.loading = false; $('load-repository').disabled = false; }
@@ -215,7 +215,7 @@ function renderConcerns() {
     if (target && (!m.model_revision || m.model_revision === state.graph.model_revision)) card.append(button('図のこの部分を見る', () => { selectNode(target); $('repository-diagram').scrollIntoView({ block: 'center' }); }));
     else if (m.model_revision) card.append(button('疑問を残した図を見る', () => run(async () => {
       await api('system-diagram', { repository: m.repository, commit: m.commit, revision: m.model_revision });
-      const url = new URL('/', location.origin); url.searchParams.set('url', 'https://github.com/' + m.repository); url.searchParams.set('ref', m.commit); url.searchParams.set('diagram', m.model_revision); if (m.node) url.searchParams.set('focus', m.node);
+      const url = screenUrl(''); url.searchParams.set('url', 'https://github.com/' + m.repository); url.searchParams.set('ref', m.commit); url.searchParams.set('diagram', m.model_revision); if (m.node) url.searchParams.set('focus', m.node);
       history.pushState(null, '', url.pathname + url.search); await openRepository('https://github.com/' + m.repository, m.commit, false);
     })));
 
@@ -293,7 +293,7 @@ function renderVerificationHistory() {
     const card = el('article', { className: 'verification-item', 'data-check-summary': check.id }, el('h3', {}, check.text));
     card.append(el('p', { className: 'note' }, source?.repository && source.commit ? `${source.repository} @ ${source.commit.slice(0, 12)}・条件の版 ${check.version}` : `対象コードは未設定・条件の版 ${check.version}`));
     card.append(el('p', {}, result?.evidence.length ? `検証結果：${({ satisfied: '条件を満たす', not_satisfied: '条件を満たさない', unknown: '証拠不足・判定不能' })[result.verdict]}。${result.reason}` : '未実行。検証項目を登録した段階です。'));
-    const url = new URL('/workbench', location.origin);
+    const url = screenUrl('workbench');
     if (source?.repository && source.commit) { url.searchParams.set('url', 'https://github.com/' + source.repository); url.searchParams.set('ref', source.commit); url.searchParams.set('check', check.id); }
     if (origin && typeof origin.model_revision === 'string' && /^[0-9a-f]{64}$/.test(origin.model_revision)) { url.searchParams.set('system_ref', origin.commit); url.searchParams.set('diagram', origin.model_revision); url.searchParams.set('from', 'system'); if (typeof origin.node === 'string') url.searchParams.set('focus', origin.node); }
     const actions = el('div', { className: 'button-row' }, el('a', { href: url.pathname + url.search + '#trial' }, '検証の設定を開く'));

@@ -1,4 +1,4 @@
-import { apiRequest } from "./api.js";
+import { apiRequest, screenUrl } from "./api.js";
 // 人が操作した内容は自己申告として保存する。リンクを開いただけで試用済みにはしない。
 const $ = id => document.getElementById(id);
 let view, busy = false, displacedDraft = null, handoffRevision = null;
@@ -61,7 +61,7 @@ function planCurrent(plan) {
     && entries(plan.context) === entries(view.workspace.context);
 }
 function evidenceLink(evidence, variant) {
-  const url = new URL('/workbench', location.origin);
+  const url = screenUrl('workbench');
   url.searchParams.set('url', 'https://github.com/' + variant.source.repository);
   url.searchParams.set('ref', variant.source.commit);
   url.searchParams.set('check', evidence.check_id);

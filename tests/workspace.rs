@@ -19,10 +19,11 @@ impl Sandbox {
                 .0,
         )
     }
+    /// データの保存先（`data`）の cases/{case_id} に事例を作る。API はこの形の事例だけを扱う。
     fn case(&self) -> PathBuf {
-        let p = self.0.join("case");
-        initialize(&p, support::workspace(), "作成者", "合成の確認").unwrap();
-        p
+        let data = self.0.join("data");
+        let (id, _) = create_case(&data, support::workspace(), "作成者", "合成の確認").unwrap();
+        cases_root(&data).join(id)
     }
     fn trial(&self) -> ReportedTrace {
         support::trace(&[ObservationOutcome::Pass])
@@ -146,10 +147,18 @@ fn http(
 ) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let case = path.to_owned();
+    // path は <データの保存先>/cases/{case_id}。事例に属する経路は事例IDの下へ送る。
+    let id = path.file_name().unwrap().to_str().unwrap();
+    let route = match route.strip_prefix("/api/v1/") {
+        Some(rest) if review::case_route(rest.split('?').next().unwrap()) => {
+            format!("/api/v1/cases/{id}/{rest}")
+        }
+        _ => route.to_owned(),
+    };
+    let data = path.parent().unwrap().parent().unwrap().to_owned();
     let server = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        review::handle_connection(stream, &case, "test-token").unwrap();
+        review::handle_connection(stream, &data, "test-token").unwrap();
     });
     let mut stream = TcpStream::connect(address).unwrap();
     let host = host_override
@@ -706,4 +715,101 @@ fn link_changes_requires_auth_and_rejects_settings_without_trial_checks() {
         serde_json::json!([]),
         "対応づけのない確認項目"
     );
+}
+
+#[test]
+fn case_routes_are_served_only_under_the_case_id() {
+    let s = Sandbox::new();
+    let case = s.case();
+    let data = case.parent().unwrap().parent().unwrap().to_owned();
+    let id = case.file_name().unwrap().to_str().unwrap().to_owned();
+    let raw = |route: &str| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let data = data.clone();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            review::handle_connection(stream, &data, "test-token").unwrap();
+        });
+        let mut stream = TcpStream::connect(address).unwrap();
+        write!(
+            stream,
+            "GET {route} HTTP/1.1\r\nHost: {address}\r\nX-Review-Token: test-token\r\n\r\n"
+        )
+        .unwrap();
+        let mut result = String::new();
+        stream.read_to_string(&mut result).unwrap();
+        server.join().unwrap();
+        result
+    };
+    let ok = raw(&format!("/api/v1/cases/{id}/case"));
+    assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+    assert!(ok.contains("\"revision\":1"));
+    // 事例IDなしの事例の経路は別名として残さず、移った先を示す。
+    let moved = raw("/api/v1/case");
+    assert!(moved.starts_with("HTTP/1.1 410"), "{moved}");
+    assert!(moved.contains("/api/v1/cases/{case_id}/case"));
+    for (route, status) in [
+        // 形の違う事例ID（大文字・短い・パスをたどる文字）は400。
+        (format!("/api/v1/cases/{}/case", id.to_uppercase()), 400),
+        ("/api/v1/cases/not-a-case/case".to_owned(), 400),
+        ("/api/v1/cases/../case".to_owned(), 400),
+        // 形は正しいが無い事例は404。
+        (
+            "/api/v1/cases/00000000-0000-4000-8000-000000000000/case".to_owned(),
+            404,
+        ),
+        // 事例に属さない経路を事例IDの下で呼んでも受け付けない。
+        (format!("/api/v1/cases/{id}/profiles"), 404),
+        (format!("/api/v1/cases/{id}/"), 404),
+    ] {
+        let response = raw(&route);
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status}")),
+            "{route}: {response}"
+        );
+    }
+    // サーバー全体の経路は事例IDなしのまま。
+    assert!(raw("/api/v1/profiles").starts_with("HTTP/1.1 200"));
+}
+
+#[test]
+fn a_new_case_is_named_by_its_id_and_a_single_case_moves_under_cases() {
+    let s = Sandbox::new();
+    let data = s.0.join("data");
+    assert!(case_ids(&data).unwrap().is_empty());
+    let (first, view) = create_case(&data, support::workspace(), "作成者", "合成の確認").unwrap();
+    assert_eq!(view.workspace.revision, 1);
+    assert!(is_case_id(&first));
+    assert_eq!(
+        case_directory(&data, &first).unwrap(),
+        cases_root(&data).join(&first)
+    );
+    // 失敗した作成は、途中のディレクトリを残さない。
+    assert!(create_case(&data, support::workspace(), "", "空の記入者").is_err());
+    assert_eq!(fs::read_dir(cases_root(&data)).unwrap().count(), 1);
+    // 1つの事例だけを置いていた形（DATA_DIR/case）は、中身を変えずに cases/{case_id} へ移す。
+    let single = s.0.join("single");
+    let older = single.join("case");
+    initialize(&older, support::workspace(), "作成者", "古い置き場所").unwrap();
+    let before = serde_json::to_value(load(&older).unwrap()).unwrap();
+    let moved = move_single_case(&single).unwrap().unwrap();
+    assert!(!older.exists());
+    assert_eq!(
+        serde_json::to_value(load(&case_directory(&single, &moved).unwrap()).unwrap()).unwrap(),
+        before
+    );
+    assert_eq!(move_single_case(&single).unwrap(), None);
+    // 移す先がすでにあれば、どちらも動かさずに止まる。
+    fs::create_dir(&older).unwrap();
+    fs::copy(
+        cases_root(&single).join(&moved).join("case.json"),
+        older.join("case.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        move_single_case(&single).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert!(older.exists());
 }

@@ -691,12 +691,8 @@ pub(crate) fn check_storage() -> io::Result<()> {
 pub fn migrate(directory: &Path) -> io::Result<Migration> {
     storage::migrate(directory)
 }
-pub fn initialize(
-    directory: &Path,
-    mut workspace: Workspace,
-    actor: &str,
-    reason: &str,
-) -> io::Result<WorkspaceView> {
+/// 新しい事例として保存できるかを、ディレクトリや保存先に触れる前に確かめる。版は1にする。
+fn check_new(workspace: &mut Workspace, actor: &str, reason: &str) -> io::Result<()> {
     nonempty(actor, "記入者")?;
     nonempty(reason, "理由")?;
     if !workspace.evidence.is_empty()
@@ -709,10 +705,20 @@ pub fn initialize(
         return Err(invalid("新しい事例へ既存の根拠・判断履歴は混入できません"));
     }
     workspace.revision = 1;
-    validate(&workspace)?;
+    validate(workspace)?;
     for check in &workspace.checks {
         active_rule(&check.rule)?;
     }
+    Ok(())
+}
+
+pub fn initialize(
+    directory: &Path,
+    mut workspace: Workspace,
+    actor: &str,
+    reason: &str,
+) -> io::Result<WorkspaceView> {
+    check_new(&mut workspace, actor, reason)?;
     storage::check_available()?;
     if let Some(parent) = directory.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
@@ -773,17 +779,17 @@ pub fn case_ids(data: &Path) -> io::Result<Vec<String>> {
 /// ディレクトリの名前は事例の ID（PostgreSQL が振る UUID）にする。ID は保存するまで分からないので、
 /// 一時的な名前（`.new-…`）で作って版1を書いてから名前を変える。途中のディレクトリを
 /// 事例として数えない（`case_ids` は UUID の名前だけを見る）ため、失敗したら一時的なディレクトリを消す。
+///
+/// 入力の検査はディレクトリを作る前に済ませる（不正な入力では何も作らない）。
 pub fn create_case(
     data: &Path,
-    workspace: Workspace,
+    mut workspace: Workspace,
     actor: &str,
     reason: &str,
 ) -> io::Result<(String, WorkspaceView)> {
+    check_new(&mut workspace, actor, reason)?;
     let root = cases_root(data);
-    // 置き場所を作れないのは利用者の入力では直せないので、原因の種類によらず保存の失敗（500）にする
-    // （【設計判断】docs/詳細設計/API設計/事例.md#no037-事例の作成 の「エラー」）。
-    fs::create_dir_all(&root)
-        .map_err(|e| io::Error::other(format!("事例の置き場所を作れません: {e}")))?;
+    fs::create_dir_all(&root)?;
     let mut bytes = [0u8; 12];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     let temporary = root.join(format!(

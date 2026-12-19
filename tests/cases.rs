@@ -267,6 +267,20 @@ fn ids_of(reply: &Reply) -> Vec<String> {
         .collect()
 }
 
+/// `YYYY-MM-DDTHH:MM:SS.ffffffZ` の形か（数字の位置と区切りの文字を見る）。
+fn assert_rfc3339_utc(text: &str) {
+    let ok = text.len() == 27
+        && text.char_indices().all(|(i, c)| match i {
+            4 | 7 => c == '-',
+            10 => c == 'T',
+            13 | 16 => c == ':',
+            19 => c == '.',
+            26 => c == 'Z',
+            _ => c.is_ascii_digit(),
+        });
+    assert!(ok, "{text}");
+}
+
 // spec: 038-N01
 #[test]
 fn an_empty_data_directory_lists_nothing() {
@@ -286,15 +300,17 @@ fn cases_are_listed_newest_first_with_their_summary() {
     let reply = list(&data, "");
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(ids_of(&reply), [newer.clone(), older]);
-    let first = &reply.body["cases"][0];
-    assert_eq!(first["id"], "notice-001");
-    assert_eq!(first["title"], "後に作った事例");
-    assert_eq!(first["revision"], 1);
-    let updated = first["updated_at"].as_str().unwrap();
-    assert!(
-        updated.len() >= 20 && updated.as_bytes()[10] == b'T' && updated.ends_with('Z'),
-        "{updated}"
-    );
+    for (case, title) in reply.body["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["後に作った事例", "先に作った事例"])
+    {
+        assert_eq!(case["id"], "notice-001");
+        assert_eq!(case["title"], title);
+        assert_eq!(case["revision"], 1);
+        assert_rfc3339_utc(case["updated_at"].as_str().unwrap());
+    }
     assert_eq!(reply.body["next"], Value::Null);
 }
 
@@ -347,6 +363,38 @@ fn pages_follow_next_until_every_case_appears_once() {
     assert_eq!(seen, all);
 }
 
+// spec: 038-N05
+#[test]
+fn cases_saved_at_the_same_time_are_ordered_by_case_id_descending() {
+    let data = Data::new();
+    let a = create_titled(&data, "事例A");
+    let b = create_titled(&data, "事例B");
+    let url = std::env::var("DOMAID_DATABASE_URL").unwrap();
+    let mut client = postgres::Client::connect(&url, postgres::NoTls).unwrap();
+    client
+        .execute(
+            "UPDATE domaid.case_revisions SET committed_at = '2026-01-01T00:00:00Z'
+             WHERE case_id = ANY($1::text[]::uuid[])",
+            &[&vec![a.clone(), b.clone()]],
+        )
+        .unwrap();
+    let mut seen = vec![];
+    let mut query = "?limit=1".to_owned();
+    loop {
+        let reply = list(&data, &query);
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        seen.extend(ids_of(&reply));
+        match reply.body["next"].as_str() {
+            Some(next) => query = format!("?limit=1&after={next}"),
+            None => break,
+        }
+    }
+    let mut expected = vec![a, b];
+    expected.sort();
+    expected.reverse();
+    assert_eq!(seen, expected);
+}
+
 // spec: 038-V01
 #[test]
 fn a_limit_outside_1_to_200_is_rejected() {
@@ -389,6 +437,28 @@ fn an_unknown_query_item_is_rejected() {
     assert_eq!(list(&data, "?offset=1").status, 400);
 }
 
+// spec: 038-V05
+#[test]
+fn a_repeated_or_empty_query_item_is_rejected() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    for query in ["?limit=1&limit=2", "?limit=", "?after="] {
+        let reply = list(&data, query);
+        assert_eq!(reply.status, 400, "{query}: {}", reply.body);
+    }
+}
+
+// spec: 038-V06
+#[test]
+fn a_percent_encoded_query_is_rejected() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    for query in ["?%6Cimit=1", "?limit=%35"] {
+        let reply = list(&data, query);
+        assert_eq!(reply.status, 400, "{query}: {}", reply.body);
+    }
+}
+
 // spec: 038-B01
 #[test]
 fn only_cases_under_the_data_directory_with_revisions_are_listed() {
@@ -416,6 +486,20 @@ fn only_cases_under_the_data_directory_with_revisions_are_listed() {
     let reply = list(&data, "");
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(ids_of(&reply), [listed]);
+}
+
+// spec: 038-B02
+#[test]
+fn a_directory_whose_name_differs_from_its_case_file_is_not_listed() {
+    let data = Data::new();
+    let id = create_titled(&data, "元の事例");
+    let root = workspace::cases_root(&data.0);
+    let copy = root.join("00000000-0000-4000-8000-000000000003");
+    fs::create_dir(&copy).unwrap();
+    fs::copy(root.join(&id).join("case.json"), copy.join("case.json")).unwrap();
+    let reply = list(&data, "");
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(ids_of(&reply), [id]);
 }
 
 // spec: 038-D01

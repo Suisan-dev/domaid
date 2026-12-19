@@ -242,3 +242,190 @@ fn the_history_records_who_created_the_case_and_why() {
     assert_eq!(history[0]["actor"], "作成者");
     assert_eq!(history[0]["reason"], "新しい事例");
 }
+
+// ---- No.038 事例の一覧 ----
+
+fn list(data: &Data, query: &str) -> Reply {
+    call(&data.0, "GET", &format!("/api/v1/cases{query}"), None)
+}
+
+/// 名前を変えて事例を作り、事例IDを返す。
+fn create_titled(data: &Data, title: &str) -> String {
+    let mut body = valid();
+    body["title"] = title.into();
+    let reply = create(data, &body);
+    assert_eq!(reply.status, 201, "{}", reply.body);
+    reply.body["case_id"].as_str().unwrap().to_owned()
+}
+
+fn ids_of(reply: &Reply) -> Vec<String> {
+    reply.body["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["case_id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+// spec: 038-N01
+#[test]
+fn an_empty_data_directory_lists_nothing() {
+    let data = Data::new();
+    let reply = list(&data, "");
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.body["cases"], json!([]));
+    assert_eq!(reply.body["next"], Value::Null);
+}
+
+// spec: 038-N02
+#[test]
+fn cases_are_listed_newest_first_with_their_summary() {
+    let data = Data::new();
+    let older = create_titled(&data, "先に作った事例");
+    let newer = create_titled(&data, "後に作った事例");
+    let reply = list(&data, "");
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(ids_of(&reply), [newer.clone(), older]);
+    let first = &reply.body["cases"][0];
+    assert_eq!(first["id"], "notice-001");
+    assert_eq!(first["title"], "後に作った事例");
+    assert_eq!(first["revision"], 1);
+    let updated = first["updated_at"].as_str().unwrap();
+    assert!(
+        updated.len() >= 20 && updated.as_bytes()[10] == b'T' && updated.ends_with('Z'),
+        "{updated}"
+    );
+    assert_eq!(reply.body["next"], Value::Null);
+}
+
+// spec: 038-N03
+#[test]
+fn an_updated_case_moves_to_the_top() {
+    let data = Data::new();
+    let older = create_titled(&data, "先に作った事例");
+    let newer = create_titled(&data, "後に作った事例");
+    let change = json!({"expected_revision": 1, "actor": "作成者", "reason": "版を足す",
+        "action": {"op": "set_context", "key": "environment", "value": "test"}});
+    let changed = call(
+        &data.0,
+        "POST",
+        &format!("/api/v1/cases/{older}/change"),
+        Some(&change),
+    );
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    let reply = list(&data, "");
+    assert_eq!(ids_of(&reply), [older, newer]);
+    let cases = reply.body["cases"].as_array().unwrap();
+    assert_eq!(cases[0]["revision"], 2);
+    assert!(cases[0]["updated_at"].as_str().unwrap() > cases[1]["updated_at"].as_str().unwrap());
+}
+
+// spec: 038-N04
+#[test]
+fn pages_follow_next_until_every_case_appears_once() {
+    let data = Data::new();
+    for i in 0..5 {
+        create_titled(&data, &format!("事例{i}"));
+    }
+    let all = ids_of(&list(&data, ""));
+    assert_eq!(all.len(), 5);
+    let mut seen = vec![];
+    let mut sizes = vec![];
+    let mut query = "?limit=2".to_owned();
+    loop {
+        let reply = list(&data, &query);
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        let page = ids_of(&reply);
+        sizes.push(page.len());
+        seen.extend(page);
+        match reply.body["next"].as_str() {
+            Some(next) => query = format!("?limit=2&after={next}"),
+            None => break,
+        }
+    }
+    assert_eq!(sizes, [2, 2, 1]);
+    assert_eq!(seen, all);
+}
+
+// spec: 038-V01
+#[test]
+fn a_limit_outside_1_to_200_is_rejected() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    for limit in ["0", "201", "abc", "-1"] {
+        let reply = list(&data, &format!("?limit={limit}"));
+        assert_eq!(reply.status, 400, "{limit}: {}", reply.body);
+    }
+}
+
+// spec: 038-V02
+#[test]
+fn a_limit_of_1_or_200_is_accepted() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    let one = list(&data, "?limit=1");
+    assert_eq!(one.status, 200, "{}", one.body);
+    assert_eq!(ids_of(&one).len(), 1);
+    assert_eq!(one.body["next"], Value::Null);
+    assert_eq!(list(&data, "?limit=200").status, 200);
+}
+
+// spec: 038-V03
+#[test]
+fn an_unreadable_after_is_rejected() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    for after in ["x", "1.not-a-case"] {
+        let reply = list(&data, &format!("?after={after}"));
+        assert_eq!(reply.status, 400, "{after}: {}", reply.body);
+    }
+}
+
+// spec: 038-V04
+#[test]
+fn an_unknown_query_item_is_rejected() {
+    let data = Data::new();
+    create_titled(&data, "事例");
+    assert_eq!(list(&data, "?offset=1").status, 400);
+}
+
+// spec: 038-B01
+#[test]
+fn only_cases_under_the_data_directory_with_revisions_are_listed() {
+    let data = Data::new();
+    let listed = create_titled(&data, "一覧に出る事例");
+    // DATA_DIR/cases の外に CLI と同じ方法で作った事例。
+    workspace::initialize(
+        &data.0.join("outside"),
+        workspace::empty_workspace("outside".into(), "外の事例".into()),
+        "作成者",
+        "外に作る",
+    )
+    .unwrap();
+    let root = workspace::cases_root(&data.0);
+    // case.json の無いディレクトリ。
+    fs::create_dir(root.join("00000000-0000-4000-8000-000000000001")).unwrap();
+    // case.json はあるが、その事例IDの版が PostgreSQL に無いディレクトリ。
+    let missing = "00000000-0000-4000-8000-000000000002";
+    fs::create_dir(root.join(missing)).unwrap();
+    fs::write(
+        root.join(missing).join("case.json"),
+        json!({"schema_version": 1, "case_id": missing}).to_string(),
+    )
+    .unwrap();
+    let reply = list(&data, "");
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(ids_of(&reply), [listed]);
+}
+
+// spec: 038-D01
+#[test]
+fn listing_does_not_change_a_case() {
+    let data = Data::new();
+    let id = create_titled(&data, "事例");
+    for _ in 0..2 {
+        assert_eq!(list(&data, "").status, 200);
+    }
+    let read = call(&data.0, "GET", &format!("/api/v1/cases/{id}/case"), None);
+    assert_eq!(read.body["workspace"]["revision"], 1);
+}

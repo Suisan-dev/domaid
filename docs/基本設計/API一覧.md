@@ -8,6 +8,7 @@
 | :--- | :--- |
 | 2026-12-18 | 新規作成。[backend-api.md](../backend-api.md) の「APIの契約」の表の20件に、表の順で番号を振った |
 | 2026-12-18 | 契約の表に無かった経路のうち、残す15の経路を表に足し（`/api/v1/ai` は GET と POST を分けて16行）、No.021〜036 を振った（[決定待ち一覧](決定待ち一覧.md) の D-001） |
+| 2026-12-19 | 事例の作成（No.037）と一覧（No.038）を足した。事例に属する経路は `/api/v1/cases/{case_id}/` の下へ移す（D-003、[事例の API 設計](../詳細設計/API設計/事例.md#事例の経路)） |
 
 ## 一覧
 
@@ -51,8 +52,12 @@
 | 034 | system-diagram/question | POST | `/api/v1/system-diagram/question` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
 | 035 | system-diagram/dialogue/read | POST | `/api/v1/system-diagram/dialogue/read` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
 | 036 | system-diagram/dialogue | POST | `/api/v1/system-diagram/dialogue` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
+| 037 | cases（作成） | POST | `/api/v1/cases` | 操作トークン | — | [事例.md](../詳細設計/API設計/事例.md#no037-事例の作成) | 未着手 |
+| 038 | cases（一覧） | GET | `/api/v1/cases` | 操作トークン | — | [事例.md](../詳細設計/API設計/事例.md#no038-事例の一覧) | 未着手 |
 
 状態：未着手 → スタブ（形だけ作った）→ 実装中 → 実装済み
+
+2026-12-19 の D-003 により、No.002〜007・011・012・015・016・018〜021・023〜025・036 の経路は `/api/v1/cases/{case_id}/` の下へ移す（[事例の経路](../詳細設計/API設計/事例.md#事例の経路)）。移すまでは上の表のパスのまま。
 
 2026-12-18 時点で「実装済み」の API は、この型を入れる前に作ったもので、テスト設計はまだない。手を入れる単位で、先にテスト設計を作る。
 

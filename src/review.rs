@@ -119,35 +119,74 @@ fn script_response(stream: &mut Response, script: &str) -> io::Result<()> {
 }
 
 /// 任意ファイルへのアクセスや任意コマンド実行は公開しない。変更JSONのimportはCLI専用。
-pub fn handle_connection(stream: TcpStream, directory: &Path, token: &str) -> io::Result<()> {
-    transport::connection(stream, directory, token, None, None)
+/// `data` はデータの保存先。事例は `data/cases/{case_id}` に置き、経路の事例IDで選ぶ。
+pub fn handle_connection(stream: TcpStream, data: &Path, token: &str) -> io::Result<()> {
+    transport::connection(stream, data, token, None, None)
 }
 pub fn handle_connection_with_execution(
     stream: TcpStream,
-    directory: &Path,
+    data: &Path,
     token: &str,
     controller: &Controller,
 ) -> io::Result<()> {
-    transport::connection(stream, directory, token, Some(controller), None)
+    transport::connection(stream, data, token, Some(controller), None)
 }
 pub fn handle_connection_app(
     stream: TcpStream,
-    directory: &Path,
+    data: &Path,
     token: &str,
     controller: &Controller,
     app: &App,
 ) -> io::Result<()> {
-    transport::connection(stream, directory, token, Some(controller), Some(app))
+    transport::connection(stream, data, token, Some(controller), Some(app))
 }
+
+/// 事例に属する API の経路か（`/api/v1/` の後ろ）。これらは `/api/v1/cases/{case_id}/` の下でだけ受け付ける。
+/// 分類は docs/詳細設計/API設計/事例.md の「経路の分類」。事例のディレクトリを読み書きするものを事例に属するとした。
+pub fn case_route(rest: &str) -> bool {
+    matches!(
+        rest,
+        "case"
+            | "change"
+            | "compare"
+            | "backup"
+            | "execution"
+            | "execute"
+            | "agent/propose"
+            | "agent/explain"
+            | "agent/flow-scan"
+            | "agent/investigate"
+            | "agent/plan"
+            | "flow"
+            | "link-changes"
+            | "architecture"
+            | "report"
+            | "report-html"
+            | "system-diagram/dialogue"
+    ) || rest.starts_with("browser-screenshot/")
+}
+
+/// 事例に属する画面の経路か（`/cases/{case_id}/` の後ろ。空は事例の最初の画面）。
+pub fn case_screen(rest: &str) -> bool {
+    matches!(
+        rest,
+        "" | "architecture" | "workbench" | "user-trial" | "flow"
+    )
+}
+
 fn handle_request(
     mut request: Request,
     stream: &mut Response,
-    directory: &Path,
+    case: Option<&Path>,
     token: &str,
     controller: Option<&Controller>,
     app: Option<&App>,
     store: &crate::understanding::Store,
 ) -> io::Result<()> {
+    // 事例に属する経路では、transport が経路の事例IDから決めた事例のディレクトリを渡す
+    // （`case_route`・`case_screen`）。サーバー全体の経路には渡さず、そこでは使わない。
+    // 渡されていないのに使えば、空のパスは事例として読めず「事例の保存先がありません」で止まる。
+    let directory = case.unwrap_or(Path::new(""));
     // 画面の復元用クエリはブラウザが読む。APIの経路は曖昧にしない。
     if request.method == "GET"
         && let Some((path, _)) = request.path.split_once('?')
@@ -558,7 +597,7 @@ fn handle_request(
         },
         ("GET", "/api/v1/execution") => {
             let result =
-                controller.map_or_else(|| Ok(ExecutionStatus::disabled()), Controller::status);
+                controller.map_or_else(|| Ok(ExecutionStatus::disabled()), |c| c.status(directory));
             result_response(stream, result)
         }
         ("POST", "/api/v1/execute") => {
@@ -571,7 +610,7 @@ fn handle_request(
                 })
                 .and_then(|controller| {
                     parse_body::<ExecuteRequest>(&request.body)
-                        .and_then(|request| controller.start(request))
+                        .and_then(|request| controller.start(directory, request))
                 });
             match result {
                 Ok(job) => json(stream, 202, &job),
@@ -614,24 +653,31 @@ fn result_response<T: serde::Serialize>(
         }
     }
 }
-/// 理解と試験の画面を起動する。データの保存先に、事例・読取記録・取得したリポジトリ・試行を置く。
+/// 理解と試験の画面を起動する。データの保存先に、事例（`cases/`）・読取記録・取得したリポジトリ・試行を置く。
 pub fn serve_app(
     data: PathBuf,
     port: u16,
     mode: crate::execution::ExecutionMode,
 ) -> io::Result<()> {
     std::fs::create_dir_all(&data)?;
-    let case = data.join("case");
-    if !case.exists() {
-        workspace::initialize(
-            &case,
+    if let Some(id) = workspace::move_single_case(&data)? {
+        println!(
+            "事例を {} へ移しました",
+            workspace::cases_root(&data).join(id).display()
+        );
+    }
+    if workspace::case_ids(&data)?.is_empty() {
+        workspace::create_case(
+            &data,
             workspace::empty_workspace("app".into(), "期待する動作と試験の記録".into()),
             "基盤",
             "画面の初回起動で、空の事例を作成した",
         )?;
     }
-    workspace::load(&case)?;
-    let controller = Controller::managed(case.clone(), data.join("repositories"), mode)?;
+    for id in workspace::case_ids(&data)? {
+        workspace::load(&workspace::case_directory(&data, &id)?)?;
+    }
+    let controller = Controller::managed(data.join("repositories"), mode)?;
     let app = App {
         store: crate::understanding::Store::new(data.join("snapshots"))?,
         ai: crate::ai::Config::for_app(&data)?,
@@ -647,24 +693,34 @@ pub fn serve_app(
             .as_str()
             .unwrap_or_default()
     );
-    serve_mode(case, port, Some(controller), None, Some(app))
+    serve_mode(data, port, Some(controller), None, Some(app))
 }
 
+/// API だけを起動する。`data` はデータの保存先で、事例は `data/cases/{case_id}` に置く。
 pub fn serve_api(
-    directory: PathBuf,
+    data: PathBuf,
     port: u16,
     token_file: PathBuf,
     execution: Option<(PathBuf, crate::execution::ExecutionMode)>,
 ) -> io::Result<()> {
-    workspace::load(&directory)?;
+    if data.join("case.json").exists() {
+        return Err(crate::error::invalid(format!(
+            "{} は事例のディレクトリです。api にはデータの保存先を渡します。事例は <データの保存先>/cases/<case.json の case_id> に置いてください",
+            data.display()
+        )));
+    }
+    std::fs::create_dir_all(&data)?;
+    for id in workspace::case_ids(&data)? {
+        workspace::load(&workspace::case_directory(&data, &id)?)?;
+    }
     let controller = execution
-        .map(|(root, mode)| Controller::new(directory.clone(), root, mode))
+        .map(|(root, mode)| Controller::new(root, mode))
         .transpose()?;
-    serve_mode(directory, port, controller, Some(token_file), None)
+    serve_mode(data, port, controller, Some(token_file), None)
 }
 
 fn serve_mode(
-    directory: PathBuf,
+    data: PathBuf,
     port: u16,
     controller: Option<Controller>,
     token_file: Option<PathBuf>,
@@ -688,10 +744,10 @@ fn serve_mode(
         println!(
             "理解と試験の画面: http://{}\n期待・試行・判断の記録の保存先: {}\n終了: Ctrl+C。",
             listener.local_addr()?,
-            directory.display()
+            workspace::cases_root(&data).display()
         );
     } else {
         println!("API: http://{}\n終了: Ctrl+C。", listener.local_addr()?);
     }
-    transport::serve(listener, directory, token, controller, app)
+    transport::serve(listener, data, token, controller, app)
 }

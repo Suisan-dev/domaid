@@ -8,6 +8,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const temp = await mkdtemp(join(tmpdir(), 'eel-flow-smoke-')), data = join(temp, 'app');
@@ -35,6 +36,7 @@ try {
     child.stderr.on('data', d => { err += d; });
     child.once('exit', () => { clearTimeout(timer); no(Error(err)); });
   });
+  const at = caseUrl(url, await appCaseId(url));
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(15000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -53,7 +55,7 @@ try {
   };
   let agentStatus = { status: 'configured', endpoint: 'http://127.0.0.1:8787', model: 'fake-model', model_error: null, message: '合成' };
   await page.route('**/api/v1/agent', route => route.fulfill({ json: agentStatus }));
-  await page.route('**/api/v1/agent/flow-scan', route => {
+  await page.route('**/api/v1/cases/*/agent/flow-scan', route => {
     const body = route.request().postDataJSON();
     return route.fulfill({ json: sendOrPreview('scan', body, { system: { summary: body.summary, excerpts: body.files.map(f => ({ ref: f, text: '…' })) }, answers: body.answers }, {
       stage: 'sent', status: 'candidate', findings: [
@@ -77,7 +79,7 @@ try {
     const body = route.request().postDataJSON();
     return route.fulfill({ json: sendOrPreview('ask', body, { question: body.question }, { stage: 'sent', answer: '合成の回答：法定保存年限以上保存する。', grounded: true, citations: [citation('provider-security', '合成の提供事業者ガイドライン', '37', 'ログの保存期間')] }) });
   });
-  await page.route('**/api/v1/agent/plan', route => {
+  await page.route('**/api/v1/cases/*/agent/plan', route => {
     const body = route.request().postDataJSON();
     // 懸念だけを候補にした案には、懸念を確かめる試験を返す。
     if (body.findings.every(f => f.source === 'concern')) return route.fulfill({ json: sendOrPreview('plan', body, { findings: body.findings }, { stage: 'sent', status: 'draft', not_planned: [], model_call: { response_id: 'fake-concern-plan', response_model: 'fake' }, tests: [
@@ -89,7 +91,7 @@ try {
   });
   // コードをたどる往復（#230）。了承がなければ範囲だけを返し、了承があれば結論を返す。
   const investigations = []; let hold = null;
-  await page.route('**/api/v1/agent/investigate', async route => {
+  await page.route('**/api/v1/cases/*/agent/investigate', async route => {
     const body = route.request().postDataJSON(); investigations.push(body);
     if (body.confirm && hold) await hold;
     if (!body.confirm) return route.fulfill({ json: { stage: 'preview', destination: '合成のAIエージェント', scope_sha256: 'f'.repeat(64), note: '合成の範囲の説明',
@@ -101,7 +103,7 @@ try {
   });
   // 事例の記録の観測の状態を差し替える（f-1 は不足を確認、f-2 は期待どおり）。
   let override = false, unlinked = false, concernNg = false;
-  await page.route('**/api/v1/case', async route => {
+  await page.route('**/api/v1/cases/*/case', async route => {
     const response = await route.fetch(); const json = await response.json();
     if (override) for (const cv of json.checks) for (const a of cv.coverage?.aspects || []) {
       if (a.id === 'f-1') Object.assign(a, { status: 'contradicted', status_label: '期待と異なる', detail: 'IDとパスワードだけで一覧が表示された。判定条件 c1（アプリのログ）: 期待どおり、判定条件 c2（ブラウザの表示）: 期待と異なる', trial_checks: [{ id: 'c1', label: 'ログインの記録が残る（アプリのログ）' }, { id: 'c2', label: '2つ目の認証を求める画面が出る（ブラウザの表示）' }] });
@@ -116,7 +118,7 @@ try {
 
   // 前のコミットの結果の控えを置いておく（6 再試験の比較に使う）。
   await page.goto(flowUrl(commit));
-  const saved = await page.request.post(url + '/api/v1/flow', { headers: { 'X-Review-Token': await token(), 'Content-Type': 'application/json' },
+  const saved = await page.request.post(at('/api/v1/flow'), { headers: { 'X-Review-Token': await token(), 'Content-Type': 'application/json' },
     data: { repository, commit: previous, record: { results: { 'f-1': { requirement: 'アプリケーションログイン時の二要素認証', state: 'ng' }, 'f-2': { requirement: 'アクセス記録の保存', state: 'ng' } } } } });
   assert.equal(saved.status(), 200, await saved.text());
   await page.reload();
@@ -231,14 +233,14 @@ try {
 
   // 3 検証案の了承：試験の設定がない試験は、了承すると確認項目に登録する（自動では実行しない）。
   await page.locator('[data-test="t-login"]').waitFor();
-  const stored = (await (await page.request.get(url + '/api/v1/flow', { headers: { 'X-Review-Token': await token() } })).json()).records[`${repository}@${commit}`].record;
+  const stored = (await (await page.request.get(at('/api/v1/flow'), { headers: { 'X-Review-Token': await token() } })).json()).records[`${repository}@${commit}`].record;
   assert.equal(stored.investigation?.result?.record, 'inv-1', '往復の結果が記録に残る');
   assert.deepEqual(stored.answers?.q1?.answer, 'はい', 'ヒアリングの回答が記録に残る');
   await page.locator('[data-test="t-login"] details summary').click();
   assert.match(await page.locator('[data-test="t-login"] [data-trial=none]').innerText(), /自動では実行しません/);
   await page.getByRole('button', { name: '了承して登録する' }).click();
   await page.locator('[data-result]').first().waitFor();
-  const view = await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': await token() } })).json();
+  const view = await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': await token() } })).json();
   const checks = view.workspace.checks.filter(c => c.id.startsWith('flow-'));
   assert.deepEqual(checks.map(c => c.aspects.map(a => [a.id, a.observation, a.trial_checks.length])), [[['f-1', 'browser_text', 0]], [['f-2', 'stored_file', 0]]]);
   assert.match(checks[0].origin, /試験の案（fake・応答ID fake-plan）を合成の開発者が了承/);
@@ -315,7 +317,7 @@ try {
   await page.getByRole('button', { name: '了承して登録する' }).click();
   await page.locator('[data-result]').first().waitFor();
   assert.match(await page.locator('[data-result]').first().innerText(), /次のことが起きていないこと：2つ目の認証がない/);
-  const after = await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': await token() } })).json();
+  const after = await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': await token() } })).json();
   const concernCheck = after.workspace.checks.find(c => c.aspects?.some(a => a.id === 'c-1'));
   assert(concernCheck, '懸念を確かめる確認項目を登録した');
   assert.match(concernCheck.origin, /コードから出た懸念の試験の案（fake・応答ID fake-concern-plan）を合成の開発者が了承/);

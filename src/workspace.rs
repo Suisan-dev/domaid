@@ -9,8 +9,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
-    path::Path,
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
 };
 
 mod storage;
@@ -727,6 +728,107 @@ pub fn initialize(
     save_revision(directory, &workspace)?;
     Ok(view(workspace))
 }
+/// データの保存先の事例を置くディレクトリ（`DATA_DIR/cases`）。
+pub fn cases_root(data: &Path) -> PathBuf {
+    data.join("cases")
+}
+
+/// 経路の `{case_id}` として受け付ける形か。事例の ID は小文字の UUID だけを使う。
+pub fn is_case_id(id: &str) -> bool {
+    storage::is_uuid(id) && !id.bytes().any(|b| b.is_ascii_uppercase())
+}
+
+/// データの保存先にある事例のディレクトリ。形の合わない ID は InvalidInput、無ければ NotFound。
+pub fn case_directory(data: &Path, case_id: &str) -> io::Result<PathBuf> {
+    if !is_case_id(case_id) {
+        return Err(invalid("事例のIDの形が不正です"));
+    }
+    let directory = cases_root(data).join(case_id);
+    if !directory.join("case.json").is_file() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "事例がありません"));
+    }
+    Ok(directory)
+}
+
+/// データの保存先にある事例の ID の一覧（名前の順）。`case.json` の無いディレクトリは数えない。
+pub fn case_ids(data: &Path) -> io::Result<Vec<String>> {
+    let root = cases_root(data);
+    if !root.is_dir() {
+        return Ok(vec![]);
+    }
+    let mut ids = vec![];
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_case_id(&name) && entry.path().join("case.json").is_file() {
+            ids.push(name);
+        }
+    }
+    ids.sort();
+    Ok(ids)
+}
+
+/// データの保存先の `cases/` に新しい事例を作り、その ID と最初の版を返す。
+///
+/// ディレクトリの名前は事例の ID（PostgreSQL が振る UUID）にする。ID は保存するまで分からないので、
+/// 一時的な名前（`.new-…`）で作って版1を書いてから名前を変える。途中のディレクトリを
+/// 事例として数えない（`case_ids` は UUID の名前だけを見る）ため、失敗したら一時的なディレクトリを消す。
+pub fn create_case(
+    data: &Path,
+    workspace: Workspace,
+    actor: &str,
+    reason: &str,
+) -> io::Result<(String, WorkspaceView)> {
+    let root = cases_root(data);
+    fs::create_dir_all(&root)?;
+    let mut bytes = [0u8; 12];
+    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let temporary = root.join(format!(
+        ".new-{}",
+        bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    ));
+    let result = initialize(&temporary, workspace, actor, reason).and_then(|view| {
+        let id = storage::case_id(&temporary)?
+            .ok_or_else(|| io::Error::other("作った事例の case.json がありません"))?;
+        fs::rename(&temporary, root.join(&id))?;
+        Ok((id, view))
+    });
+    if result.is_err() && temporary.exists() {
+        let _ = fs::remove_dir_all(&temporary);
+    }
+    result
+}
+
+/// 1つの事例だけを置いていた形（`DATA_DIR/case`）を、`DATA_DIR/cases/{case_id}` へ名前を変えて移す。
+/// 中身は変えない。移す先がすでにあれば止まる。移したら、その ID を返す。
+pub fn move_single_case(data: &Path) -> io::Result<Option<String>> {
+    let single = data.join("case");
+    if !single.exists() {
+        return Ok(None);
+    }
+    let id = storage::case_id(&single)?.ok_or_else(|| {
+        invalid(format!(
+            "{} に case.json がありません。domaid case migrate で PostgreSQL に移してから起動してください",
+            single.display()
+        ))
+    })?;
+    let root = cases_root(data);
+    fs::create_dir_all(&root)?;
+    let target = root.join(&id);
+    if target.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{} と {} の両方があります。どちらを使うか確かめてから、片方を動かしてください",
+                single.display(),
+                target.display()
+            ),
+        ));
+    }
+    fs::rename(&single, &target)?;
+    Ok(Some(id))
+}
+
 pub fn load(directory: &Path) -> io::Result<Workspace> {
     storage::load(directory, None)
 }

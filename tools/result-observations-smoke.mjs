@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 export async function verifyResultObservations(page, { url, baseView, recipe, checkId, output }) {
   const caseView = structuredClone(baseView);
@@ -61,11 +62,11 @@ export async function verifyResultObservations(page, { url, baseView, recipe, ch
   const target = new URL('/workbench', url);
   target.search = new URLSearchParams({ url: 'https://github.com/' + recipe.source.repository, ref: recipe.source.commit, check: checkId });
   target.hash = 'result';
-  await page.route('**/api/v1/case', route => route.fulfill({ json: caseView }));
+  await page.route('**/api/v1/cases/*/case', route => route.fulfill({ json: caseView }));
   // AIエージェントの説明（偽物）。状態はdomaidの値を写した形で返し、説明の文に書き換えの試みとHTMLを入れる。
   await page.route('**/api/v1/agent', route => route.fulfill({ json: { status: 'configured', endpoint: 'http://127.0.0.1:8787', model: 'fake-model', message: '合成' } }));
   const explainRequests = [];
-  await page.route('**/api/v1/agent/explain', route => {
+  await page.route('**/api/v1/cases/*/agent/explain', route => {
     const body = route.request().postDataJSON(); explainRequests.push(body);
     if (!body.confirm) return route.fulfill({ json: { stage: 'preview', destination: '合成のAIエージェント', path: '/v1/results/explain', bytes: 99,
       payload_sha256: 'b'.repeat(64), note: '合成の確認', payload: { check_text: '<img src=x onerror=alert(4)>' } } });
@@ -209,7 +210,7 @@ export async function verifyResultObservations(page, { url, baseView, recipe, ch
     assert.equal(await traffic.count(), 0); assert.equal(await recovery.count(), 0);
     assert.equal(await card.locator('.verdict').getAttribute('data-verdict'), 'not_satisfied', '実行記録のない旧形式でも判定を保持する');
   } finally {
-    await page.unroute('**/api/v1/case');
+    await page.unroute('**/api/v1/cases/*/case');
   }
 }
 
@@ -234,14 +235,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       child.once('error', error => { clearTimeout(timer); reject(error); });
       child.once('exit', () => { clearTimeout(timer); reject(Error(stderr || 'サーバーが終了した')); });
     });
+    const at = caseUrl(url, await appCaseId(url));
     browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(10000);
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(url + '/workbench');
     const headers = { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') };
-    const view = async () => { const response = await page.request.get(url + '/api/v1/case', { headers }); assert.equal(response.status(), 200); return response.json(); };
+    const view = async () => { const response = await page.request.get(at('/api/v1/case'), { headers }); assert.equal(response.status(), 200); return response.json(); };
     const initial = await view();
-    const added = await page.request.post(url + '/api/v1/change', { headers, data: {
+    const added = await page.request.post(at('/api/v1/change'), { headers, data: {
       expected_revision: initial.workspace.revision, actor: '合成の試験担当', reason: '結果表示を確認する', action: { op: 'add_check', check: {
         id: checkId, version: 1, text: '合成の故障中と復旧後の記録を比較する', origin: '表示の合成試験', source, rule: 'manual_only', dependencies: [], questions: [],
       } },

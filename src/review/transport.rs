@@ -11,7 +11,8 @@ use std::{sync::Arc, time::Duration};
 
 #[derive(Clone)]
 struct Server {
-    directory: PathBuf,
+    /// データの保存先。事例は `cases/{case_id}` に置く。
+    data: PathBuf,
     token: String,
     port: u16,
     controller: Option<Controller>,
@@ -104,6 +105,87 @@ fn slow(method: &str, path: &str) -> bool {
                 | "/api/v1/agent/investigate"
         )
 }
+/// 経路の事例IDから事例のディレクトリを決め、経路を事例の中の経路（今までの形）に直す。
+///
+/// - `/api/v1/cases/{case_id}/<rest>`：`rest` が事例に属する API（`case_route`）なら `/api/v1/<rest>` にする
+/// - `/cases/{case_id}/<rest>`：画面版で、`rest` が事例の画面（`case_screen`）なら `/<rest>` にする
+/// - 事例に属する API を事例IDなしで呼んだら 410（移った先を示す）。別名は残さない
+/// - 画面版で事例の画面を事例IDなしで開いたら、事例が1つならその事例の画面へ 303 で移す
+///
+/// 事例IDの形が違えば 400、事例が無ければ 404。クエリは残す。
+fn route(
+    server: &Server,
+    method: &axum::http::Method,
+    path: String,
+) -> Result<(String, Option<PathBuf>), Box<Response>> {
+    let (bare, query) = match path.split_once('?') {
+        Some((bare, query)) => (bare.to_owned(), format!("?{query}")),
+        None => (path.clone(), String::new()),
+    };
+    let directory = |id: &str| {
+        workspace::case_directory(&server.data, id).map_err(|error| {
+            let status = if error.kind() == io::ErrorKind::NotFound {
+                404
+            } else {
+                400
+            };
+            Box::new(failure(status, &error.to_string()))
+        })
+    };
+    if let Some(inner) = bare.strip_prefix("/api/v1/cases/") {
+        let (id, rest) = inner.split_once('/').unwrap_or((inner, ""));
+        if !case_route(rest) {
+            return Err(Box::new(failure(404, "この操作はありません")));
+        }
+        let case = directory(id)?;
+        return Ok((format!("/api/v1/{rest}{query}"), Some(case)));
+    }
+    if let Some(rest) = bare.strip_prefix("/api/v1/")
+        && case_route(rest)
+    {
+        return Err(Box::new(failure(
+            410,
+            &format!("事例に属する経路は /api/v1/cases/{{case_id}}/{rest} に移りました"),
+        )));
+    }
+    if server.app.is_none() {
+        return Ok((path, None));
+    }
+    if let Some(inner) = bare.strip_prefix("/cases/") {
+        let Some((id, rest)) = inner.split_once('/') else {
+            return Err(Box::new(failure(
+                404,
+                "事例の画面は /cases/{case_id}/ です",
+            )));
+        };
+        if !case_screen(rest) {
+            return Err(Box::new(failure(404, "この画面はありません")));
+        }
+        let case = directory(id)?;
+        return Ok((format!("/{rest}{query}"), Some(case)));
+    }
+    if *method == axum::http::Method::GET
+        && let Some(rest) = bare.strip_prefix('/')
+        && case_screen(rest)
+    {
+        // 事例の一覧の画面ができるまでは、事例が1つのときだけその事例へ移す。
+        let ids = workspace::case_ids(&server.data)
+            .map_err(|e| Box::new(failure(500, &e.to_string())))?;
+        let [id] = ids.as_slice() else {
+            return Err(Box::new(failure(
+                409,
+                "事例が複数あります。/cases/{case_id}/ を開いてください",
+            )));
+        };
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = axum::http::StatusCode::SEE_OTHER;
+        if let Ok(location) = format!("/cases/{id}/{rest}{query}").parse() {
+            response.headers_mut().insert("location", location);
+        }
+        return Err(Box::new(response));
+    }
+    Ok((path, None))
+}
 async fn handle(server: Server, request: HttpRequest) -> Response {
     let asynchronous = request
         .headers()
@@ -119,6 +201,10 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         .path_and_query()
         .map_or("/", |p| p.as_str())
         .to_owned();
+    let (path, case) = match route(&server, &parts.method, path) {
+        Ok(routed) => routed,
+        Err(response) => return *response,
+    };
     let request = Request {
         method: parts.method.to_string(),
         path,
@@ -141,7 +227,7 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
     }
     if slow && asynchronous {
         let queue = server.jobs.clone();
-        let result = queue.start(move || dispatch(&server, request));
+        let result = queue.start(move || dispatch(&server, request, case.as_deref()));
         let mut response = Response::new(Body::empty());
         match result {
             Ok(job) => {
@@ -163,7 +249,7 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
     };
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        dispatch(&server, request)
+        dispatch(&server, request, case.as_deref())
     })
     .await
     {
@@ -171,12 +257,12 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         Err(_) => failure(500, "処理を完了できませんでした"),
     }
 }
-fn dispatch(server: &Server, request: Request) -> Response {
+fn dispatch(server: &Server, request: Request, case: Option<&Path>) -> Response {
     let mut response = Response::new(Body::empty());
     match handle_request(
         request,
         &mut response,
-        &server.directory,
+        case,
         &server.token,
         server.controller.as_ref(),
         server.app.as_ref(),
@@ -191,18 +277,18 @@ async fn endpoint(State(server): State<Server>, request: HttpRequest) -> Respons
 }
 fn state(
     listener: &TcpListener,
-    directory: PathBuf,
+    data: PathBuf,
     token: String,
     controller: Option<Controller>,
     app: Option<App>,
 ) -> io::Result<Server> {
     let store = match &app {
         Some(app) => app.store.clone(),
-        None => crate::understanding::Store::new(directory.join("snapshots"))?,
+        None => crate::understanding::Store::new(data.join("snapshots"))?,
     };
     let slow = Arc::new(tokio::sync::Semaphore::new(4));
     Ok(Server {
-        directory,
+        data,
         token,
         port: listener.local_addr()?.port(),
         controller,
@@ -214,12 +300,12 @@ fn state(
 }
 pub(super) fn serve(
     listener: TcpListener,
-    directory: PathBuf,
+    data: PathBuf,
     token: String,
     controller: Option<Controller>,
     app: Option<App>,
 ) -> io::Result<()> {
-    let server = state(&listener, directory, token, controller, app)?;
+    let server = state(&listener, data, token, controller, app)?;
     listener.set_nonblocking(true)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -236,18 +322,18 @@ pub(super) fn serve(
 }
 pub(super) fn connection(
     stream: TcpStream,
-    directory: &Path,
+    data: &Path,
     token: &str,
     controller: Option<&Controller>,
     app: Option<&App>,
 ) -> io::Result<()> {
     let store = match &app {
         Some(app) => app.store.clone(),
-        None => crate::understanding::Store::new(directory.join("snapshots"))?,
+        None => crate::understanding::Store::new(data.join("snapshots"))?,
     };
     let slow = Arc::new(tokio::sync::Semaphore::new(4));
     let server = Server {
-        directory: directory.to_owned(),
+        data: data.to_owned(),
         token: token.to_owned(),
         port: stream.local_addr()?.port(),
         controller: controller.cloned(),

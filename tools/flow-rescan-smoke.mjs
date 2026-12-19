@@ -8,6 +8,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const temp = await mkdtemp(join(tmpdir(), 'eel-flow-rescan-')), data = join(temp, 'app');
@@ -27,6 +28,7 @@ try {
     child.stderr.on('data', d => { err += d; });
     child.once('exit', () => { clearTimeout(timer); no(Error(err)); });
   });
+  const at = caseUrl(url, await appCaseId(url));
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(15000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -51,13 +53,13 @@ try {
     sent[name].push(body); return answer(sent[name].length - 1);
   };
   await page.route('**/api/v1/agent', route => route.fulfill({ json: { status: 'configured', endpoint: 'http://127.0.0.1:8787', model: 'fake-model', message: '合成' } }));
-  await page.route('**/api/v1/agent/flow-scan', route => route.fulfill({ json: reply('scan', route.request().postDataJSON(), n => ({
+  await page.route('**/api/v1/cases/*/agent/flow-scan', route => route.fulfill({ json: reply('scan', route.request().postDataJSON(), n => ({
     stage: 'sent', status: 'candidate', ...scans[Math.min(n, 1)], sources: [], not_covered: [], priority_rule: '合成', model_call: { response_id: `fake-scan-${n + 1}`, response_model: 'fake' } })) }));
-  await page.route('**/api/v1/agent/plan', route => route.fulfill({ json: reply('plan', route.request().postDataJSON(), n => ({
+  await page.route('**/api/v1/cases/*/agent/plan', route => route.fulfill({ json: reply('plan', route.request().postDataJSON(), n => ({
     stage: 'sent', status: 'draft', not_planned: [], tests: [plans[Math.min(n, 1)]], model_call: { response_id: `fake-plan-${n + 1}`, response_model: 'fake' } })) }));
   // 最初に登録した確認項目だけ、観測の結果「期待どおり」を返す。新しい案の結果に流用されてはいけない。
   let firstCheck = null;
-  await page.route('**/api/v1/case', async route => {
+  await page.route('**/api/v1/cases/*/case', async route => {
     const response = await route.fetch(); const json = await response.json();
     for (const cv of json.checks || []) if (cv.check_id === firstCheck) {
       for (const a of cv.coverage?.aspects || []) Object.assign(a, { status: 'observed', status_label: '観測した', detail: '前の案での観測', trial_checks: [{ id: 'c2', label: '合成' }] });
@@ -84,7 +86,7 @@ try {
   // 連打：2回続けて押しても、確認項目は1つだけ作る。
   await page.getByRole('button', { name: '了承して登録する' }).click({ clickCount: 2, delay: 0 });
   await page.locator('[data-result]').first().waitFor();
-  let view = await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json();
+  let view = await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json();
   assert.equal(view.workspace.checks.filter(c => c.id.startsWith('flow-')).length, 1, '連打で確認項目を二重に作らない');
   firstCheck = view.workspace.checks.find(c => c.id.startsWith('flow-')).id;
   await page.getByRole('button', { name: '結果を読み直す' }).click();
@@ -115,7 +117,7 @@ try {
   assert.equal(await stepEnabled(4), false);
   // 部分失敗：確認項目は作れたが、確かめる部分の登録が一度だけ失敗した。やり直すと、作り直さずに続きから登録する。
   let failOnce = true;
-  await page.route('**/api/v1/change', async route => {
+  await page.route('**/api/v1/cases/*/change', async route => {
     if (failOnce && route.request().postDataJSON()?.action?.op === 'set_aspects') { failOnce = false; return route.fulfill({ status: 500, json: { error: '合成の失敗' } }); }
     return route.continue();
   });
@@ -123,13 +125,13 @@ try {
   await page.locator('#alert .alert').waitFor();
   await page.locator('[data-test="t-same"]').waitFor();
   const token2 = await page.locator('meta[name=review-token]').getAttribute('content');
-  let mid = await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': token2 } })).json();
+  let mid = await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': token2 } })).json();
   const half = mid.workspace.checks.filter(c => c.id.startsWith('flow-') && c.id !== firstCheck);
   assert.deepEqual(half.map(c => c.aspects.length), [0], '前提：確認項目だけ作られて部分は未登録');
   assert.equal(await stepEnabled(4), false, '登録しきれていない試験を了承済みにしない');
   await page.getByRole('button', { name: '了承して登録する' }).click();
   await page.locator('[data-result]').first().waitFor();
-  view = await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json();
+  view = await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json();
   const flows = view.workspace.checks.filter(c => c.id.startsWith('flow-'));
   assert.equal(flows.length, 2, '新しい案は新しい確認項目として登録し、部分失敗のやり直しで作り直さない');
   assert.equal(flows.find(c => c.id !== firstCheck).id, half[0].id, 'やり直しは同じ確認項目の続きから登録する');
@@ -139,7 +141,7 @@ try {
   assert.equal(await page.locator('[data-result="ok"]').count(), 0);
 
   // 前の照合・案・了承・結果は履歴に残す。
-  const flow = await (await page.request.get(url + '/api/v1/flow', { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json();
+  const flow = await (await page.request.get(at('/api/v1/flow'), { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json();
   const record = flow.records[`${repository}@${commit}`].record;
   assert.equal(record.history?.length, 1, '照合し直す前の照合・案・了承・回答を履歴に残す');
   assert.equal(record.history[0].scan.findings[0].requirement, '担当外の職員の一覧に患者のタスクを出さない');

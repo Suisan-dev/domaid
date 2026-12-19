@@ -14,6 +14,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, basename } from 'node:path';
 import { createServer } from 'node:net';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 import { concernPlanCandidate, planEvidence } from '../ui/flow-record.js';
 
 const root = resolve(import.meta.dirname, '..');
@@ -60,16 +61,17 @@ try {
   const app = spawn(binary, ['app', data, '--port', '0'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
   const [, url] = await waitFor(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  const at = caseUrl(url, await appCaseId(url));
   const review = /name="review-token" content="([^"]+)"/.exec(await (await fetch(url + '/flow')).text())?.[1];
   assert(review, '操作のトークンを画面から読めない');
   const headers = { 'X-Review-Token': review, 'Content-Type': 'application/json' };
   const post = async body => {
-    let response = await fetch(url + '/api/v1/agent/plan', { method: 'POST', headers: { ...headers, Prefer: 'respond-async' }, body: JSON.stringify(body) });
+    let response = await fetch(at('/api/v1/agent/plan'), { method: 'POST', headers: { ...headers, Prefer: 'respond-async' }, body: JSON.stringify(body) });
     let json = await response.json();
     if (response.status === 202 && json.kind === 'request') {
       while (json.status === 'queued' || json.status === 'running') {
         await new Promise(r => setTimeout(r, 1000));
-        json = await (await fetch(url + '/api/v1/jobs/' + json.id, { headers })).json();
+        json = await (await fetch(at('/api/v1/jobs/' + json.id), { headers })).json();
       }
       if (json.response_status >= 400) throw Error(json.result?.error || `HTTP ${json.response_status}`);
       return json.result;

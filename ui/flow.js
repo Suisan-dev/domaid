@@ -4,7 +4,7 @@
 // AIへ送る内容は、送る前にサーバーが組み立てた内容をそのまま画面に示し、人が確かめたときだけ送る（AGENTS.md）。
 // 試験の設定（起動のしかた・判定の条件）をAIが案に含めた場合は、試験の案の画面で中身を示し、了承した試験だけを
 // 既存の試験の設定画面と同じAPIの順（確認項目の登録 → 判定条件の対応づけ → 固定コミットの取得 → 実行）で実行する。
-import { apiRequest as api } from './api.js';
+import { apiRequest as api, screenUrl } from './api.js';
 import { applyScan, applyPlan, applyInvestigation, runConcerns, planEvidence, carryableConcerns, carriedInvestigation, carryablePlan, carriedPlan, byLatestSave, concernSource, concernRequirement, concernEvidenceText, concernPlanCandidate, setAnswer, answerTo, answersOf, scanGeneration, planGeneration, planIsCurrent, approve, approvedCheck, approvedTests, startStep, migrate, untestedFindings, UNTESTED } from './flow-record.js';
 
 /** @param {string} tag @param {Record<string, any>} [attrs] @param {...any} children */
@@ -827,7 +827,7 @@ async function planScreen() {
 }
 
 function workbenchUrl(/** @type {string} */ checkId) {
-  const u = new URL('/workbench', location.origin);
+  const u = screenUrl('workbench');
   u.search = new URLSearchParams({ url: `https://github.com/${state.source.repository}`, ref: state.source.commit, check: checkId, from: 'flow' }).toString(); u.hash = 'trial';
   return u.pathname + u.search + u.hash;
 }

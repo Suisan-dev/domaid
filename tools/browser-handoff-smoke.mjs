@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join, relative } from 'node:path';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 const root = resolve(import.meta.dirname, '..'), live = process.argv.includes('--live');
 const temp = await mkdtemp(join(tmpdir(), 'eel-browser-handoff-')), data = join(temp, 'app');
 const original = JSON.parse(await readFile(join(root, 'examples/medical/openemr-browser/soap-recipe.json'), 'utf8'));
@@ -34,6 +35,7 @@ try {
       out += d; const m = /http:\/\/127\.0\.0\.1:\d+/.exec(out); if (m) { clearTimeout(timer); ok(m[0]); }
     }); child.once('exit', () => { clearTimeout(timer); no(Error(err)); });
   });
+  const at = caseUrl(url, await appCaseId(url));
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(15000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -41,7 +43,7 @@ try {
   // AIエージェントの案（偽物）。採用は画面で人が選び、保存はdomaidの set_aspects で行う。
   await page.route('**/api/v1/agent', route => route.fulfill({ json: { status: 'configured', endpoint: 'http://127.0.0.1:8787', model: 'fake-model', message: '合成' } }));
   const proposeRequests = [];
-  await page.route('**/api/v1/agent/propose', route => {
+  await page.route('**/api/v1/cases/*/agent/propose', route => {
     const body = route.request().postDataJSON(); proposeRequests.push(body);
     if (!body.confirm) return route.fulfill({ json: { stage: 'preview', destination: '合成のAIエージェント', path: '/v1/dialogue/turn', bytes: 42,
       payload_sha256: 'a'.repeat(64), note: '合成の確認', payload: { concern: '合成の確認項目', current_aspects: [] } } });
@@ -69,9 +71,9 @@ try {
   });
   await page.goto(url + '/workbench');
   const token = await page.locator('meta[name=review-token]').getAttribute('content'), headers = { 'X-Review-Token': token, 'Content-Type': 'application/json' };
-  const view = async () => (await page.request.get(url + '/api/v1/case', { headers })).json();
+  const view = async () => (await page.request.get(at('/api/v1/case'), { headers })).json();
   const post = async (name, body) => {
-    const r = await page.request.post(url + '/api/v1/' + name, { headers, data: body });
+    const r = await page.request.post(at('/api/v1/' + name), { headers, data: body });
     const result = await r.json(); assert.equal(r.status(), 200, JSON.stringify(result)); return result;
   };
   // 対応づけの保存は非同期。前回の状態表示が残るため、事例の版が進むまで待ってから確認する。
@@ -269,7 +271,7 @@ try {
   let sent;
   if (!live) {
     await page.route('**/api/v1/prepare', route => route.fulfill({ json: { executed: false } }));
-    await page.route('**/api/v1/execute', route => {
+    await page.route('**/api/v1/cases/*/execute', route => {
       sent = route.request().postDataJSON(); return route.fulfill({ status: 400, json: { error: '合成試験：実行直前で停止' } });
     });
   }

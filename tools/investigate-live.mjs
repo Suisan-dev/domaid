@@ -14,6 +14,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const agentDir = process.env.DOMAID_AI_DIR;
@@ -52,18 +53,19 @@ try {
   const app = spawn(binary, ['app', data, '--port', '0'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
   const [, url] = await waitFor(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  const at = caseUrl(url, await appCaseId(url));
   const page = await (await fetch(url + '/flow')).text();
   const review = /name="review-token" content="([^"]+)"/.exec(page)?.[1];
   assert(review, '操作のトークンを画面から読めない');
   const headers = { 'X-Review-Token': review, 'Content-Type': 'application/json' };
   // 画面と同じく、長い処理は受付と待ち合わせで待つ。
   const post = async body => {
-    let response = await fetch(url + '/api/v1/agent/investigate', { method: 'POST', headers: { ...headers, Prefer: 'respond-async' }, body: JSON.stringify(body) });
+    let response = await fetch(at('/api/v1/agent/investigate'), { method: 'POST', headers: { ...headers, Prefer: 'respond-async' }, body: JSON.stringify(body) });
     let json = await response.json();
     if (response.status === 202 && json.kind === 'request') {
       while (json.status === 'queued' || json.status === 'running') {
         await new Promise(r => setTimeout(r, 2000));
-        json = await (await fetch(url + '/api/v1/jobs/' + json.id, { headers })).json();
+        json = await (await fetch(at('/api/v1/jobs/' + json.id), { headers })).json();
       }
       assert.equal(json.status, 'completed', JSON.stringify(json));
       if (json.response_status >= 400) throw Error(json.result?.error || `HTTP ${json.response_status}`);

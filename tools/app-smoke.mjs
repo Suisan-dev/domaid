@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, writeFile, readdir, rm, symlink } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
@@ -37,6 +38,7 @@ function start(data, env = {}) {
 let browser, page;
 try {
   const url = await start(join(temp, 'data'));
+  const caseId = await appCaseId(url), at = caseUrl(url, caseId);
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   page = await context.newPage();
@@ -45,7 +47,7 @@ try {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(url + '/workbench');
   const token = await page.locator('meta[name="review-token"]').getAttribute('content');
-  const caseView = async () => (await context.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': token } })).json();
+  const caseView = async () => (await context.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': token } })).json();
   const alert = page.locator('#alert');
   const shot = name => page.screenshot({ path: join(output, `app-${name}.png`), fullPage: true });
 
@@ -206,7 +208,7 @@ try {
 
   // 古い版の記録で操作すると409で止まり、読み直せる。
   const revision = (await caseView()).workspace.revision;
-  const external = await context.request.post(url + '/api/v1/change', { headers: { 'X-Review-Token': token, Origin: url, 'Content-Type': 'application/json' }, data: { expected_revision: revision, actor: '架空の別の利用者', reason: '同時の更新を試す', action: { op: 'set_context', key: 'concurrent', value: 'yes' } } });
+  const external = await context.request.post(at('/api/v1/change'), { headers: { 'X-Review-Token': token, Origin: url, 'Content-Type': 'application/json' }, data: { expected_revision: revision, actor: '架空の別の利用者', reason: '同時の更新を試す', action: { op: 'set_context', key: 'concurrent', value: 'yes' } } });
   assert.equal(external.status(), 200);
   await page.locator('[data-check="sjl-t-1"]').getByText('確認項目と説明の履歴', { exact: true }).click();
   await impl.getByRole('button', { name: '内容を確認したことを記録する' }).click();
@@ -331,17 +333,17 @@ try {
   let releaseResponse, responseHeld;
   const held = new Promise(resolve => { responseHeld = resolve; });
   const release = new Promise(resolve => { releaseResponse = resolve; });
-  await context.route('**/api/v1/compare', async route => {
+  await context.route('**/api/v1/cases/*/compare', async route => {
     const response = await route.fetch(); responseHeld(); await release; await route.fulfill({ response });
   });
   await page.getByRole('button', { name: '比べる', exact: true }).click();
   await held;
   await afterTrial.selectOption(beforeId);
-  const responseReturned = page.waitForResponse(r => r.url().endsWith('/api/v1/compare'));
+  const responseReturned = page.waitForResponse(r => r.url().endsWith('/compare'));
   releaseResponse(); await responseReturned;
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await comparison.innerText(), '', '選択前の遅い応答を表示しない');
-  await context.unroute('**/api/v1/compare');
+  await context.unroute('**/api/v1/cases/*/compare');
   await afterTrial.selectOption(afterId);
   await page.getByRole('button', { name: '比べる', exact: true }).click();
   await page.getByText('異なる項目・確認できない項目').waitFor();
@@ -396,7 +398,7 @@ try {
     await heldCase;
     await route.fulfill({ response });
   };
-  await page.route('**/api/v1/case', holdCase);
+  await page.route('**/api/v1/cases/*/case', holdCase);
   // 実行が未対応の言語。
   await page.getByRole('link', { name: '対象を選び直す', exact: true }).click();
   await page.locator('#repo-url').fill('https://github.com/spf13/cobra');
@@ -412,7 +414,7 @@ try {
   await page.locator('#status', { hasText: /コミット .*固定して読み込みました/ }).waitFor();
   await page.getByText('この対象の実行は未対応です').waitFor();
   assert.equal(await page.locator('#steps li[data-step=trial]').getAttribute('aria-current'), 'step');
-  await page.unroute('**/api/v1/case', holdCase);
+  await page.unroute('**/api/v1/cases/*/case', holdCase);
   const unread = page.locator('#understand-body details', { has: page.locator('summary', { hasText: /^読み取っていないファイル（/ }) }).last();
   log('Goのリポジトリで「実行は未対応」を表示した');
   await page.locator('#steps').getByRole('link', { name: /ソフトウェアを理解する/ }).click();
@@ -449,8 +451,8 @@ try {
   await aiPage.screenshot({ path: join(output, 'app-ai-failure.png'), fullPage: true });
 
   // 認証のない要求とOriginの異なる要求は拒否する。
-  assert.equal((await context.request.post(url + '/api/v1/understand', { headers: { Origin: url, 'Content-Type': 'application/json' }, data: { operation: 'open', url: REPO, reference: '' } })).status(), 403);
-  assert.equal((await context.request.post(url + '/api/v1/understand', { headers: { Origin: 'http://example.invalid', 'X-Review-Token': token, 'Content-Type': 'application/json' }, data: { operation: 'open', url: REPO, reference: '' } })).status(), 403);
+  assert.equal((await context.request.post(at('/api/v1/understand'), { headers: { Origin: url, 'Content-Type': 'application/json' }, data: { operation: 'open', url: REPO, reference: '' } })).status(), 403);
+  assert.equal((await context.request.post(at('/api/v1/understand'), { headers: { Origin: 'http://example.invalid', 'X-Review-Token': token, 'Content-Type': 'application/json' }, data: { operation: 'open', url: REPO, reference: '' } })).status(), 403);
   log('トークンのない要求とOriginの異なる要求を拒否した');
 
   // 実行環境がないとき。PATHにNode.jsだけを置き、python3を見つけられない状態で同じ記録を開き直す。
@@ -491,7 +493,7 @@ try {
   log('試用計画から指定した過去の検証IDを開き、対応する試行へフォーカスした');
 
   // 試行は試験用のディレクトリに置き、データの保存先の外へ書いていない。
-  const runs = await readdir(join(temp, 'data', 'case', 'runs'));
+  const runs = await readdir(join(temp, 'data', 'cases', caseId, 'runs'));
   assert.equal(runs.length, 4);
   console.log('app-smoke: ok');
 } catch (error) {

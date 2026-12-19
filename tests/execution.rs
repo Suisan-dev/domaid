@@ -477,8 +477,10 @@ fn review_case(fixture: &Fixture) -> PathBuf {
         aspects: vec![],
         link_settings: vec![],
     });
-    initialize(&case, spec, "Synthetic", "合成の試験を設定する").unwrap();
-    case
+    // API は事例をデータの保存先の cases/{case_id} から経路の事例IDで選ぶ。
+    let (id, _) =
+        domaid::workspace::create_case(&case, spec, "Synthetic", "合成の試験を設定する").unwrap();
+    domaid::workspace::cases_root(&case).join(id)
 }
 fn execute_request(
     fixture: &Fixture,
@@ -492,10 +494,13 @@ fn execute_request(
         recipe: fixture.recipe(Runtime::Node, scenario),
     }
 }
-fn wait_job(controller: &domaid::review_execution::Controller) -> domaid::review_execution::Job {
+fn wait_job(
+    controller: &domaid::review_execution::Controller,
+    case: &Path,
+) -> domaid::review_execution::Job {
     let start = std::time::Instant::now();
     loop {
-        let job = controller.status().unwrap().job.unwrap();
+        let job = controller.status(case).unwrap().job.unwrap();
         if job.status != "running" {
             return job;
         }
@@ -518,7 +523,10 @@ fn review_http(
     };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let case = case.to_owned();
+    // 事例は <データの保存先>/cases/{case_id}。事例に属する経路は事例IDの下へ送る。
+    let id = case.file_name().unwrap().to_str().unwrap().to_owned();
+    let path = path.replacen("/api/v1/", &format!("/api/v1/cases/{id}/"), 1);
+    let case = case.parent().unwrap().parent().unwrap().to_owned();
     let controller = controller.cloned();
     let server = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
@@ -559,8 +567,7 @@ fn review_execution_is_opt_in_authenticated_and_cannot_replace_root_or_mode() {
     use domaid::review_execution::Controller;
     let fixture = Fixture::new();
     let case = review_case(&fixture);
-    let controller =
-        Controller::new(case.clone(), fixture.root.clone(), ExecutionMode::Local).unwrap();
+    let controller = Controller::new(fixture.root.clone(), ExecutionMode::Local).unwrap();
     let value = serde_json::json!({"expected_revision":1,"actor":"Synthetic","reason":"合成の画面試験","recipe":fixture.recipe(Runtime::Node,"normal")});
     assert_eq!(
         review_http(
@@ -634,7 +641,7 @@ fn review_execution_is_opt_in_authenticated_and_cannot_replace_root_or_mode() {
         .0,
         403
     );
-    assert!(controller.status().unwrap().job.is_none());
+    assert!(controller.status(&case).unwrap().job.is_none());
     let (status, job) = review_http(
         &case,
         Some(&controller),
@@ -645,7 +652,7 @@ fn review_execution_is_opt_in_authenticated_and_cannot_replace_root_or_mode() {
     );
     assert_eq!(status, 202);
     assert_eq!(job["status"], "running");
-    assert_eq!(wait_job(&controller).status, "completed");
+    assert_eq!(wait_job(&controller, &case).status, "completed");
     let view = view(load(&case).unwrap());
     assert_eq!(view.checks[0].verdict, Verdict::Satisfied);
     assert_eq!(view.workspace.evidence.len(), 1);
@@ -656,14 +663,13 @@ fn background_review_keeps_reads_available_rejects_duplicates_and_preserves_conf
     use domaid::review_execution::Controller;
     let fixture = Fixture::new();
     let case = review_case(&fixture);
-    let controller =
-        Controller::new(case.clone(), fixture.root.clone(), ExecutionMode::Local).unwrap();
+    let controller = Controller::new(fixture.root.clone(), ExecutionMode::Local).unwrap();
     let mut request = execute_request(&fixture, 1, "timeout");
     request.recipe.timeout_ms = 800;
-    controller.start(request).unwrap();
+    controller.start(&case, request).unwrap();
     assert_eq!(
         controller
-            .start(execute_request(&fixture, 1, "normal"))
+            .start(&case, execute_request(&fixture, 1, "normal"))
             .unwrap_err()
             .kind(),
         std::io::ErrorKind::WouldBlock
@@ -690,7 +696,7 @@ fn background_review_keeps_reads_available_rejects_duplicates_and_preserves_conf
         },
     )
     .unwrap();
-    let job = wait_job(&controller);
+    let job = wait_job(&controller, &case);
     assert_eq!(job.status, "failed");
     assert!(job.error.unwrap().contains("試行記録"));
     assert!(load(&case).unwrap().evidence.is_empty());
@@ -702,9 +708,9 @@ fn background_review_keeps_reads_available_rejects_duplicates_and_preserves_conf
             .exists())
     );
     controller
-        .start(execute_request(&fixture, 2, "normal"))
+        .start(&case, execute_request(&fixture, 2, "normal"))
         .unwrap();
-    assert_eq!(wait_job(&controller).status, "completed");
+    assert_eq!(wait_job(&controller, &case).status, "completed");
     assert_eq!(
         view(load(&case).unwrap()).checks[0].verdict,
         Verdict::Satisfied
@@ -716,12 +722,11 @@ fn pinned_review_reports_target_failure_and_timeout_as_unknown_without_running_o
     use domaid::review_execution::Controller;
     let fixture = Fixture::new();
     let case = review_case(&fixture);
-    let controller =
-        Controller::new(case.clone(), fixture.root.clone(), ExecutionMode::Local).unwrap();
+    let controller = Controller::new(fixture.root.clone(), ExecutionMode::Local).unwrap();
     let mut request = execute_request(&fixture, 1, "timeout");
     request.recipe.timeout_ms = 60;
-    controller.start(request).unwrap();
-    assert_eq!(wait_job(&controller).status, "completed");
+    controller.start(&case, request).unwrap();
+    assert_eq!(wait_job(&controller, &case).status, "completed");
     assert_eq!(
         view(load(&case).unwrap()).checks[0].verdict,
         Verdict::Unknown
@@ -736,8 +741,8 @@ fn pinned_review_reports_target_failure_and_timeout_as_unknown_without_running_o
         ],
     );
     controller
-        .start(execute_request(&fixture, 2, "normal"))
+        .start(&case, execute_request(&fixture, 2, "normal"))
         .unwrap();
-    assert_eq!(wait_job(&controller).status, "failed");
+    assert_eq!(wait_job(&controller, &case).status, "failed");
     assert_eq!(load(&case).unwrap().evidence.len(), 1);
 }

@@ -7,6 +7,7 @@ import { mkdtemp, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
@@ -36,6 +37,7 @@ function start(data) {
 let browser, page;
 try {
   const url = await start(join(temp, 'data'));
+  const at = caseUrl(url, await appCaseId(url));
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   page = await context.newPage();
@@ -44,7 +46,7 @@ try {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.goto(url + '/workbench');
   const token = await page.locator('meta[name="review-token"]').getAttribute('content');
-  const caseView = async () => (await context.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': token } })).json();
+  const caseView = async () => (await context.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': token } })).json();
   const shot = name => page.screenshot({ path: join(output, `dicom-${name}.png`), fullPage: true });
   const as = async (name, role) => { await page.locator('#person').getByLabel('名前').fill(name); await page.locator('#person').getByLabel('役割').selectOption(role); };
 

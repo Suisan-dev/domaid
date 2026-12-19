@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { verifyConnections } from './diagram-geometry.mjs';
 import { startSyntheticArchitectureAI } from './system-diagram-fixture.mjs';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 const root = resolve(import.meta.dirname, '..'), temp = await mkdtemp(join(tmpdir(), 'eel-system-'));
 const data = join(temp, 'app'), output = join(root, 'test-results');
 const snapshot = JSON.parse(await readFile(join(root, 'tests/fixtures/reader/system.json'), 'utf8'));
@@ -33,9 +34,10 @@ async function startApp() {
   });
   return { child, url };
 }
-let child, url, browser, page;
+// 再起動するとポートが変わるので、事例の経路は起動のたびに作り直す（事例IDは変わらない）。
+let child, url, browser, page, caseId, at;
 try {
-  ({ child, url } = await startApp());
+  ({ child, url } = await startApp()); caseId = await appCaseId(url); at = caseUrl(url, caseId);
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   page = await context.newPage(); page.setDefaultTimeout(10000);
@@ -47,17 +49,17 @@ try {
   await page.goto(url);
   let token = await page.locator('meta[name=review-token]').getAttribute('content');
   let headers = { 'X-Review-Token': token, 'Content-Type': 'application/json' };
-  const view = async () => (await context.request.get(url + '/api/v1/case', { headers })).json();
+  const view = async () => (await context.request.get(at('/api/v1/case'), { headers })).json();
   const shot = name => page.screenshot({ path: join(output, 'system-' + name + '.png'), fullPage: true });
   const setReference = async value => { if (!await page.locator('.repository-options').evaluate(n => n.open)) await page.getByText('ブランチ・コミットを指定する', { exact: true }).click(); await page.locator('#repository-ref').fill(value); };
   await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => document.activeElement.textContent), '本文へ移動');
   await page.getByRole('heading', { name: '気になる動作を、根拠とともに確かめる' }).waitFor();
-  assert.equal(await page.locator('[data-audience], a[href="/user-trial"]').count(), 0);
-  assert.equal(await page.locator('.entry-option[href="/workbench"]').count(), 1);
+  assert.equal(await page.locator('[data-audience], a[href="user-trial"]').count(), 0);
+  assert.equal(await page.locator('.entry-option[href="workbench"]').count(), 1);
   await page.locator('.entry-option[href="#repository-form"]').click();
   assert.equal(new URL(page.url()).hash, '#repository-form', '構成を調べる選択肢はリポジトリ入力へ進む');
-  await page.locator('.entry-option[href="/workbench"]').click();
-  assert.equal(new URL(page.url()).pathname, '/workbench', '直接設定する選択肢は検証画面を開く');
+  await page.locator('.entry-option[href="workbench"]').click();
+  assert.equal(new URL(page.url()).pathname, `/cases/${caseId}/workbench`, '直接設定する選択肢は検証画面を開く');
   await page.goBack();
   await page.getByRole('heading', { name: '気になる動作を、根拠とともに確かめる' }).waitFor();
   await page.locator('#verification-items', { hasText: 'まだ検証項目はありません' }).waitFor();
@@ -68,13 +70,13 @@ try {
   await page.getByRole('button', { name: '構成図を作成する', exact: true }).click();
   assert.equal(await page.locator('#repository-url').getAttribute('aria-invalid'), 'true');
   await shot('repository');
-  const unconfigured = await context.request.post(url + '/api/v1/system-diagram', { headers, data: { repository: snapshot.fullName, commit: snapshot.commit } });
+  const unconfigured = await context.request.post(at('/api/v1/system-diagram'), { headers, data: { repository: snapshot.fullName, commit: snapshot.commit } });
   assert.equal(unconfigured.status(), 400);
   assert.match((await unconfigured.json()).error, /運営者によるAI接続の設定が必要/);
   assert.equal(ai.state.calls, 0); assert.equal(await page.locator('[data-node]').count(), 0);
   assert.equal(await page.locator('input[type=password], #ai-settings, #ai-model, #ai-key, #ai-base-url').count(), 0, '利用者に運営者のキー・モデル・接続先を入力させない');
   for (const route of ['ai/connection', 'ai/test']) {
-    assert.equal((await context.request.post(url + '/api/v1/' + route, { headers, data: {} })).status(), 404);
+    assert.equal((await context.request.post(at('/api/v1/' + route), { headers, data: {} })).status(), 404);
   }
   const cli = promisify(execFile);
   await cli(binary, ['ai', 'init', '--data-dir', data], { env: operatorEnv });
@@ -82,20 +84,20 @@ try {
   assert.equal(JSON.parse(await readFile(configPath, 'utf8')).api_key, '');
   const operatorSettings = JSON.stringify({ base_url: ai.url, model: 'synthetic-architecture', api_key: 'synthetic-secret-key' });
   await writeFile(configPath, operatorSettings);
-  assert.equal((await (await context.request.get(url + '/api/v1/ai', { headers })).json()).status, 'not_configured', '運営者設定はサーバー起動時に読む');
+  assert.equal((await (await context.request.get(at('/api/v1/ai'), { headers })).json()).status, 'not_configured', '運営者設定はサーバー起動時に読む');
   const tested = await cli(binary, ['ai', 'test', '--data-dir', data], { env: operatorEnv });
   assert.match(tested.stdout, /指定したモデルから応答/);
   assert.ok(!tested.stdout.includes('synthetic-secret-key') && !tested.stderr.includes('synthetic-secret-key'));
   const exited = new Promise(accept => child.once('exit', accept)); child.kill('SIGTERM'); await exited;
-  ({ child, url } = await startApp());
+  ({ child, url } = await startApp()); caseId = await appCaseId(url); at = caseUrl(url, caseId);
   await page.goto(url);
   token = await page.locator('meta[name=review-token]').getAttribute('content');
   headers = { 'X-Review-Token': token, 'Content-Type': 'application/json' };
-  const publicStatus = await (await context.request.get(url + '/api/v1/ai', { headers })).json();
+  const publicStatus = await (await context.request.get(at('/api/v1/ai'), { headers })).json();
   assert.equal(publicStatus.status, 'configured');
   assert.ok(!JSON.stringify(publicStatus).includes('synthetic-secret-key'));
   assert.equal((await context.request.get(url + '/ai.json', { headers })).status(), 404);
-  assert.equal((await context.request.post(url + '/api/v1/ai/connection', { headers, data: { base_url: ai.url, model: 'overwritten', api_key: 'untrusted-key' } })).status(), 404);
+  assert.equal((await context.request.post(at('/api/v1/ai/connection'), { headers, data: { base_url: ai.url, model: 'overwritten', api_key: 'untrusted-key' } })).status(), 404);
   assert.equal(await readFile(configPath, 'utf8'), operatorSettings, 'ブラウザから運営者設定を変更できない');
   assert.ok(!await page.locator('body').innerText().then(t => /APIキー|モデル名|AI接続を設定する/.test(t)));
   ai.state.mode = 'repair';
@@ -105,7 +107,7 @@ try {
   await page.locator('#system-screen:not([hidden])').waitFor();
   assert.equal(await page.locator('#system-heading').innerText(), snapshot.fullName);
   await page.locator('#repository-diagram[aria-busy="false"] [data-node]').first().waitFor();
-  const graphResponse = await context.request.post(url + '/api/v1/system-diagram', { headers, data: { repository: snapshot.fullName, commit: snapshot.commit } });
+  const graphResponse = await context.request.post(at('/api/v1/system-diagram'), { headers, data: { repository: snapshot.fullName, commit: snapshot.commit } });
   const { result: graph, references } = await graphResponse.json();
   assert.equal(references.unverified.length, 0);
   assert.equal(graph.generation_attempts, 2); assert.equal(ai.state.calls, 2, '渡していない参照は修正を求め、検査後に表示する');
@@ -149,12 +151,12 @@ try {
   await page.locator(`[data-node="${app.id}"]`).click();
   await page.locator('#concern-text').fill('入口の疑問の下書き');
   await node.click(); assert.equal(await page.locator('#concern-text').inputValue(), '保存できないとき、利用者にどう伝わる？');
-  await context.route('**/api/v1/change', route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: '合成の更新競合' }) }));
+  await context.route('**/api/v1/cases/*/change', route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: '合成の更新競合' }) }));
   await page.getByRole('button', { name: '検証課題を記録する', exact: true }).click();
   await page.locator('#alert', { hasText: '合成の更新競合' }).waitFor();
   assert.equal((await view()).workspace.statements.length, 0);
   assert.equal(await page.locator('#concern-text').inputValue(), '保存できないとき、利用者にどう伝わる？');
-  await context.unroute('**/api/v1/change');
+  await context.unroute('**/api/v1/cases/*/change');
   await page.getByRole('button', { name: '検証課題を記録する', exact: true }).click();
   await page.locator('[data-concern]').waitFor();
   const saved = (await view()).workspace;
@@ -232,7 +234,7 @@ try {
   await page.getByRole('button', { name: '構成図を作成する', exact: true }).click();
   await page.locator('#system-heading', { hasText: other.fullName }).waitFor();
   await page.locator('#repository-diagram[aria-busy="false"] [data-node]').first().waitFor();
-  const otherGraph = (await (await context.request.post(url + '/api/v1/system-diagram', { headers, data: { repository: other.fullName, commit: other.commit } })).json()).result;
+  const otherGraph = (await (await context.request.post(at('/api/v1/system-diagram'), { headers, data: { repository: other.fullName, commit: other.commit } })).json()).result;
   await verifyConnections(page, otherGraph);
   assert.equal(await page.locator('[data-concern]').count(), 0, '別リポジトリの疑問を混ぜない');
   assert.equal((await view()).workspace.evidence.length, 0);
@@ -261,7 +263,7 @@ try {
   await page.getByRole('button', { name: '全体を表示', exact: true }).click();
   assert.ok(await page.locator('#repository-diagram').evaluate(n => { const s=n.querySelector('svg').getBoundingClientRect(); return s.width <= n.clientWidth && s.height <= n.clientHeight; }));
   await page.getByRole('button', { name: '文字を読める大きさ', exact: true }).click();
-  assert.equal((await context.request.post(url + '/api/v1/understand', { headers: { 'Content-Type': 'application/json' }, data: { operation: 'architecture', repository: snapshot.fullName, commit: snapshot.commit } })).status(), 403);
+  assert.equal((await context.request.post(at('/api/v1/understand'), { headers: { 'Content-Type': 'application/json' }, data: { operation: 'architecture', repository: snapshot.fullName, commit: snapshot.commit } })).status(), 403);
   ai.state.mode = 'unavailable';
   const callsBeforeHistory = ai.state.calls;
   await page.goto(url);
@@ -285,7 +287,7 @@ try {
     { op: 'add_check', check: { id: 'malformed-origin-check', version: 1, text: '合成の未設定の対象', origin: 'repository-concern:malformed-origin-statement', source: null, observation: null, rule: 'manual_only', dependencies: [], questions: [] } },
   ]) {
     const current = await view();
-    assert.equal((await context.request.post(url + '/api/v1/change', { headers, data: { expected_revision: current.workspace.revision, actor: '合成の開発者', reason: '自由記述の出所をコード参照として信用しないことを確認', action } })).status(), 200);
+    assert.equal((await context.request.post(at('/api/v1/change'), { headers, data: { expected_revision: current.workspace.revision, actor: '合成の開発者', reason: '自由記述の出所をコード参照として信用しないことを確認', action } })).status(), 200);
   }
   await page.goto(url);
   const unbound = page.locator('[data-check-summary="malformed-origin-check"]'); await unbound.waitFor();

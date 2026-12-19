@@ -7,7 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
 };
@@ -64,7 +64,8 @@ impl ExecutionStatus {
 #[derive(Default)]
 struct State {
     sequence: u64,
-    job: Option<Job>,
+    /// 最後に始めた試験と、その事例のディレクトリ。試験はサーバー全体で同時に1件まで。
+    job: Option<(PathBuf, Job)>,
 }
 /// 実行できるリポジトリの範囲。
 #[derive(Clone)]
@@ -91,25 +92,19 @@ pub struct Prepared {
     pub note: String,
 }
 
+/// 固定版の実行の管理。サーバーに1つ作り、事例ごとの操作では事例のディレクトリを渡す。
 #[derive(Clone)]
 pub struct Controller {
-    directory: PathBuf,
     repositories: Repositories,
     mode: ExecutionMode,
     state: Arc<Mutex<State>>,
     fetching: Arc<Mutex<()>>,
 }
 impl Controller {
-    pub fn new(
-        directory: PathBuf,
-        repository_root: PathBuf,
-        mode: ExecutionMode,
-    ) -> io::Result<Self> {
-        workspace::load(&directory)?;
+    pub fn new(repository_root: PathBuf, mode: ExecutionMode) -> io::Result<Self> {
         let root = std::fs::canonicalize(repository_root)?;
         let name = execution::repository_name(&root)?;
         Ok(Self {
-            directory: std::fs::canonicalize(directory)?,
             repositories: Repositories::Fixed { root, name },
             mode,
             state: Arc::new(Mutex::new(State::default())),
@@ -117,11 +112,9 @@ impl Controller {
         })
     }
     /// 画面で選んだ公開リポジトリを、利用者が取得を指示した後に試せるようにする。
-    pub fn managed(directory: PathBuf, base: PathBuf, mode: ExecutionMode) -> io::Result<Self> {
-        workspace::load(&directory)?;
+    pub fn managed(base: PathBuf, mode: ExecutionMode) -> io::Result<Self> {
         std::fs::create_dir_all(&base)?;
         Ok(Self {
-            directory: std::fs::canonicalize(directory)?,
             repositories: Repositories::Managed {
                 base: std::fs::canonicalize(base)?,
             },
@@ -216,7 +209,9 @@ impl Controller {
             .lock()
             .map_err(|_| io::Error::other("実行状態を読み取れません"))
     }
-    pub fn status(&self) -> io::Result<ExecutionStatus> {
+    /// 事例 `directory` から見た実行の状態。ほかの事例の試験は `job` に出さない。
+    pub fn status(&self, directory: &Path) -> io::Result<ExecutionStatus> {
+        let directory = std::fs::canonicalize(directory)?;
         let (repository, repository_root, managed) = match &self.repositories {
             Repositories::Fixed { root, name } => (Some(name.clone()), Some(root.clone()), false),
             Repositories::Managed { .. } => (None, None, true),
@@ -250,12 +245,18 @@ impl Controller {
             repository,
             repository_root,
             mode: Some(self.mode.label().into()),
-            job: self.lock()?.job.clone(),
+            job: self
+                .lock()?
+                .job
+                .as_ref()
+                .filter(|(case, _)| *case == directory)
+                .map(|(_, job)| job.clone()),
             managed,
             runtimes,
         })
     }
-    pub fn start(&self, request: ExecuteRequest) -> io::Result<Job> {
+    pub fn start(&self, directory: &Path, request: ExecuteRequest) -> io::Result<Job> {
+        let directory = std::fs::canonicalize(directory)?;
         execution::validate_recipe(&request.recipe)?;
         for value in [&request.actor, &request.reason] {
             if value.trim().is_empty() || value.len() > 16384 {
@@ -269,7 +270,7 @@ impl Controller {
             &request.recipe.source.repository,
             &request.recipe.source.commit,
         )?;
-        let workspace = workspace::load(&self.directory)?;
+        let workspace = workspace::load(&directory)?;
         if workspace.revision != request.expected_revision {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
@@ -292,7 +293,7 @@ impl Controller {
             if state
                 .job
                 .as_ref()
-                .is_some_and(|job| job.status == "running")
+                .is_some_and(|(_, job)| job.status == "running")
             {
                 return Err(io::Error::new(
                     io::ErrorKind::WouldBlock,
@@ -312,7 +313,7 @@ impl Controller {
                 resulting_revision: None,
                 error: None,
             };
-            state.job = Some(job.clone());
+            state.job = Some((directory.clone(), job.clone()));
             job
         };
         let controller = self.clone();
@@ -322,7 +323,7 @@ impl Controller {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let base = controller.fetch_dependencies(&request.recipe)?;
                     workspace::run_external_with_dependencies(
-                        &controller.directory,
+                        &directory,
                         &repository_root,
                         base.as_deref(),
                         request.recipe,
@@ -338,7 +339,7 @@ impl Controller {
                     ))
                 });
                 if let Ok(mut state) = controller.lock()
-                    && let Some(job) = state.job.as_mut()
+                    && let Some((_, job)) = state.job.as_mut()
                 {
                     job.finished_unix_ms = unix_ms().ok();
                     match result {
@@ -354,7 +355,7 @@ impl Controller {
                 }
             });
         if let Err(error) = spawn {
-            if let Some(job) = self.lock()?.job.as_mut() {
+            if let Some((_, job)) = self.lock()?.job.as_mut() {
                 job.status = "failed".into();
                 job.error = Some(error.to_string());
                 job.finished_unix_ms = unix_ms().ok();

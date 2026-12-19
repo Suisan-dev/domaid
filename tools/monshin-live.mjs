@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve, relative } from 'node:path';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const REPO = 'example/monshin';
@@ -29,13 +30,14 @@ try {
     demo.stderr.on('data', d => { err += d; });
     demo.once('exit', code => { clearTimeout(timer); no(Error(`tools/monshin-demo.mjs が終了した（${code}）: ${err.slice(-1500)}`)); });
   });
+  const at = caseUrl(url, await appCaseId(url));
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined, args: ['--no-sandbox'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url });
   const page = await context.newPage(); page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   /** @type {any[]} */ const agent = [];
-  page.on('response', async r => { if (r.url().includes('/api/v1/agent/') && r.request().method() === 'POST') agent.push({ path: new URL(r.url()).pathname, status: r.status(), confirmed: !!r.request().postDataJSON()?.confirm, body: await r.json().catch(() => null) }); });
+  page.on('response', async r => { if (/\/api\/v1\/(cases\/[^/]+\/)?agent\//.test(r.url()) && r.request().method() === 'POST') agent.push({ path: new URL(r.url()).pathname.replace(/^\/api\/v1\/cases\/[^/]+\//, '/api/v1/'), status: r.status(), confirmed: !!r.request().postDataJSON()?.confirm, body: await r.json().catch(() => null) }); });
   await page.addInitScript(() => sessionStorage.setItem('eel-person', JSON.stringify({ name: '架空の開発者', role: 'developer' })));
   const token = async () => page.locator('meta[name=review-token]').getAttribute('content');
   const alertText = async () => (await page.locator('#alert').innerText().catch(() => '')).trim();
@@ -112,7 +114,7 @@ try {
     r.title = await page.locator('h1').innerText();
     for (const s of await page.locator('[data-result] details summary').all()) await s.click();
     r.results = await page.locator('[data-result]').evaluateAll(rows => rows.map(x => ({ finding: x.getAttribute('data-finding'), state: x.getAttribute('data-result'), text: /** @type {HTMLElement} */ (x).innerText })));
-    const view = await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': /** @type {string} */ (await token()) } })).json();
+    const view = await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': /** @type {string} */ (await token()) } })).json();
     r.checks = view.workspace.checks.filter((/** @type {any} */ c) => c.id.startsWith('flow-')).map((/** @type {any} */ c) => ({ id: c.id, text: c.text, aspects: c.aspects.map((/** @type {any} */ a) => ({ id: a.id, observation: a.observation, trial_checks: a.trial_checks.map((/** @type {any} */ x) => x.id) })) }));
     await shot('8-result');
     return r;

@@ -1,4 +1,4 @@
-import { apiRequest } from "./api.js";
+import { apiRequest, caseBase, screenUrl } from "./api.js";
 import { h, button, field, input, textarea, select, fill, disclosure } from "./workbench-dom.js";
 import { planForCheck, browserConditionText } from "./flow-record.js";
 // 理解と試験の画面。解析・照合・判定はサーバーのAPIが行い、この画面は結果を表示して操作を送る。
@@ -744,7 +744,7 @@ function flowPlanView(check) {
   if (!found) return null;
   const { entry, test, findings } = found;
   const method = METHODS.some(m => m[0] === test.observation) ? test.observation : null;
-  const back = new URL('/flow', location.origin);
+  const back = screenUrl('flow');
   back.search = new URLSearchParams({ url: `https://github.com/${entry.repository}`, ref: entry.commit }).toString();
   const draft = button('合格の条件から判定条件の下書きを作る', () => {
     state.trialForm = { ...state.trialForm, checks: test.pass.map(p => ({ scope: p.slice(0, 120), method: method || 'stdout', expect: 'contains', text: '' })) };
@@ -1615,7 +1615,7 @@ function compareForm(check, evidence) {
           h('thead', {}, h('tr', {}, ['項目', '状態', '前', '後'].map(t => h('th', { class: 'dads-table__col-header', scope: 'col' }, t)))),
           h('tbody', {}, changed.map(d => h('tr', {}, h('td', {}, label(d)), h('td', {}, d.status === 'changed' ? '異なる' : '確認できない'), h('td', {}, h('pre', { class: 'output' }, short(d.before))), h('td', {}, h('pre', { class: 'output' }, short(d.after)))))))),
         h('ul', { class: 'items' }, res.limits.map(l => h('li', {}, l))),
-        h('p', {}, h('a', { href: '/user-trial?' + new URLSearchParams({ check: res.check_id, before: res.before.evidence.id, after: res.after.evidence.id, revision: res.case_revision }) }, 'この比較から試用を準備する')),
+        h('p', {}, h('a', { href: caseBase() + 'user-trial?' + new URLSearchParams({ check: res.check_id, before: res.before.evidence.id, after: res.after.evidence.id, revision: res.case_revision }) }, 'この比較から試用を準備する')),
         h('p', { class: 'note' }, '対象の版と検証記録を下書きへ引き継ぎます。試用する操作・条件と、起動した試用環境のURLは技術者が確認して記入します。')));
       setStatus('二つの試行を比べました。');
     })), out);
@@ -1689,7 +1689,7 @@ if (params.get('from') === 'system' && params.get('url')) {
     const current = new URL(location.href); current.searchParams.set('system_ref', systemRef);
     history.replaceState(null, '', current);
   }
-  const back = new URL('/', location.origin);
+  const back = screenUrl('');
   back.searchParams.set('url', params.get('url')); back.searchParams.set('ref', systemRef);
   if (params.get('focus')) back.searchParams.set('focus', params.get('focus'));
   if (params.get('diagram')) back.searchParams.set('diagram', params.get('diagram'));
@@ -1697,7 +1697,7 @@ if (params.get('from') === 'system' && params.get('url')) {
 }
 if (params.get('url')) {
   // 新しい流れ（ガイドラインの照合から試験・修正・再試験まで）へ、同じリポジトリとコミットで移る。
-  const flow = new URL('/flow', location.origin);
+  const flow = screenUrl('flow');
   flow.searchParams.set('url', params.get('url')); flow.searchParams.set('ref', params.get('ref') || 'HEAD');
   $('to-flow').href = flow.pathname + flow.search; $('to-flow').hidden = false;
   if (params.get('from') === 'flow') $('to-flow').textContent = '照合の流れに戻る';

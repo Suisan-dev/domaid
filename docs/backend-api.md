@@ -8,15 +8,20 @@ Rust 1.99.0でビルドする。公開GitHubの読取・静的解析はRustで�
 
 ```bash
 cargo build --locked
-cargo run -- case init cases/general --template general --id general-001 --title "通知の確認" --actor 作成者 --reason 新しい事例
-cargo run -- api cases/general --port 8765 --token-file /tmp/eel-api-token
+cargo run -- case init /tmp/new-case --template general --id general-001 --title "通知の確認" --actor 作成者 --reason 新しい事例
+# API はデータの保存先を受け取り、事例は <データの保存先>/cases/<case_id> に置く（case_id は case.json の値）
+mkdir -p data/api/cases
+mv /tmp/new-case "data/api/cases/$(python3 -c 'import json;print(json.load(open("/tmp/new-case/case.json"))["case_id"])')"
+cargo run -- api data/api --port 8765 --token-file /tmp/eel-api-token
 ```
 
 トークンファイルは起動ごとに新規のパスを指定する。既存ファイルは置き換えない。作成時の権限は所有者の読書きだけで、トークンを標準出力へ表示しない。停止後は不要なトークンファイルを削除する。
 
 ```bash
-curl -H "X-Review-Token: $(cat /tmp/eel-api-token)" http://127.0.0.1:8765/api/v1/case
+curl -H "X-Review-Token: $(cat /tmp/eel-api-token)" http://127.0.0.1:8765/api/v1/cases/<case_id>/case
 ```
+
+1つのサーバーで複数の事例を扱う。事例に属するAPIは`/api/v1/cases/{case_id}/`の下に置き、`{case_id}`で事例を選ぶ（2026-12-19、本人が「経路に事例IDを入れる」を選択。設計は[事例のAPI設計](詳細設計/API設計/事例.md#事例の経路)）。`{case_id}`は`case.json`の`case_id`（小文字のUUID）。形が違えば400、事例が無ければ404。事例に属するAPIを事例IDなしで呼ぶと410を返し、移った先を示す（別名は残さない）。下の表で`/api/v1/cases/{case_id}/`から始まるものが事例に属し、それ以外はサーバー全体のAPI。`api`の起動に事例のディレクトリ（`case.json`のあるディレクトリ）を渡すと、置き場所を示して止まる。画面版（`app DATA_DIR`）も同じ形で、画面は`/cases/{case_id}/`（構成と質問）、`/cases/{case_id}/workbench`、`/cases/{case_id}/flow`、`/cases/{case_id}/user-trial`、`/cases/{case_id}/architecture`。`/`などの事例IDなしの画面は、事例が1つならその事例の画面へ303で移す（事例が複数なら409）。以前の`DATA_DIR/case`は、`app`の起動時に`DATA_DIR/cases/{case_id}`へ名前を変えて移す。
 
 APIを呼ぶクライアントは`X-Review-Token`を指定する。POSTは`Content-Type: application/json`も必要。Originがある場合は起動したlocalhostと一致する必要がある。CLIなどOriginのないクライアントはトークンで操作する。ブラウザの別OriginへのCORS許可は提供しない。同一Originへフロントエンドを配置するか、フロントエンド用サーバーからAPIへ接続する。トークンを外部へ配布しない。
 
@@ -27,30 +32,30 @@ APIを呼ぶクライアントは`X-Review-Token`を指定する。POSTは`Conte
 | メソッド・パス | 入力 | 出力・処理 |
 | --- | --- | --- |
 | GET `/api/v1/capabilities` | なし。トークン不要 | API版、機能、上限、解析の限界 |
-| GET `/api/v1/case` | 操作トークン | 最新のWorkspaceView。現在と観測時の判定、適用範囲、未回答、次の確認 |
-| POST `/api/v1/change` | ChangeRequest | 条件・出所・質問・依存先・判断の更新、報告観測の取り込み。更新後のWorkspaceView |
-| POST `/api/v1/compare` | expected_revision、check_id、before_id、after_id | 同じ確認事項の異なる二試行の判定と構成の差・不足 |
-| GET `/api/v1/backup` | 操作トークン | 開始時に読んだ版までの全履歴。取得中の新しい更新は含めない |
-| GET `/api/v1/execution` | 操作トークン | 起動時に許可した固定版実行の対象・方式・現在のジョブ |
-| POST `/api/v1/execute` | expected_revision、actor、reason、recipe | 指定したリポジトリの固定版実行を受付。HTTP 202 |
+| GET `/api/v1/cases/{case_id}/case` | 操作トークン | 最新のWorkspaceView。現在と観測時の判定、適用範囲、未回答、次の確認 |
+| POST `/api/v1/cases/{case_id}/change` | ChangeRequest | 条件・出所・質問・依存先・判断の更新、報告観測の取り込み。更新後のWorkspaceView |
+| POST `/api/v1/cases/{case_id}/compare` | expected_revision、check_id、before_id、after_id | 同じ確認事項の異なる二試行の判定と構成の差・不足 |
+| GET `/api/v1/cases/{case_id}/backup` | 操作トークン | 開始時に読んだ版までの全履歴。取得中の新しい更新は含めない |
+| GET `/api/v1/cases/{case_id}/execution` | 操作トークン | 起動時に許可した固定版実行の対象・方式・現在のジョブ |
+| POST `/api/v1/cases/{case_id}/execute` | expected_revision、actor、reason、recipe | 指定したリポジトリの固定版実行を受付。HTTP 202 |
 | POST `/api/v1/understand` | UnderstandRequest | 公開GitHubの読取、サーバーが保存した読取記録の参照・解析。コード本文は受け付けない |
 | GET `/api/v1/observation-kinds` | 操作トークン | 確かめたい部分に対応づける観測の種類。判定に使える種類、記録のみ、推定、基盤が未対応の種類を区別する |
 | GET `/api/v1/agent` | — | 画面版のみ。AIエージェント（domaid-ai）の設定の有無。接続先と共有トークンは返さない |
-| POST `/api/v1/agent/propose` | `{check_id, request?, confirm?}` | 画面版のみ。読み取り専用。`confirm` が無ければ送らずに、送る内容（確認項目の文・追加の依頼・確かめたい部分のID・文・観測の種類と、固定の説明文）とその SHA-256 を返す（`stage: "preview"`）。`confirm: {payload_sha256, synthetic_only: true}` のときだけ、組み立て直した内容が同じ SHA-256 なら送り、「確かめる部分」の案（下書き）・質問・試験で扱わない範囲を返す。判定条件の対応づけを含む案・domaidにない観測の種類の案は受け取らない。保存はしない（人が選んだ案を画面から `set_aspects` で追加する） |
-| POST `/api/v1/agent/explain` | `{check_id, confirm?}` | 画面版のみ。読み取り専用。送る内容は確認項目の文（Check）と、判定・確認項目の通過・部分ごとのID・文・観測の種類の名前・状態・詳細（CheckView）。`confirm` の扱いは propose と同じ。判定と状態はdomaidの値で上書きして返し、AIの文は `explanation` だけ |
+| POST `/api/v1/cases/{case_id}/agent/propose` | `{check_id, request?, confirm?}` | 画面版のみ。読み取り専用。`confirm` が無ければ送らずに、送る内容（確認項目の文・追加の依頼・確かめたい部分のID・文・観測の種類と、固定の説明文）とその SHA-256 を返す（`stage: "preview"`）。`confirm: {payload_sha256, synthetic_only: true}` のときだけ、組み立て直した内容が同じ SHA-256 なら送り、「確かめる部分」の案（下書き）・質問・試験で扱わない範囲を返す。判定条件の対応づけを含む案・domaidにない観測の種類の案は受け取らない。保存はしない（人が選んだ案を画面から `set_aspects` で追加する） |
+| POST `/api/v1/cases/{case_id}/agent/explain` | `{check_id, confirm?}` | 画面版のみ。読み取り専用。送る内容は確認項目の文（Check）と、判定・確認項目の通過・部分ごとのID・文・観測の種類の名前・状態・詳細（CheckView）。`confirm` の扱いは propose と同じ。判定と状態はdomaidの値で上書きして返し、AIの文は `explanation` だけ |
 | POST `/api/v1/agent/scan` | `{summary, confirm?}` | 画面版のみ。事例の記録は読まず、保存もしない。送る内容は人が書いたシステムの説明だけ（`{system: {summary, excerpts: []}}`。コード・実行記録・ログは送らない）。`confirm` の扱いは propose と同じ。ガイドラインとの照合の候補（要求・該当の見込み・出典・確かめ方・未確認の点）、照合できなかったこと、出典ごとの状態を返す。文書・ページ・SHA-256のそろった出典がない候補を含む応答は受け取らない。domaidの試験で確かめられるか（`executable_check`・`support`）は、AIの値ではなくdomaidの観測の種類の一覧で決める。候補は適合・準拠・安全性の判断ではなく、確認項目にも判定にも入らない |
 | POST `/api/v1/agent/flow-profile` | `{repository, commit, summary?, confirm?}` | 画面版のみ。照合に使う文書の分野を決める、リポジトリの特徴の推定。保存した読取記録のファイルのパス（秘密の値を持つことが多い種類は除く、2万件まで）、依存関係の定義（`package.json`・`pyproject.toml`・`Cargo.toml`・`go.mod`・`requirements*.txt`。`node_modules`・`vendor` の中は除く。20件まで、1件20万文字で切る）、説明を `{summary, paths, manifests[{path,text}]}` としてAIエージェントの `/v1/profile` に送る。AIエージェントは決まった手がかりと照らすだけで、モデルへは送らない。`confirm` の扱いは propose と同じで、確認の段階の `destination` にモデルへ送らないことを示す。返す内容は `traits[{id,label,evidence[{kind,signal,ref,matched}]}]`、`known_traits[{id,label}]`、`uncovered_traits`、`manifests_skipped`。一覧（`known_traits`）にない特徴を返す応答は受け取らない |
-| POST `/api/v1/agent/flow-scan` | `{repository, commit, files[], summary?, answers[{question,answer}]?, confirm?, screen_evidence?, traits?}` | 画面版のみ。新しい流れの照合。`traits` は人が確かめたリポジトリの特徴のID（英小文字・数字・`_`・`-`、50件まで）で、指定するとAIエージェントへ `traits` として送り、AIエージェントは分野を問わない文書と、条件に当てはまる分野の文書だけで照合する。指定しない場合の送信内容は従来と同じ。`screen_evidence`に事例の試行のIDを指定すると、その試行の画面の構造の記録を `system.screens`（`run_id`、`image_digests`、`records[]`）として添え、読んだコミットを `system.code_commit` で別に送る。指定しない場合の送信内容は従来と同じ。候補には根拠の種類 `basis`（`code`、`screen`）が付く。画面の参照は、渡した記録の `ref`（`screen:<SHA-256>`）と全体が一致するものだけを受け取る。渡していない画面を指す参照と、`ref` に欄などを指す文字を続けた参照を含む応答は受け取らない。送る内容の形は `tests/contract/agent/` のファイルに固定し、AIエージェントの側が同じファイルを入力にして試験する。保存した読取記録から選んだファイル（1〜40件、1件2万文字・合計40万文字まで）を読み、`{system: {summary, excerpts[{ref,text}]}, answers}` を送る。`confirm` の扱いは propose と同じ。返す内容は `/api/v1/agent/scan` に加えて、ヒアリングの質問 `questions[{id,text,why,options}]`、候補ごとの `priority`（`high`・`medium`・`low`。AIエージェントが決まった規則で付ける）・`patient_data`・`system_refs` |
-| POST `/api/v1/agent/investigate` | `{repository, commit, operation, summary?, architecture?, exclusions[]?, rounds?, confirm?}` | 画面版のみ。操作を出発点に、AIエージェントとの往復で固定したコミットのコードをたどり、懸念を受け取る（#230）。`confirm` が無ければ送らずに、範囲（リポジトリ、コミット、対象の操作、説明、送らないパスの全体、往復と量の上限）とその SHA-256 を返す（`stage: "preview"`）。`confirm: {scope_sha256}` が同じ値のときだけ、固定したコミットを取得して往復を回す。AIが求めた検索・一覧・読み取りに、送らないパスを除いて答える。返すのは `stage: "done"`、`stopped_by`（`concluded`、`rounds`）、`rounds`、懸念 `concerns[{id,estimate,evidence[{path,start,end}],concern,basis,check}]`、`questions`、送った資料の要約 `material`（読み取りはファイルと範囲とオブジェクトID、検索は語と、送ったファイルと行の範囲 `ranges`。中身は含まない）、往復の記録のID `record`、トークン数の合計 `usage`（送った往復の数 `calls`、トークン数を受け取れた往復の数 `reported`、`input_tokens`、`cached_input_tokens`、`output_tokens`。受け取れなかった往復があるか、分からない数がある項目は `null`）。往復の記録は事例の `investigations/` に残る。この調べで返していない行を根拠にした懸念を含む応答は受け取らない。AIエージェントの呼び出しが失敗した往復は、同じ送信内容で1回だけやり直す。AIエージェントが渡せなかった求め（`rejected`）は、理由を資料に入れて次の往復で伝える。懸念はコードからの推定で、観測でも判定でもない |
+| POST `/api/v1/cases/{case_id}/agent/flow-scan` | `{repository, commit, files[], summary?, answers[{question,answer}]?, confirm?, screen_evidence?, traits?}` | 画面版のみ。新しい流れの照合。`traits` は人が確かめたリポジトリの特徴のID（英小文字・数字・`_`・`-`、50件まで）で、指定するとAIエージェントへ `traits` として送り、AIエージェントは分野を問わない文書と、条件に当てはまる分野の文書だけで照合する。指定しない場合の送信内容は従来と同じ。`screen_evidence`に事例の試行のIDを指定すると、その試行の画面の構造の記録を `system.screens`（`run_id`、`image_digests`、`records[]`）として添え、読んだコミットを `system.code_commit` で別に送る。指定しない場合の送信内容は従来と同じ。候補には根拠の種類 `basis`（`code`、`screen`）が付く。画面の参照は、渡した記録の `ref`（`screen:<SHA-256>`）と全体が一致するものだけを受け取る。渡していない画面を指す参照と、`ref` に欄などを指す文字を続けた参照を含む応答は受け取らない。送る内容の形は `tests/contract/agent/` のファイルに固定し、AIエージェントの側が同じファイルを入力にして試験する。保存した読取記録から選んだファイル（1〜40件、1件2万文字・合計40万文字まで）を読み、`{system: {summary, excerpts[{ref,text}]}, answers}` を送る。`confirm` の扱いは propose と同じ。返す内容は `/api/v1/agent/scan` に加えて、ヒアリングの質問 `questions[{id,text,why,options}]`、候補ごとの `priority`（`high`・`medium`・`low`。AIエージェントが決まった規則で付ける）・`patient_data`・`system_refs` |
+| POST `/api/v1/cases/{case_id}/agent/investigate` | `{repository, commit, operation, summary?, architecture?, exclusions[]?, rounds?, confirm?}` | 画面版のみ。操作を出発点に、AIエージェントとの往復で固定したコミットのコードをたどり、懸念を受け取る（#230）。`confirm` が無ければ送らずに、範囲（リポジトリ、コミット、対象の操作、説明、送らないパスの全体、往復と量の上限）とその SHA-256 を返す（`stage: "preview"`）。`confirm: {scope_sha256}` が同じ値のときだけ、固定したコミットを取得して往復を回す。AIが求めた検索・一覧・読み取りに、送らないパスを除いて答える。返すのは `stage: "done"`、`stopped_by`（`concluded`、`rounds`）、`rounds`、懸念 `concerns[{id,estimate,evidence[{path,start,end}],concern,basis,check}]`、`questions`、送った資料の要約 `material`（読み取りはファイルと範囲とオブジェクトID、検索は語と、送ったファイルと行の範囲 `ranges`。中身は含まない）、往復の記録のID `record`、トークン数の合計 `usage`（送った往復の数 `calls`、トークン数を受け取れた往復の数 `reported`、`input_tokens`、`cached_input_tokens`、`output_tokens`。受け取れなかった往復があるか、分からない数がある項目は `null`）。往復の記録は事例の `investigations/` に残る。この調べで返していない行を根拠にした懸念を含む応答は受け取らない。AIエージェントの呼び出しが失敗した往復は、同じ送信内容で1回だけやり直す。AIエージェントが渡せなかった求め（`rejected`）は、理由を資料に入れて次の往復で伝える。懸念はコードからの推定で、観測でも判定でもない |
 | POST `/api/v1/agent/ask` | `{question, confirm?}` | 画面版のみ。利用者からの質問を、取り込んだ文書だけを根拠に答えてもらう。文書・ページ・SHA-256のそろわない出典を含む回答は受け取らない |
-| POST `/api/v1/agent/plan` | `{repository, commit, files[], summary?, answers?, findings[{id,requirement,how,source?}], confirm?, screen_evidence?, evidence[{path,start,end,commit?}]?}` | 画面版のみ。試験の案（`tests[{id,name,kind,finding_ids,steps,pass,observation,observation_label}]`）。渡していない候補・二つの試験に入った候補・判定に使えない観測の種類・手順か合格の条件のない試験を含む案は受け取らない。案は人が了承するまで実行されない。`source: "concern"` の候補は、コードをたどって出た懸念で、懸念が起きていないことを確かめる試験にする（省略はガイドラインの候補で、AIエージェントへ送る形は従来どおり）。`evidence` は懸念の候補の根拠の行で、行の前後10行を行番号つきで切り出し、照合で読んだファイルの抜粋とは別に送る（範囲は60件まで、1つ400行まで、合計10万文字まで、同じ範囲は一度だけ）。`files` が空でも `evidence` があれば受け付ける。`evidence.commit` を書くと、そのコミットの行を読み、参照に `@コミット` を付ける（前のコミットから引き継いだ懸念） |
-| GET/POST `/api/v1/flow` | POST は `{repository, commit, record}` | 画面版のみ。新しい流れの途中の記録（照合の結果・ヒアリング・試験の案・了承した試験・結果の控え）を事例のディレクトリの `flow.json` に保存する。判定と観測の状態は事例の記録が正で、ここには画面の流れを続けるための控えだけを置く。2MiBまで |
-| POST `/api/v1/link-changes` | `{check_id, recipe}` | 読み取り専用。確認項目に保存した対応づけごとに、これから実行する試験設定と指紋が一致するか（`unchanged`・`changed`・`not_in_trial`）と、対応づけた時点から変わった設定の値（区分・場所・前・後）を返す。比較できないことは`uncomparable`に示す。コンテナの環境変数の値は記録・比較しない |
-| GET `/api/v1/architecture` | 操作トークン | 事例の版、保存した構成モデルと対応づけ。返す項目は下の「図の配置との照合」を参照 |
+| POST `/api/v1/cases/{case_id}/agent/plan` | `{repository, commit, files[], summary?, answers?, findings[{id,requirement,how,source?}], confirm?, screen_evidence?, evidence[{path,start,end,commit?}]?}` | 画面版のみ。試験の案（`tests[{id,name,kind,finding_ids,steps,pass,observation,observation_label}]`）。渡していない候補・二つの試験に入った候補・判定に使えない観測の種類・手順か合格の条件のない試験を含む案は受け取らない。案は人が了承するまで実行されない。`source: "concern"` の候補は、コードをたどって出た懸念で、懸念が起きていないことを確かめる試験にする（省略はガイドラインの候補で、AIエージェントへ送る形は従来どおり）。`evidence` は懸念の候補の根拠の行で、行の前後10行を行番号つきで切り出し、照合で読んだファイルの抜粋とは別に送る（範囲は60件まで、1つ400行まで、合計10万文字まで、同じ範囲は一度だけ）。`files` が空でも `evidence` があれば受け付ける。`evidence.commit` を書くと、そのコミットの行を読み、参照に `@コミット` を付ける（前のコミットから引き継いだ懸念） |
+| GET/POST `/api/v1/cases/{case_id}/flow` | POST は `{repository, commit, record}` | 画面版のみ。新しい流れの途中の記録（照合の結果・ヒアリング・試験の案・了承した試験・結果の控え）を事例のディレクトリの `flow.json` に保存する。判定と観測の状態は事例の記録が正で、ここには画面の流れを続けるための控えだけを置く。2MiBまで |
+| POST `/api/v1/cases/{case_id}/link-changes` | `{check_id, recipe}` | 読み取り専用。確認項目に保存した対応づけごとに、これから実行する試験設定と指紋が一致するか（`unchanged`・`changed`・`not_in_trial`）と、対応づけた時点から変わった設定の値（区分・場所・前・後）を返す。比較できないことは`uncomparable`に示す。コンテナの環境変数の値は記録・比較しない |
+| GET `/api/v1/cases/{case_id}/architecture` | 操作トークン | 事例の版、保存した構成モデルと対応づけ。返す項目は下の「図の配置との照合」を参照 |
 | GET `/api/v1/profiles` | 操作トークン | 確認候補のテンプレートとカタログ版。業務要件や判定結果ではない |
-| GET `/api/v1/report` | 操作トークン | 事例から組み立てた確認資料（JSON） |
-| GET/POST `/api/v1/report-html` | POST は `{expected_revision}` | 確認資料の単独HTML。POST は版が違えば409 |
-| GET `/api/v1/browser-screenshot/{evidence_id}/{step_id}` | 操作トークン | ブラウザ試行の画面写真（`image/png`）。対応するものが無ければ404 |
+| GET `/api/v1/cases/{case_id}/report` | 操作トークン | 事例から組み立てた確認資料（JSON） |
+| GET/POST `/api/v1/cases/{case_id}/report-html` | POST は `{expected_revision}` | 確認資料の単独HTML。POST は版が違えば409 |
+| GET `/api/v1/cases/{case_id}/browser-screenshot/{evidence_id}/{step_id}` | 操作トークン | ブラウザ試行の画面写真（`image/png`）。対応するものが無ければ404 |
 | GET/DELETE `/api/v1/jobs/{id}` | 操作トークン | `Prefer: respond-async` で受け付けた処理の状態と結果。DELETE は待機中の処理を取り消す |
 | GET `/api/v1/ai` | 操作トークン | 画面版のみ。AI説明の設定の状態 |
 | POST `/api/v1/ai` | `{repository, commit, question, path?, line?}` | 画面版のみ。読取記録のコードについてのAIの説明 |
@@ -61,7 +66,7 @@ APIを呼ぶクライアントは`X-Review-Token`を指定する。POSTは`Conte
 | POST `/api/v1/system-diagram` | `{repository, commit, refresh?, revision?}` | 画面版のみ。システム構成図の生成（AIを使う） |
 | POST `/api/v1/system-diagram/question` | `{repository, commit, revision, object_id?, question}` | 画面版のみ。構成図についての質問への回答（AIを使う） |
 | POST `/api/v1/system-diagram/dialogue/read` | `{repository, commit, revision, object_id?}` | 画面版のみ。図の固定版に対応する対話の記録を読む |
-| POST `/api/v1/system-diagram/dialogue` | `{binding, expected_turn, audience, question}` | 画面版のみ。図についての対話を1往復進める（AI または Dify）。結果は AI の下書きとして保存する |
+| POST `/api/v1/cases/{case_id}/system-diagram/dialogue` | `{binding, expected_turn, audience, question}` | 画面版のみ。図についての対話を1往復進める（AI または Dify）。結果は AI の下書きとして保存する |
 
 POST入力は1MiBまで。更新は`expected_revision`を照合し、別の更新があればHTTP 409を返す。不正な形式や対応しない操作は400、トークン・Origin・権限の不一致は403、未定義のパス、未保存の読取記録・構成図は404。HTTP受付にはaxumを使い、長い読取・AI処理は4件まで同時に処理する。超過時は503。失敗した更新を成功した事例版として保存しない。
 
@@ -212,9 +217,9 @@ npm run test:backend
 | 操作 | 内容 |
 | --- | --- |
 | GET /api/v1/profiles | 確認候補とカタログ版を返す。業務要件や判定結果ではない |
-| POST /api/v1/change、select_profile | actionにdomainをgeneralで指定する。選択履歴を追記する。medical は2026-12-13に廃止し、指定すると拒否する（保存済みの事例の medical の記録は読める） |
-| POST /api/v1/change、add_profile_check | template_idとselection_versionを指定する。現在の候補を未確認の条件として追加する |
-| GET /api/v1/report | 一つの事例版の確認資料をJSONで返す |
+| POST /api/v1/cases/{case_id}/change、select_profile | actionにdomainをgeneralで指定する。選択履歴を追記する。medical は2026-12-13に廃止し、指定すると拒否する（保存済みの事例の medical の記録は読める） |
+| POST /api/v1/cases/{case_id}/change、add_profile_check | template_idとselection_versionを指定する。現在の候補を未確認の条件として追加する |
+| GET /api/v1/cases/{case_id}/report | 一つの事例版の確認資料をJSONで返す |
 | GET /api/v1/report-html | 読み出した事例版の単独HTMLを返す |
 | POST /api/v1/report-html | expected_revisionをプレビューの事例版と照合してHTMLを返す。更新されていれば409 |
 

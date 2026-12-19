@@ -205,6 +205,23 @@ fn has_legacy(directory: &Path) -> bool {
     directory.join(SQLITE_FILE).exists() || directory.join(JSON_REVISIONS).is_dir()
 }
 
+/// UUID の形（8-4-4-4-12 の16進数）か。大文字も受け付ける（`case.json` を読むとき小文字にそろえる）。
+pub(super) fn is_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
+/// 事例ディレクトリの `case.json` が指す事例の ID。`case.json` が無ければ None。
+pub(super) fn case_id(directory: &Path) -> io::Result<Option<String>> {
+    read_case_file(directory)
+}
+
 fn read_case_file(directory: &Path) -> io::Result<Option<String>> {
     let path = directory.join(CASE_FILE);
     if !path.exists() {
@@ -215,15 +232,7 @@ fn read_case_file(directory: &Path) -> io::Result<Option<String>> {
     }
     let file: CaseFile = crate::recording::read_json(&path)?;
     let id = file.case_id;
-    let uuid = id.len() == 36
-        && id.char_indices().all(|(i, c)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                c == '-'
-            } else {
-                c.is_ascii_hexdigit()
-            }
-        });
-    if file.schema_version != 1 || !uuid {
+    if file.schema_version != 1 || !is_uuid(&id) {
         return Err(invalid("case.json の形式が不正です"));
     }
     Ok(Some(id.to_ascii_lowercase()))

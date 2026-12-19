@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, relative } from 'node:path';
 import { createServer } from 'node:net';
 import { chromium } from 'playwright';
+import { appCaseId, caseUrl } from './case-routes.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const binary = process.env.REVIEW_BINARY || join(root, 'target/debug/domaid');
@@ -64,12 +65,13 @@ try {
   const app = spawn(binary, ['app', data, '--port', '0', '--execution-mode', 'local'], { env: { ...appEnv, EEL_AGENT_URL: agentUrl, EEL_AGENT_TOKEN_FILE: tokenFile }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(app);
   const url = await started(app, /理解と試験の画面: (http:\/\/127\.0\.0\.1:\d+)/, 'domaid');
+  const at = caseUrl(url, await appCaseId(url));
   stage('domaid を起動（AIエージェントの設定つき）');
   browser = await chromium.launch({ headless: true, executablePath: process.env.REVIEW_BROWSER_EXECUTABLE || undefined });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(30000);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const sent = [];
-  page.on('response', async r => { if (r.url().includes('/api/v1/agent/')) sent.push({ path: new URL(r.url()).pathname, status: r.status(), body: await r.json().catch(() => null) }); });
+  page.on('response', async r => { if (/\/api\/v1\/(cases\/[^/]+\/)?agent\//.test(r.url())) sent.push({ path: new URL(r.url()).pathname.replace(/^\/api\/v1\/cases\/[^/]+\//, '/api/v1/'), status: r.status(), body: await r.json().catch(() => null) }); });
   await page.addInitScript(() => sessionStorage.setItem('eel-person', JSON.stringify({ name: '架空の開発者', role: 'developer' })));
   const target = new URL(url + '/flow'); target.search = new URLSearchParams({ url: 'https://github.com/' + REPO, ref: commit });
   await page.goto(target.href);
@@ -118,7 +120,7 @@ try {
   // 6. 了承する（確認項目に登録し、試験の設定がある試験は実行する）。登録した確認項目の確かめる部分は、照合の候補と同じ数。
   await page.getByRole('button', { name: /^了承して(実行|登録)する$/ }).click();
   await page.locator('[data-result]').first().waitFor({ timeout: 600000 });
-  const view = await (await page.request.get(url + '/api/v1/case', { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json();
+  const view = await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': await page.locator('meta[name=review-token]').getAttribute('content') } })).json();
   const checks = view.workspace.checks.filter(c => c.id.startsWith('flow-'));
   assert.equal(checks.length, plan.tests.length, '了承した試験ごとに確認項目を登録する');
   assert.deepEqual(checks.map(c => c.aspects.length), plan.tests.map(t => t.finding_ids.length), '照合の候補を確かめる部分として登録する');

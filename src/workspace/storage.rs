@@ -642,6 +642,7 @@ pub struct CaseSummary {
 /// `after` は前のページの最後の（時刻, 事例ID）で、それより後ろだけを返す。
 ///
 /// 名前と中の ID は1つの問い合わせでまとめて読む（事例ごとに問い合わせない。事例.md#no038-事例の一覧）。
+/// `id`・`title` は保存のたびに必ず書く項目なので内部結合で読む。どちらかの行が無い壊れた事例は一覧に出ない。
 pub(super) fn summaries(
     ids: &[String],
     limit: usize,

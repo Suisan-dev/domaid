@@ -70,7 +70,7 @@ const MAX_LIMIT: usize = 200;
 pub(super) fn list(data: &Path, query: &str) -> io::Result<Listing> {
     let (limit, after) = parse_list_query(query)?;
     // 1件多く読み、続きがあるかを知る。
-    let mut found = workspace::list_cases(data, limit + 1, after)?;
+    let mut found = workspace::list_cases(data, limit + 1, after).map_err(as_read_error)?;
     let next = if found.len() > limit {
         found.truncate(limit);
         found
@@ -92,12 +92,22 @@ pub(super) fn list(data: &Path, query: &str) -> io::Result<Listing> {
     Ok(Listing { cases, next })
 }
 
+/// 一覧の読み取りの失敗を、設計書のエラー（409・500）に寄せる（事例.md#no038-事例の一覧 の「エラー」）。
+/// クエリの誤り（400）は読み取りの前に返し終えているので、ここに来るのは保存先の問題だけである。
+/// 接続の混雑（409）のほかは、権限・途中で消えたディレクトリ・保存先の形式なども含めて 500 にする。
+fn as_read_error(error: io::Error) -> io::Error {
+    match error.kind() {
+        io::ErrorKind::WouldBlock => error,
+        _ => io::Error::other(format!("事例の一覧を読めませんでした: {error}")),
+    }
+}
+
 fn invalid(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
-/// クエリ `limit`・`after` を読む。知らない項目と同じ項目の繰り返しは拒む（事例.md#no038-事例の一覧）。
-/// 値はパーセント符号化を戻さない。受け付ける値（数字と、`next` の数字・`.`・UUID）は符号化が要らないため。
+/// クエリ `limit`・`after` を読む。知らない項目、同じ項目の繰り返し、空の値は拒み、
+/// パーセント符号化は戻さない（事例.md#no038-事例の一覧 の「リクエスト」の【設計判断】）。
 fn parse_list_query(query: &str) -> io::Result<(usize, Option<(i64, String)>)> {
     let mut limit = None;
     let mut after = None;

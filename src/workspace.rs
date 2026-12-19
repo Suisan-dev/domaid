@@ -818,7 +818,20 @@ pub fn list_cases(
     limit: usize,
     after: Option<(i64, String)>,
 ) -> io::Result<Vec<CaseSummary>> {
-    storage::summaries(&case_ids(data)?, limit, after)
+    // 事例を開く経路は `case.json` の事例IDを読む（`case_directory`）。手で複製・改名したなどで
+    // ディレクトリの名前と食い違う事例や、`case.json` が読めない事例は、開いたものと一覧の行が
+    // 別の事例にならないよう一覧に出さない（事例.md#no038-事例の一覧）。
+    let root = cases_root(data);
+    let ids: Vec<String> = case_ids(data)?
+        .into_iter()
+        .filter(|id| {
+            storage::case_id(&root.join(id))
+                .ok()
+                .flatten()
+                .is_some_and(|recorded| recorded == *id)
+        })
+        .collect();
+    storage::summaries(&ids, limit, after)
 }
 
 /// 1つの事例だけを置いていた形（`DATA_DIR/case`）を、`DATA_DIR/cases/{case_id}` へ名前を変えて移す。

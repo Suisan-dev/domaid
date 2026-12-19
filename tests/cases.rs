@@ -2,15 +2,11 @@
 //!
 //! 保存先は本物の PostgreSQL（`DOMAID_DATABASE_URL`）。データの保存先は試験ごとに一時ディレクトリを作る。
 //! テストの ID は docs/テスト設計/事例/ のもの。
-use domaid::{review, workspace};
+mod support;
+use domaid::workspace;
 use serde_json::{Value, json};
-use std::{
-    fs,
-    io::{Read, Write},
-    net::{TcpListener, TcpStream},
-    path::{Path, PathBuf},
-    thread,
-};
+use std::{fs, path::PathBuf, thread};
+use support::http::{Reply, call};
 
 /// 試験ごとのデータの保存先。終わったら消す。
 struct Data(PathBuf);
@@ -35,49 +31,6 @@ impl Data {
 impl Drop for Data {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// 応答のステータス・ヘッダー・本文（JSON）。
-struct Reply {
-    status: u16,
-    headers: String,
-    body: Value,
-}
-impl Reply {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers.lines().find_map(|line| {
-            let (key, value) = line.split_once(':')?;
-            key.eq_ignore_ascii_case(name).then(|| value.trim())
-        })
-    }
-}
-
-/// 操作トークンと同じ Origin を付けて、API サーバーに1回だけ要求を送る。
-fn call(data: &Path, method: &str, path: &str, body: Option<&Value>) -> Reply {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let data = data.to_owned();
-    let server = thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        review::handle_connection(stream, &data, "test-token").unwrap();
-    });
-    let body = body.map(Value::to_string).unwrap_or_default();
-    let mut stream = TcpStream::connect(address).unwrap();
-    write!(
-        stream,
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\nX-Review-Token: test-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
-    server.join().unwrap();
-    let (head, body) = response.split_once("\r\n\r\n").unwrap();
-    Reply {
-        status: head.split_whitespace().nth(1).unwrap().parse().unwrap(),
-        headers: head.to_owned(),
-        body: serde_json::from_str(body).unwrap_or(Value::Null),
     }
 }
 
@@ -201,6 +154,18 @@ fn templates_and_case_contents_are_not_accepted() {
     }
 }
 
+// spec: 037-V06
+#[test]
+fn a_title_up_to_16384_bytes_is_accepted_and_one_more_byte_is_rejected() {
+    let data = Data::new();
+    let mut body = valid();
+    body["title"] = "a".repeat(16_384).into();
+    assert_eq!(create(&data, &body).status, 201);
+    let other = Data::new();
+    body["title"] = "a".repeat(16_385).into();
+    assert_rejected(&other, body);
+}
+
 // spec: 037-B01
 #[test]
 fn the_same_request_twice_makes_two_cases() {
@@ -235,17 +200,33 @@ fn simultaneous_requests_get_distinct_case_ids() {
 
 // spec: 037-E01
 #[test]
-fn a_cases_root_that_cannot_be_made_fails_without_leftovers() {
+fn a_cases_root_that_cannot_be_made_fails_without_creating_anything() {
     let data = Data::new();
-    fs::write(workspace::cases_root(&data.0), "ファイル").unwrap();
+    let root = workspace::cases_root(&data.0);
+    fs::write(&root, "ファイル").unwrap();
     let reply = create(&data, &valid());
     assert_eq!(reply.status, 500, "{}", reply.body);
+    assert!(root.is_file());
+    // 一時的なディレクトリ（.new-…）も作らない。
     let leftovers: Vec<_> = fs::read_dir(&data.0)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.starts_with(".new-"))
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+// spec: 037-B03
+#[test]
+fn input_errors_are_reported_before_the_cases_root_is_touched() {
+    let data = Data::new();
+    let root = workspace::cases_root(&data.0);
+    fs::write(&root, "ファイル").unwrap();
+    let mut body = valid();
+    body["title"] = "".into();
+    let reply = create(&data, &body);
+    assert_eq!(reply.status, 400, "{}", reply.body);
+    assert!(root.is_file());
 }
 
 // spec: 037-D01

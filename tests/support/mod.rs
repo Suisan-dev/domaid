@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 //! 汎用ケースの試験用データ。対象アプリの実行結果とは扱わない。
+pub mod http;
 use domaid::{
     execution::{Criterion, ObservationOutcome},
     model::*,

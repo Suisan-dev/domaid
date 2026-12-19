@@ -12,6 +12,7 @@ use std::{
 };
 
 mod assets;
+mod cases;
 mod jobs;
 mod transport;
 use axum::response::Response;
@@ -174,10 +175,17 @@ pub fn case_screen(rest: &str) -> bool {
     )
 }
 
+/// 要求の行き先。`data` はデータの保存先、`case` は経路の事例IDから決めた事例のディレクトリ
+/// （事例に属する経路だけ。transport の `route` が決める）。
+struct Place<'a> {
+    data: &'a Path,
+    case: Option<&'a Path>,
+}
+
 fn handle_request(
     mut request: Request,
     stream: &mut Response,
-    case: Option<&Path>,
+    place: Place<'_>,
     token: &str,
     controller: Option<&Controller>,
     app: Option<&App>,
@@ -186,6 +194,7 @@ fn handle_request(
     // 事例に属する経路では、transport が経路の事例IDから決めた事例のディレクトリを渡す
     // （`case_route`・`case_screen`）。サーバー全体の経路には渡さず、そこでは使わない。
     // 渡されていないのに使えば、空のパスは事例として読めず「事例の保存先がありません」で止まる。
+    let Place { data, case } = place;
     let directory = case.unwrap_or(Path::new(""));
     // 画面の復元用クエリはブラウザが読む。APIの経路は曖昧にしない。
     if request.method == "GET"
@@ -206,6 +215,7 @@ fn handle_request(
     }
     if request.method == "GET" && request.path == "/api/v1/capabilities" {
         let mut routes = vec![
+            "cases",
             "case",
             "change",
             "compare",
@@ -586,6 +596,22 @@ fn handle_request(
                 |request| crate::comparison::compare(workspace::load(directory)?, request),
             );
             result_response(stream, result)
+        }
+        ("POST", "/api/v1/cases") => {
+            // No.037 事例の作成。201 と、作った事例を読む経路を Location で返す。
+            let result = parse_body::<cases::CreateRequest>(&request.body)
+                .and_then(|r| cases::create(data, r));
+            match result {
+                Ok(created) => {
+                    json(stream, 201, &created)?;
+                    if let Ok(location) = format!("/api/v1/cases/{}/case", created.case_id).parse()
+                    {
+                        stream.headers_mut().insert("location", location);
+                    }
+                    Ok(())
+                }
+                Err(error) => result_response(stream, Err::<(), _>(error)),
+            }
         }
         ("GET", "/api/v1/case") => match workspace::load(directory) {
             Ok(case) => json(stream, 200, &view(case)),

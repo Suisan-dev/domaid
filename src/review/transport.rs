@@ -262,7 +262,10 @@ fn dispatch(server: &Server, request: Request, case: Option<&Path>) -> Response 
     match handle_request(
         request,
         &mut response,
-        case,
+        Place {
+            data: &server.data,
+            case,
+        },
         &server.token,
         server.controller.as_ref(),
         server.app.as_ref(),

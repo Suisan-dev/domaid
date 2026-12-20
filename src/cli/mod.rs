@@ -5,7 +5,7 @@ use domaid::review;
 use std::{collections::BTreeMap, io, path::PathBuf};
 
 const HELP: &str = "domaid
-  app DATA_DIR [--port 8765] [--execution-mode local|bubblewrap]
+  app DATA_DIR [--port 8765] [--execution-mode local|bubblewrap] [--public-url URL --allow-github-users LOGIN[,LOGIN...]]
   ai init|test [--data-dir data/app]
   api DATA_DIR --token-file NEW_FILE [--port 8765] [--repository-root DIR --execution-mode local|bubblewrap]
   case init CASE_DIR [--file SPEC_JSON | --id CASE_ID --title TEXT] [--actor TEXT] [--reason TEXT]
@@ -70,6 +70,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
             PathBuf::from("data/app"),
             8765,
             domaid::execution::ExecutionMode::Local,
+            None,
         );
     };
     match command.as_str() {
@@ -137,12 +138,32 @@ pub fn run(args: &[String]) -> io::Result<()> {
             );
         }
         "app" if args.len() >= 2 => {
-            let opts = options(&args[2..], &["--port", "--execution-mode"])?;
+            let opts = options(
+                &args[2..],
+                &[
+                    "--port",
+                    "--execution-mode",
+                    "--public-url",
+                    "--allow-github-users",
+                ],
+            )?;
             let port = port(&opts)?;
             let mode = opts
                 .get("--execution-mode")
                 .map_or(Ok(domaid::execution::ExecutionMode::Local), |m| m.parse())?;
-            review::serve_app(PathBuf::from(&args[1]), port, mode)?;
+            let login = review::login::configure(
+                opts.get("--public-url").map(String::as_str),
+                opts.get("--allow-github-users").map(String::as_str),
+                &|name| std::env::var(name).ok(),
+            )?;
+            if login.is_some() {
+                // ログインの戻り先（No.040）と利用者ごとの分離を入れるまでは、ログインありで起動すると
+                // ログインしていない人も全部の事例を操作できてしまうので、設定を検査した後で止める。
+                return Err(invalid(
+                    "ログインありの起動は作業中です（ログインの戻り先と利用者ごとの分離を入れた後に使えます）",
+                ));
+            }
+            review::serve_app(PathBuf::from(&args[1]), port, mode, login)?;
         }
         _ => return Err(invalid(format!("引数を確認してください\n{HELP}"))),
     }

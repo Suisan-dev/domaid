@@ -17,6 +17,8 @@ struct Server {
     port: u16,
     controller: Option<Controller>,
     app: Option<App>,
+    /// ログインありの設定（無ければログインなし）。
+    login: Option<Arc<super::login::Login>>,
     store: crate::understanding::Store,
     slow: Arc<tokio::sync::Semaphore>,
     jobs: super::jobs::Queue,
@@ -196,6 +198,17 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         Ok(Ok(body)) => body.to_vec(),
         _ => return failure(400, "本文のサイズまたは待機上限を超えています"),
     };
+    if let Some(login) = &server.login
+        && parts.method == axum::http::Method::GET
+        && parts.uri.path() == "/auth/github"
+    {
+        // No.039 ログインの開始。ログインなしと GET 以外は、ほかの知らない経路と同じく 404 になる。
+        return login.start(parts.uri.query()).unwrap_or_else(|error| {
+            let mut response = Response::new(Body::empty());
+            let _ = result_response::<()>(&mut response, Err(error));
+            response
+        });
+    }
     let path = parts
         .uri
         .path_and_query()
@@ -284,6 +297,7 @@ fn state(
     token: String,
     controller: Option<Controller>,
     app: Option<App>,
+    login: Option<super::login::Login>,
 ) -> io::Result<Server> {
     let store = match &app {
         Some(app) => app.store.clone(),
@@ -296,6 +310,7 @@ fn state(
         port: listener.local_addr()?.port(),
         controller,
         app,
+        login: login.map(Arc::new),
         store,
         jobs: super::jobs::Queue::new(slow.clone()),
         slow,
@@ -307,8 +322,9 @@ pub(super) fn serve(
     token: String,
     controller: Option<Controller>,
     app: Option<App>,
+    login: Option<super::login::Login>,
 ) -> io::Result<()> {
-    let server = state(&listener, data, token, controller, app)?;
+    let server = state(&listener, data, token, controller, app, login)?;
     listener.set_nonblocking(true)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -329,6 +345,7 @@ pub(super) fn connection(
     token: &str,
     controller: Option<&Controller>,
     app: Option<&App>,
+    login: Option<&super::login::Login>,
 ) -> io::Result<()> {
     let store = match &app {
         Some(app) => app.store.clone(),
@@ -341,6 +358,7 @@ pub(super) fn connection(
         port: stream.local_addr()?.port(),
         controller: controller.cloned(),
         app: app.cloned(),
+        login: login.cloned().map(Arc::new),
         store,
         jobs: super::jobs::Queue::new(slow.clone()),
         slow,

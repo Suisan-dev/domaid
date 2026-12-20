@@ -56,7 +56,7 @@
 | 036 | system-diagram/dialogue | POST | `/api/v1/cases/{case_id}/system-diagram/dialogue` | 操作トークン | 画面版のみ | [backend-api.md](../backend-api.md#apiの契約) | 実装済み |
 | 037 | cases（作成） | POST | `/api/v1/cases` | 操作トークン | — | [事例.md](../詳細設計/API設計/事例.md#no037-事例の作成) | 実装済み |
 | 038 | cases（一覧） | GET | `/api/v1/cases` | 操作トークン | — | [事例.md](../詳細設計/API設計/事例.md#no038-事例の一覧) | 実装済み |
-| 039 | ログインの開始 | GET | `/auth/github` | 不要 | ログインありのみ | [ログイン.md](../詳細設計/API設計/ログイン.md#no039-ログインの開始) | 未着手 |
+| 039 | ログインの開始 | GET | `/auth/github` | 不要 | ログインありのみ | [ログイン.md](../詳細設計/API設計/ログイン.md#no039-ログインの開始) | 実装済み |
 | 040 | ログインの戻り先 | GET | `/auth/github/callback` | 不要 | ログインありのみ | [ログイン.md](../詳細設計/API設計/ログイン.md#no040-ログインの戻り先) | 未着手 |
 | 041 | ログアウト | POST | `/api/v1/logout` | セッション | ログインありのみ | [ログイン.md](../詳細設計/API設計/ログイン.md#no041-ログアウト) | 未着手 |
 | 042 | 自分の情報 | GET | `/api/v1/me` | 操作トークン・セッション | — | [ログイン.md](../詳細設計/API設計/ログイン.md#no042-自分の情報) | 未着手 |

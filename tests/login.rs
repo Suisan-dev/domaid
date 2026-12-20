@@ -648,11 +648,9 @@ fn github_id() -> i64 {
         .unwrap()
         .read_exact(&mut bytes)
         .unwrap();
-    bytes
-        .iter()
-        .fold(1_000_000_000_i64, |n, b| n * 256 + i64::from(*b))
-        % 900_000_000_000
-        + 100_000_000_000
+    // 6バイト（48ビット）を数にし、実在の利用者と重なりにくい大きな番号の範囲に置く。
+    let n = bytes.iter().fold(0_i64, |n, b| n * 256 + i64::from(*b));
+    n % 900_000_000_000 + 100_000_000_000
 }
 
 fn answers(id: i64, name: &str) -> Answers {
@@ -699,6 +697,19 @@ fn callback(data: &Path, login: &login::Login, query: &str, cookie: Option<&str>
 }
 
 fn database() -> postgres::Client {
+    // 保存先の表は、domaid が最初に接続したときに作る。試験から直接読む前に、domaid に1回接続させる
+    // （事例を1つ作るのが、公開された入口で接続する一番小さな操作）。
+    static PREPARED: std::sync::Once = std::sync::Once::new();
+    PREPARED.call_once(|| {
+        let data = Data::new();
+        domaid::workspace::initialize(
+            &data.0.join("prepare"),
+            domaid::workspace::empty_workspace("prepare".into(), "表を作る".into()),
+            "試験",
+            "保存先の表を作る",
+        )
+        .unwrap();
+    });
     let url = std::env::var("DOMAID_DATABASE_URL").unwrap();
     postgres::Client::connect(&url, postgres::NoTls).unwrap()
 }
@@ -1063,7 +1074,7 @@ fn logging_in_removes_expired_sessions() {
         &[&format!("expired-{other}"), &other],
     )
     .unwrap();
-    assert_eq!(stored(other).1, 1);
+    // 同時に走るほかの試験のログインでも消えるので、ここでは置いた行が残っているかを確かめない。
     let (state, _, cookie) = begin(&data.0, &login);
     let reply = callback(
         &data.0,

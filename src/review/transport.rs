@@ -122,6 +122,30 @@ impl Head {
 }
 
 /// ログインありの共通の検査。順はログイン.md の「共通の検査（ログインあり）」の 1〜7。
+/// ログインありで、セッションなしで通す経路。ログインの入口と、事例の中身を含まない画面の資源だけ。
+/// 共通の検査（`authorize_login`）と `handle` の両方がこの1か所で決める。
+fn open_without_session(path: &str) -> bool {
+    matches!(
+        path,
+        "/auth/github" | "/auth/github/callback" | "/api/v1/capabilities"
+    ) || path.starts_with("/ui/")
+}
+/// ログインありで使わせない経路（事例の中の経路は `route` で直した後の形）。
+///
+/// - `/api/v1/ai`：AI の接続先と API キーはサーバーの全員が使う設定なので、起動する人が起動の前に行う
+/// - システム図の対話：記録の置き場が事例の外（リポジトリとコミットごと）で利用者の間で共有されるので、
+///   利用者ごとの置き場を決めるまで止める
+fn closed_with_login(method: &str, path: &str) -> Option<&'static str> {
+    match (method, path.split('?').next().unwrap_or(path)) {
+        ("POST", "/api/v1/ai") => {
+            Some("ログインありのサーバーでは、AI の設定は起動する人が起動の前に行います")
+        }
+        ("POST", "/api/v1/system-diagram/dialogue" | "/api/v1/system-diagram/dialogue/read") => {
+            Some("ログインありのサーバーでは、システム図の対話はまだ使えません")
+        }
+        _ => None,
+    }
+}
 async fn authorize_login(
     head: Head,
     login: &super::login::Login,
@@ -135,11 +159,7 @@ async fn authorize_login(
     let path = head.path.as_str();
     retired(path).map_err(|Rejection(status, message)| Box::new(failure(status, message)))?;
     // ログインの入口と、事例の中身を含まない画面の資源は、セッションなしで通す。
-    if matches!(
-        path,
-        "/auth/github" | "/auth/github/callback" | "/api/v1/capabilities"
-    ) || path.starts_with("/ui/")
-    {
+    if open_without_session(path) {
         return Ok(None);
     }
     let api = path.starts_with("/api/");
@@ -174,7 +194,10 @@ async fn authorize_login(
             }
             _ => return Err(Box::new(failure(500, "ログインの情報を読めませんでした"))),
         };
-    if api && head.token != session.operation_token {
+    // API と、画面の経路への GET・HEAD 以外は、セッションの操作トークンを求める。
+    if (api || !head.reading)
+        && !super::login::same(head.token.as_bytes(), session.operation_token.as_bytes())
+    {
         return Err(Box::new(failure(403, "APIの操作トークンが必要です")));
     }
     if !head.reading && (head.origin != login.origin() || head.content_type != "application/json") {
@@ -282,8 +305,13 @@ fn route(
             Box::new(failure(status, &error.to_string()))
         })?;
         if server.login.is_some() {
-            let stored = workspace::accounts::owner(id)
-                .map_err(|e| Box::new(failure(500, &e.to_string())))?;
+            let stored = workspace::accounts::owner(id).map_err(|error| {
+                Box::new(if error.kind() == io::ErrorKind::WouldBlock {
+                    failure(409, "混み合っています。後で再試行してください")
+                } else {
+                    failure(500, "事例の持ち主を読めませんでした")
+                })
+            })?;
             if owner.is_none() || stored != owner {
                 return Err(Box::new(failure(404, "事例がありません")));
             }
@@ -349,8 +377,15 @@ fn route(
     Ok((path, None))
 }
 /// ログインありで、自分の事例の ID（2つまで）。無ければ空の事例を1つ作る。
+///
+/// 同じ利用者が2つのタブで同時に開いても事例が2つできないように、確かめて作るまでを1つずつ行う
+/// （サーバーのプロセスは1つの前提）。
 fn own_cases(data: &Path, owner: Option<i64>) -> io::Result<Vec<String>> {
+    static CREATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let owner = owner.ok_or_else(|| io::Error::other("ログインが必要です"))?;
+    let _creating = CREATING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let found = workspace::list_cases(data, 2, None, Some(owner))?;
     if !found.is_empty() {
         return Ok(found.into_iter().map(|c| c.case_id).collect());
@@ -426,23 +461,9 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         .path_and_query()
         .map_or("/", |p| p.as_str())
         .to_owned();
-    if server.login.is_some()
-        && visitor.is_none()
-        && !matches!(parts.uri.path(), "/auth/github" | "/api/v1/capabilities")
-        && !parts.uri.path().starts_with("/ui/")
-    {
+    if server.login.is_some() && visitor.is_none() && !open_without_session(parts.uri.path()) {
         // 共通の検査がセッションなしで通すのは上の経路だけ。ほかに来たら（入口の誤りなど）止める。
         return failure(401, "ログインが必要です");
-    }
-    if server.login.is_some()
-        && parts.method == axum::http::Method::POST
-        && parts.uri.path() == "/api/v1/ai"
-    {
-        // AI の接続先と API キーはサーバーの全員が使う設定なので、ログインありでは画面から変えさせない。
-        return failure(
-            403,
-            "ログインありのサーバーでは、AI の設定は起動する人が起動の前に行います",
-        );
     }
     let owner = visitor.as_ref().map(|v| v.github_id);
     // 経路の事例IDの照合は、保存先（ファイルと PostgreSQL）を読むので、非同期の処理の外で行う。
@@ -461,6 +482,11 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         path,
         body,
     };
+    if server.login.is_some()
+        && let Some(message) = closed_with_login(&request.method, &request.path)
+    {
+        return failure(403, message);
+    }
     let slow = slow(&request.method, &request.path);
     if let Some(id) = request
         .path

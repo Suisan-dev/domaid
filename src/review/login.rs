@@ -120,6 +120,10 @@ fn origin_of(url: &str) -> Option<String> {
         "http" => matches!(host.as_str(), "127.0.0.1" | "localhost") && port.is_some(),
         _ => false,
     };
+    // ブラウザが送る Origin と同じ形にする（既定のポートは書かない、先頭の0は付けない）。
+    let port = port
+        .and_then(|p| p.parse::<u16>().ok())
+        .filter(|&p| !(scheme == "https" && p == 443));
     (host_ok && port_ok && scheme_ok).then(|| match port {
         Some(port) => format!("{scheme}://{host}:{port}"),
         None => format!("{scheme}://{host}"),
@@ -473,7 +477,7 @@ fn is_random_value(value: &str) -> bool {
 }
 
 /// 長さと中身を、途中で止めずに比べる（比べる時間から中身を推測させない）。
-fn same(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn same(left: &[u8], right: &[u8]) -> bool {
     left.len() == right.len()
         && left
             .iter()

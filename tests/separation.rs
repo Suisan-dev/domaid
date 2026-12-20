@@ -296,6 +296,77 @@ fn cases_belong_to_their_creator() {
         let other = ask(&data.0, "GET", &path, as_user(&alice));
         assert_eq!(other.status, 404, "{path}: {}", other.body);
     }
+    // 書き込みも、本文を読む前に持ち主で止まる。
+    for rest in ["change", "backup", "execute"] {
+        let path = format!("/api/v1/cases/{theirs}/{rest}");
+        let other = ask(
+            &data.0,
+            "POST",
+            &path,
+            Ask {
+                body: Some(json!({})),
+                ..as_user(&alice)
+            },
+        );
+        assert_eq!(other.status, 404, "{path}: {}", other.body);
+    }
+}
+
+#[test]
+fn writes_to_screens_need_the_token_of_the_session() {
+    let data = Data::new();
+    let user = user();
+    let mine = create(&data.0, &user, "自分の事例");
+    let reply = ask(
+        &data.0,
+        "POST",
+        &format!("/cases/{mine}/workbench"),
+        Ask {
+            token: Some("wrong-token"),
+            body: Some(json!({})),
+            ..as_user(&user)
+        },
+    );
+    assert_eq!(reply.status, 403, "{}", reply.body);
+}
+
+#[test]
+fn the_diagram_dialogue_is_closed_because_its_records_are_shared() {
+    let data = Data::new();
+    let user = user();
+    let mine = create(&data.0, &user, "自分の事例");
+    for path in [
+        "/api/v1/system-diagram/dialogue/read".to_owned(),
+        format!("/api/v1/cases/{mine}/system-diagram/dialogue"),
+    ] {
+        let reply = ask(
+            &data.0,
+            "POST",
+            &path,
+            Ask {
+                body: Some(json!({})),
+                ..as_user(&user)
+            },
+        );
+        assert_eq!(reply.status, 403, "{path}: {}", reply.body);
+    }
+}
+
+#[test]
+fn the_default_port_is_left_out_of_the_origin() {
+    let login = login::configure(
+        Some("https://domaid.example:443/"),
+        Some("octocat"),
+        &|name: &str| match name {
+            "DOMAID_GITHUB_CLIENT_ID" => Some("client-1".into()),
+            "DOMAID_GITHUB_CLIENT_SECRET" => Some("secret-xyz".into()),
+            _ => None,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(login.origin(), "https://domaid.example");
+    assert_eq!(login.host(), "domaid.example");
 }
 
 #[test]

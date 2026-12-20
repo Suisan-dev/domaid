@@ -676,3 +676,110 @@ fn logging_out_keeps_the_user_and_the_cases() {
     assert_eq!(reply.status, 204, "{}", reply.body);
     assert_eq!(listed(&data.0, &other), vec![case]);
 }
+
+// spec: 042-N01
+#[test]
+fn me_returns_the_logged_in_user() {
+    let data = Data::new();
+    let user = user();
+    let reply = ask(&data.0, "GET", "/api/v1/me", as_user(&user));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let body = reply.json();
+    let keys: Vec<&str> = body
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys.len(), 3, "{body}");
+    assert_eq!(body["login"], true);
+    assert_eq!(body["github_login"], format!("user{}", user.id));
+    // 期限が保存先のセッションの期限（ログインから14日、No.040 で確かめている）と同じ値で返る。
+    let sha: [u8; 32] = Sha256::digest(user.cookie.as_bytes()).into();
+    let stored = workspace::accounts::session(&sha).unwrap().unwrap();
+    let expires = body["expires_at"].as_str().unwrap();
+    assert_eq!(expires, stored.expires_at);
+    assert!(
+        expires.len() == 20 && expires.ends_with('Z') && expires.as_bytes()[10] == b'T',
+        "{expires}"
+    );
+}
+
+// spec: 042-N02
+#[test]
+fn without_login_me_says_so() {
+    let data = Data::new();
+    let reply = ask(
+        &data.0,
+        "GET",
+        "/api/v1/me",
+        Ask {
+            without_login: true,
+            ..Ask::default()
+        },
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.json(), json!({"login": false}));
+}
+
+// spec: 042-V01
+#[test]
+fn me_takes_no_query() {
+    let data = Data::new();
+    let user = user();
+    let with_login = ask(&data.0, "GET", "/api/v1/me?x=1", as_user(&user));
+    assert_eq!(with_login.status, 400, "{}", with_login.body);
+    let without_login = ask(
+        &data.0,
+        "GET",
+        "/api/v1/me?x=1",
+        Ask {
+            without_login: true,
+            ..Ask::default()
+        },
+    );
+    assert_eq!(without_login.status, 400, "{}", without_login.body);
+}
+
+// spec: 042-A01
+#[test]
+fn me_needs_the_session_and_its_token() {
+    let data = Data::new();
+    let user = user();
+    let without = ask(&data.0, "GET", "/api/v1/me", Ask::default());
+    assert_eq!(without.status, 401, "{}", without.body);
+    let wrong = ask(
+        &data.0,
+        "GET",
+        "/api/v1/me",
+        Ask {
+            token: Some("wrong-token"),
+            ..as_user(&user)
+        },
+    );
+    assert_eq!(wrong.status, 403, "{}", wrong.body);
+}
+
+// spec: 042-S01
+#[test]
+fn me_does_not_return_the_token_or_the_number() {
+    let data = Data::new();
+    let user = user();
+    let reply = ask(&data.0, "GET", "/api/v1/me", as_user(&user));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(!reply.body.contains(&user.token), "{}", reply.body);
+    assert!(
+        !reply.body.contains(&user.id.to_string())
+            || reply.body.contains(&format!("user{}", user.id))
+    );
+    let body = reply.json();
+    let mut values = body
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| *k != "github_login");
+    assert!(
+        values.all(|(_, v)| !v.to_string().contains(&user.id.to_string())),
+        "{body}"
+    );
+}

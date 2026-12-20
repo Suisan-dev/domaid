@@ -110,6 +110,11 @@ fn send_full(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let data = data.to_owned();
+    // ログインありでは、公開の URL の Host と Origin だけを受け付ける（逆プロキシの後ろの形）。
+    let (host, origin) = login.as_ref().map_or_else(
+        || (address.to_string(), format!("http://{address}")),
+        |l| (l.host().to_owned(), l.origin().to_owned()),
+    );
     let server = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         match login {
@@ -121,7 +126,7 @@ fn send_full(
     let mut stream = TcpStream::connect(address).unwrap();
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\nX-Review-Token: test-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nX-Review-Token: test-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
         body.len()
     )
     .unwrap();
@@ -468,22 +473,6 @@ fn the_github_url_must_be_https_or_local() {
     for url in ["http://127.0.0.1:9", "https://github.example.com/"] {
         assert!(with(url).is_ok(), "{url}");
     }
-}
-
-// spec: 039-V09
-#[test]
-fn an_app_with_login_does_not_start_yet() {
-    let data = std::env::temp_dir().join("domaid-login-not-started");
-    let _ = fs::remove_dir_all(&data);
-    let error = review::serve_app(
-        data.clone(),
-        0,
-        domaid::execution::ExecutionMode::Local,
-        Some(enabled("https://domaid.example.com")),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("作業中"), "{error}");
-    assert!(!data.exists());
 }
 
 // spec: 039-B01

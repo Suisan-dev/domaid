@@ -27,6 +27,18 @@ cargo run -- app data/app --port 8765 --execution-mode local
 cargo run -- --help
 ```
 
+### GitHub のログインを付けて起動する
+
+複数の人がブラウザから使うサーバーでは、GitHub のログインを付けて起動します（2026-12-20 から。設計は[ログインの API 設計](詳細設計/API設計/ログイン.md)）。ログインできるのは `--allow-github-users` に書いた GitHub ユーザーだけで、事例は作った人だけが一覧で見て開けます。先に GitHub の OAuth App を登録し、戻り先（Authorization callback URL）を `<公開の URL>/auth/github/callback` にします。App の ID と秘密の値は環境変数で渡します（起動のオプションやファイルには書きません）。
+
+```bash
+export DOMAID_GITHUB_CLIENT_ID=<App の Client ID>
+export DOMAID_GITHUB_CLIENT_SECRET=<App の Client secret>
+cargo run -- app data/app --public-url https://domaid.example.com --allow-github-users octocat,mona
+```
+
+domaid は `127.0.0.1` だけで待ち受けるので、同じ機械の逆プロキシで TLS を終えて転送します（`Host` はそのまま渡します）。手元で試すときは `--public-url http://127.0.0.1:8765` も使えます。ログインありでは、AI の接続先の変更（`POST /api/v1/ai`）を画面から受け付けないので、起動の前に `ai init` で設定します。ログインなしで作った事例は持ち主が無く、ログインありでは見えません。誰でもログインできる形にする前に、サーバーの上で他人のアプリを試験で動かす隔離と費用を決める必要があります（[決定待ち一覧](基本設計/決定待ち一覧.md)の D-006）。
+
 画面から選ぶブラウザ試験の一覧を使う場合は、`EEL_RECIPE_DIR=examples/medical`のように一覧のディレクトリを指定して起動します。指定しない場合、一覧は空です。形式は[ブラウザ操作の試験](browser-trials.md#画面から選ぶ試験の一覧)を参照してください。
 
 `local`で起動するNode.js・Pythonとブラウザ操作器はホスト上で動き、OSによる隔離を行いません。コンテナの対象は、既定で外部へ出られない内部ネットワークで動かし、権限を絞ります（下記）。ホスト側の操作器まで隔離する方式ではありません。Dockerの操作権限は強い権限を持つため、専用の試験環境で使います。信頼できる対象を使い、実行内容を確認してから試験を開始します。Linuxの`bubblewrap`を指定した場合、隔離を起動できなくてもlocalへ切り替えません。

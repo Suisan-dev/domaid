@@ -25,11 +25,17 @@ pub(super) struct Created {
 }
 
 /// 事例を `data/cases/{case_id}` に作る。同じ内容でも呼ぶたびに別の事例になる（冪等にしない）。
-pub(super) fn create(data: &Path, request: CreateRequest) -> io::Result<Created> {
+/// `owner` があれば（ログインあり）、作った事例の持ち主にする。
+pub(super) fn create(
+    data: &Path,
+    request: CreateRequest,
+    owner: Option<i64>,
+) -> io::Result<Created> {
     let workspace =
         workspace::empty_workspace(request.id.unwrap_or_else(|| "case".into()), request.title);
-    let (case_id, view) = workspace::create_case(data, workspace, &request.actor, &request.reason)
-        .map_err(as_create_error)?;
+    let (case_id, view) =
+        workspace::create_owned_case(data, workspace, &request.actor, &request.reason, owner)
+            .map_err(as_create_error)?;
     Ok(Created { case_id, view })
 }
 
@@ -67,10 +73,11 @@ const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 200;
 
 /// 事例の一覧を返す。`query` は `?` より後ろ（無ければ空）。
-pub(super) fn list(data: &Path, query: &str) -> io::Result<Listing> {
+/// `owner` があれば（ログインあり）、その利用者が持ち主の事例だけを返す。
+pub(super) fn list(data: &Path, query: &str, owner: Option<i64>) -> io::Result<Listing> {
     let (limit, after) = parse_list_query(query)?;
     // 1件多く読み、続きがあるかを知る。
-    let mut found = workspace::list_cases(data, limit + 1, after).map_err(as_read_error)?;
+    let mut found = workspace::list_cases(data, limit + 1, after, owner).map_err(as_read_error)?;
     let next = if found.len() > limit {
         found.truncate(limit);
         found

@@ -783,9 +783,22 @@ pub fn case_ids(data: &Path) -> io::Result<Vec<String>> {
 /// 入力の検査はディレクトリを作る前に済ませる（不正な入力では何も作らない）。
 pub fn create_case(
     data: &Path,
+    workspace: Workspace,
+    actor: &str,
+    reason: &str,
+) -> io::Result<(String, WorkspaceView)> {
+    create_owned_case(data, workspace, actor, reason, None)
+}
+
+/// `create_case` と同じく事例を作り、`owner`（GitHub のユーザーの番号）があれば持ち主にする。
+/// 持ち主は名前を `{case_id}` に変える前に付ける。途中で失敗すると、持ち主の無い行が残るが、
+/// ログインありでは持ち主の無い事例は誰にも見えない（ログイン.md の「事例の持ち主」）。
+pub fn create_owned_case(
+    data: &Path,
     mut workspace: Workspace,
     actor: &str,
     reason: &str,
+    owner: Option<i64>,
 ) -> io::Result<(String, WorkspaceView)> {
     check_new(&mut workspace, actor, reason)?;
     let root = cases_root(data);
@@ -799,6 +812,9 @@ pub fn create_case(
     let result = initialize(&temporary, workspace, actor, reason).and_then(|view| {
         let id = storage::case_id(&temporary)?
             .ok_or_else(|| io::Error::other("作った事例の case.json がありません"))?;
+        if let Some(owner) = owner {
+            storage::accounts::set_owner(&id, owner)?;
+        }
         fs::rename(&temporary, root.join(&id))?;
         Ok((id, view))
     });
@@ -814,10 +830,13 @@ pub use storage::accounts;
 /// データの保存先にある事例の一覧の1ページ（No.038）。`DATA_DIR/cases` にディレクトリがあり、
 /// PostgreSQL に版がある事例だけを、最新版の時刻の新しい順に返す。`after` は前のページの最後の
 /// （時刻のマイクロ秒, 事例ID）。
+///
+/// `owner` があれば、その利用者が持ち主の事例だけを返す（ログインあり）。無ければ全部（ログインなし）。
 pub fn list_cases(
     data: &Path,
     limit: usize,
     after: Option<(i64, String)>,
+    owner: Option<i64>,
 ) -> io::Result<Vec<CaseSummary>> {
     // 事例を開く経路は `case.json` の事例IDを読む（`case_directory`）。手で複製・改名したなどで
     // ディレクトリの名前と食い違う事例や、`case.json` が読めない事例は、開いたものと一覧の行が
@@ -832,7 +851,7 @@ pub fn list_cases(
                 .is_some_and(|recorded| recorded == *id)
         })
         .collect();
-    storage::summaries(&ids, limit, after)
+    storage::summaries(&ids, limit, after, owner)
 }
 
 /// 1つの事例だけを置いていた形（`DATA_DIR/case`）を、`DATA_DIR/cases/{case_id}` へ名前を変えて移す。

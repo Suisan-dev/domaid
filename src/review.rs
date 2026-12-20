@@ -125,7 +125,7 @@ fn script_response(stream: &mut Response, script: &str) -> io::Result<()> {
 pub fn handle_connection(stream: TcpStream, data: &Path, token: &str) -> io::Result<()> {
     transport::connection(stream, data, token, None, None, None)
 }
-/// ログインありのサーバーで1つの接続を受ける（試験用。実行の管理と画面版の設定は持たない）。
+/// ログインありのサーバーで1つの接続を受ける（試験用。実行の管理は持たない）。
 pub fn handle_connection_login(
     stream: TcpStream,
     data: &Path,
@@ -133,6 +133,23 @@ pub fn handle_connection_login(
     login: &login::Login,
 ) -> io::Result<()> {
     transport::connection(stream, data, token, None, None, Some(login))
+}
+/// ログインありの画面版のサーバーで1つの接続を受ける（試験用。AI の接続先は持たない）。
+pub fn handle_connection_login_app(
+    stream: TcpStream,
+    data: &Path,
+    token: &str,
+    login: &login::Login,
+) -> io::Result<()> {
+    let app = App {
+        store: crate::understanding::Store::new(data.join("snapshots"))?,
+        ai: None,
+        agent: None,
+        dify: None,
+        checkouts: data.join("checkouts"),
+        repositories: data.join("repositories"),
+    };
+    transport::connection(stream, data, token, None, Some(&app), Some(login))
 }
 pub fn handle_connection_with_execution(
     stream: TcpStream,
@@ -190,6 +207,8 @@ pub fn case_screen(rest: &str) -> bool {
 struct Place<'a> {
     data: &'a Path,
     case: Option<&'a Path>,
+    /// ログインありで、ログインしている利用者（GitHub のユーザーの番号）。ログインなしは `None`。
+    owner: Option<i64>,
 }
 
 fn handle_request(
@@ -204,7 +223,7 @@ fn handle_request(
     // 事例に属する経路では、transport が経路の事例IDから決めた事例のディレクトリを渡す
     // （`case_route`・`case_screen`）。サーバー全体の経路には渡さず、そこでは使わない。
     // 渡されていないのに使えば、空のパスは事例として読めず「事例の保存先がありません」で止まる。
-    let Place { data, case } = place;
+    let Place { data, case, owner } = place;
     let directory = case.unwrap_or(Path::new(""));
     // 画面の復元用クエリはブラウザが読む。APIの経路は曖昧にしない。
     if request.method == "GET"
@@ -610,12 +629,12 @@ fn handle_request(
         ("GET", path) if path == "/api/v1/cases" || path.starts_with("/api/v1/cases?") => {
             // No.038 事例の一覧。読むだけで、事例を変えない。
             let query = path.split_once('?').map_or("", |(_, query)| query);
-            result_response(stream, cases::list(data, query))
+            result_response(stream, cases::list(data, query, owner))
         }
         ("POST", "/api/v1/cases") => {
             // No.037 事例の作成。201 と、作った事例を読む経路を Location で返す。
             let result = parse_body::<cases::CreateRequest>(&request.body)
-                .and_then(|r| cases::create(data, r));
+                .and_then(|r| cases::create(data, r, owner));
             match result {
                 Ok(created) => {
                     json(stream, 201, &created)?;
@@ -703,14 +722,6 @@ pub fn serve_app(
     mode: crate::execution::ExecutionMode,
     login: Option<login::Login>,
 ) -> io::Result<()> {
-    if login.is_some() {
-        // ログインの戻り先（No.040）と利用者ごとの分離を入れるまでは、ログインありで起動すると
-        // ログインしていない人も全部の事例を操作できてしまうので、何も作らずに止める
-        // （ログイン.md の「移す順番」の【設計判断】）。
-        return Err(crate::error::invalid(
-            "ログインありの起動は作業中です（ログインの戻り先と利用者ごとの分離を入れた後に使えます）",
-        ));
-    }
     std::fs::create_dir_all(&data)?;
     if let Some(id) = workspace::move_single_case(&data)? {
         println!(

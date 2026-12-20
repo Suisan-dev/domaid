@@ -26,6 +26,9 @@ pub(super) struct Job {
     pub status: Status,
     pub response_status: Option<u16>,
     pub result: Option<Value>,
+    /// 受け付けた利用者（ログインあり）。ほかの利用者には無いものとして扱う（ログイン.md の「サーバー全体の API」）。
+    #[serde(skip)]
+    pub owner: Option<i64>,
 }
 #[derive(Clone)]
 pub(super) struct Queue {
@@ -43,21 +46,24 @@ impl Queue {
             capacity: Arc::new(tokio::sync::Semaphore::new(12)),
         }
     }
-    pub fn get(&self, id: u64) -> io::Result<Job> {
+    /// `owner` は呼んだ利用者（ログインなしは `None`）。受け付けた利用者と違えば、無いものとして扱う。
+    pub fn get(&self, id: u64, owner: Option<i64>) -> io::Result<Job> {
         self.jobs
             .lock()
             .map_err(|_| io::Error::other("処理状態を読めません"))?
             .get(&id)
+            .filter(|job| job.owner == owner)
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "処理の記録がありません"))
     }
-    pub fn cancel(&self, id: u64) -> io::Result<Job> {
+    pub fn cancel(&self, id: u64, owner: Option<i64>) -> io::Result<Job> {
         let mut jobs = self
             .jobs
             .lock()
             .map_err(|_| io::Error::other("処理状態を読めません"))?;
         let job = jobs
             .get_mut(&id)
+            .filter(|job| job.owner == owner)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "処理の記録がありません"))?;
         if job.status == Status::Completed {
             return Err(io::Error::new(
@@ -69,7 +75,11 @@ impl Queue {
         job.result = None;
         Ok(job.clone())
     }
-    pub fn start(&self, task: impl FnOnce() -> Response + Send + 'static) -> io::Result<Job> {
+    pub fn start(
+        &self,
+        owner: Option<i64>,
+        task: impl FnOnce() -> Response + Send + 'static,
+    ) -> io::Result<Job> {
         let capacity =
             self.capacity.clone().try_acquire_owned().map_err(|_| {
                 io::Error::new(io::ErrorKind::WouldBlock, "読取・AI処理の受付上限です")
@@ -81,6 +91,7 @@ impl Queue {
             status: Status::Queued,
             response_status: None,
             result: None,
+            owner,
         };
         {
             let mut jobs = self
@@ -163,20 +174,22 @@ mod tests {
                 let queue = Queue::new(Arc::new(tokio::sync::Semaphore::new(1)));
                 let (tx, rx) = std::sync::mpsc::channel();
                 let first = queue
-                    .start(move || {
+                    .start(None, move || {
                         rx.recv().unwrap();
                         super::super::transport::failure(400, "invalid")
                     })
                     .unwrap();
-                while queue.get(first.id.parse().unwrap()).unwrap().status == Status::Queued {
+                while queue.get(first.id.parse().unwrap(), None).unwrap().status == Status::Queued {
                     tokio::task::yield_now().await;
                 }
-                let second = queue.start(|| panic!("cancelled job executed")).unwrap();
-                queue.cancel(second.id.parse().unwrap()).unwrap();
+                let second = queue
+                    .start(None, || panic!("cancelled job executed"))
+                    .unwrap();
+                queue.cancel(second.id.parse().unwrap(), None).unwrap();
                 tx.send(()).unwrap();
                 let result = tokio::time::timeout(std::time::Duration::from_secs(3), async {
                     loop {
-                        let job = queue.get(first.id.parse().unwrap()).unwrap();
+                        let job = queue.get(first.id.parse().unwrap(), None).unwrap();
                         if job.status == Status::Completed {
                             break job;
                         }
@@ -187,9 +200,35 @@ mod tests {
                 .unwrap();
                 assert_eq!(result.response_status, Some(400));
                 assert_eq!(
-                    queue.get(second.id.parse().unwrap()).unwrap().status,
+                    queue.get(second.id.parse().unwrap(), None).unwrap().status,
                     Status::Cancelled
                 );
             });
+    }
+
+    #[test]
+    fn another_users_job_is_not_visible() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let queue = Queue::new(Arc::new(tokio::sync::Semaphore::new(1)));
+            let job = queue
+                .start(Some(1), || super::super::transport::failure(400, "invalid"))
+                .unwrap();
+            let id: u64 = job.id.parse().unwrap();
+            for owner in [Some(2), None] {
+                assert_eq!(
+                    queue.get(id, owner).err().map(|e| e.kind()),
+                    Some(io::ErrorKind::NotFound)
+                );
+                assert_eq!(
+                    queue.cancel(id, owner).err().map(|e| e.kind()),
+                    Some(io::ErrorKind::NotFound)
+                );
+            }
+            assert!(queue.get(id, Some(1)).is_ok());
+        });
     }
 }

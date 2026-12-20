@@ -809,6 +809,7 @@ pub fn create_case(
 }
 
 pub use storage::CaseSummary;
+pub use storage::accounts;
 
 /// データの保存先にある事例の一覧の1ページ（No.038）。`DATA_DIR/cases` にディレクトリがあり、
 /// PostgreSQL に版がある事例だけを、最新版の時刻の新しい順に返す。`after` は前のページの最後の

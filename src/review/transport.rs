@@ -198,6 +198,31 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         Ok(Ok(body)) => body.to_vec(),
         _ => return failure(400, "本文のサイズまたは待機上限を超えています"),
     };
+    if let Some(login) = server.login.clone()
+        && parts.method == axum::http::Method::GET
+        && parts.uri.path() == "/auth/github/callback"
+    {
+        // No.040 ログインの戻り先。GitHub と保存先を同期で呼ぶので、非同期の処理の外で回す。
+        if !body.is_empty() {
+            return failure(400, "GETに本文は指定できません");
+        }
+        let query = parts.uri.query().map(str::to_owned);
+        let cookies: Vec<String> = parts
+            .headers
+            .get_all("cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok().map(str::to_owned))
+            .collect();
+        return match tokio::task::spawn_blocking(move || {
+            let cookies: Vec<&str> = cookies.iter().map(String::as_str).collect();
+            login.callback(query.as_deref(), &cookies)
+        })
+        .await
+        {
+            Ok(Ok(response)) => response,
+            _ => failure(500, "ログインを完了できませんでした"),
+        };
+    }
     if let Some(login) = &server.login
         && parts.method == axum::http::Method::GET
         && parts.uri.path() == "/auth/github"

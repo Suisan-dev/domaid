@@ -13,6 +13,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+pub mod accounts;
 mod legacy;
 mod pool;
 mod tls;
@@ -69,6 +70,28 @@ const MIGRATIONS: &[(i32, &str)] = &[(
     CREATE UNIQUE INDEX case_entries_current ON domaid.case_entries (case_id, field, position)
         WHERE until_revision IS NULL;
     CREATE INDEX case_entries_history ON domaid.case_entries (case_id, first_revision, until_revision);
+    ",
+), (
+    2,
+    "
+    -- GitHub のログイン（docs/詳細設計/API設計/ログイン.md の「表」）。利用者は GitHub のユーザーの番号で見分ける。
+    CREATE TABLE domaid.users (
+        github_id bigint PRIMARY KEY,
+        github_login text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        last_login_at timestamptz NOT NULL DEFAULT now());
+    -- ブラウザの Cookie の値は置かず、その SHA-256 だけを置く。
+    CREATE TABLE domaid.sessions (
+        token_sha bytea PRIMARY KEY CHECK (length(token_sha) = 32),
+        github_id bigint NOT NULL REFERENCES domaid.users ON DELETE CASCADE,
+        operation_token text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        expires_at timestamptz NOT NULL);
+    CREATE INDEX sessions_expires ON domaid.sessions (expires_at);
+    -- 2026-12-20 時点で owner_id は全部空。数字でない値があれば、ここで失敗して形式を変えない。
+    ALTER TABLE domaid.cases ALTER COLUMN owner_id TYPE bigint USING owner_id::bigint;
+    ALTER TABLE domaid.cases ADD CONSTRAINT cases_owner FOREIGN KEY (owner_id)
+        REFERENCES domaid.users (github_id);
     ",
 )];
 

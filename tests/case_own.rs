@@ -105,10 +105,20 @@ fn an_ownerless_case_gets_its_owner() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let last_login = printed
+        .as_object_mut()
+        .unwrap()
+        .remove("last_login_at")
+        .unwrap();
+    let last_login = last_login.as_str().unwrap();
+    assert!(
+        last_login.len() == 20 && last_login.ends_with('Z'),
+        "{last_login}"
+    );
     assert_eq!(
         printed,
-        json!({"case_id": x_id, "github_login": name, "changed": true})
+        json!({"case_id": x_id, "github_id": id, "github_login": name, "changed": true})
     );
     assert_eq!(owner(&x_id), Some(id));
     assert_eq!(owner(&y_id), None);
@@ -146,6 +156,9 @@ fn the_name_is_matched_without_case() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    // 出力の名前は、入力でなく保存先にある名前。
+    let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(printed["github_login"], name);
     assert_eq!(owner(&x_id), Some(id));
 }
 
@@ -156,13 +169,18 @@ fn bad_arguments_change_nothing() {
     let (x, x_id) = new_case(&dir, "x");
     let name = login();
     user(&name);
-    for extra in [
-        vec![],
-        vec!["--github-user", "-bad"],
-        vec!["--github-user", name.as_str(), "--force", "yes"],
+    for (extra, reason) in [
+        (vec![], "--github-user"),
+        (vec!["--github-user", "-bad"], "GitHub のユーザー名で"),
+        (
+            vec!["--github-user", name.as_str(), "--force", "yes"],
+            "--force",
+        ),
     ] {
         let output = own(&x, &extra);
         assert!(!output.status.success(), "{extra:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(reason), "{extra:?}: {stderr}");
     }
     let empty = dir.0.join("empty");
     fs::create_dir_all(&empty).unwrap();

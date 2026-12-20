@@ -84,20 +84,32 @@ pub fn sign_out(token_sha: &[u8; 32]) -> io::Result<()> {
     Ok(())
 }
 
+/// No.516 で持ち主に付けた利用者。
+pub struct Owner {
+    pub github_id: i64,
+    pub github_login: String,
+    /// 最後のログインの時刻（RFC 3339、UTC）。
+    pub last_login_at: String,
+    pub changed: bool,
+}
+
 /// No.516 事例の持ち主を付ける。`github_login` の利用者（大文字と小文字は区別しない）を、持ち主の空の事例に付ける。
 ///
-/// 戻り値は、保存先にある利用者の名前と、持ち主を付けたか（すでに同じ人なら `false`）。
+/// 戻り値は、保存先にある利用者（番号・名前・最後のログイン）と、持ち主を付けたか（すでに同じ人なら `false`）。
+/// 名前は GitHub で変えられるので、実行した人が番号と最後のログインで本人か確かめられるように返す。
 /// 別の人が持ち主なら止める。照合と書き込みは1つの UPDATE 文で行う。
-pub fn assign_owner(case_id: &str, github_login: &str) -> io::Result<(String, bool)> {
+pub fn assign_owner(case_id: &str, github_login: &str) -> io::Result<Owner> {
     let mut client = connect()?;
     let users = client
         .query(
-            "SELECT github_id, github_login FROM domaid.users
+            "SELECT github_id, github_login,
+                    to_char(last_login_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
+             FROM domaid.users
              WHERE lower(github_login) = lower($1) ORDER BY github_id",
             &[&github_login],
         )
         .map_err(pg)?;
-    let (github_id, stored_login): (i64, String) = match users.as_slice() {
+    let (github_id, stored_login, last_login_at): (i64, String, String) = match users.as_slice() {
         [] => {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -106,7 +118,7 @@ pub fn assign_owner(case_id: &str, github_login: &str) -> io::Result<(String, bo
                 ),
             ));
         }
-        [user] => (user.get(0), user.get(1)),
+        [user] => (user.get(0), user.get(1), user.get(2)),
         many => {
             let ids: Vec<String> = many
                 .iter()
@@ -124,8 +136,14 @@ pub fn assign_owner(case_id: &str, github_login: &str) -> io::Result<(String, bo
             &[&case_id, &github_id],
         )
         .map_err(pg)?;
+    let owner = |changed| Owner {
+        github_id,
+        github_login: stored_login.clone(),
+        last_login_at: last_login_at.clone(),
+        changed,
+    };
     if changed == 1 {
-        return Ok((stored_login, true));
+        return Ok(owner(true));
     }
     match client
         .query_opt(
@@ -138,7 +156,7 @@ pub fn assign_owner(case_id: &str, github_login: &str) -> io::Result<(String, bo
             io::ErrorKind::NotFound,
             "事例が保存先にありません。古い形式の事例は先に case migrate で移してください",
         )),
-        Some(row) if row.get::<_, Option<i64>>(0) == Some(github_id) => Ok((stored_login, false)),
+        Some(row) if row.get::<_, Option<i64>>(0) == Some(github_id) => Ok(owner(false)),
         Some(_) => Err(io::Error::other(
             "別の利用者が持ち主の事例です。持ち主は替えません",
         )),

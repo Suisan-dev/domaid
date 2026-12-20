@@ -904,6 +904,15 @@ fn a_return_without_a_matching_state_and_code_is_rejected_before_github() {
             reply.body
         );
         assert!(session_cookie(&reply).is_none());
+        // 失敗しても途中の Cookie を消す。
+        assert!(
+            reply
+                .all("set-cookie")
+                .iter()
+                .any(|c| c.starts_with("domaid_login=;") && c.contains("Max-Age=0")),
+            "{:?}",
+            reply.all("set-cookie")
+        );
     }
     assert!(github.seen().is_empty(), "{:?}", github.seen());
 }
@@ -978,10 +987,17 @@ fn a_refused_code_exchange_is_a_bad_request() {
 #[test]
 fn an_unreachable_or_broken_github_is_a_bad_gateway() {
     let data = Data::new();
-    // (a) 誰も待ち受けていない接続先
+    // (a) 接続を受けてすぐ閉じる接続先（何も答えない GitHub）。ポートは試験の終わりまで持ち続け、
+    // 同時に走るほかの試験に渡らないようにする。
     let closed = {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                drop(stream);
+            }
+        });
+        url
     };
     let id = github_id();
     let broken_user = FakeGithub::start(Answers {
@@ -1084,4 +1100,61 @@ fn logging_in_removes_expired_sessions() {
     );
     assert_eq!(reply.status, 303, "{}", reply.body);
     assert_eq!(stored(other).1, 0);
+}
+
+// spec: 040-V03
+#[test]
+fn a_doubled_or_malformed_login_cookie_is_rejected_before_github() {
+    let data = Data::new();
+    let github = FakeGithub::start(answers(github_id(), "octocat"));
+    let login = login_to(&github.url, "octocat");
+    let (state, _, cookie) = begin(&data.0, &login);
+    let doubled = format!("{cookie}; domaid_login={cookie}");
+    for (query, cookie) in [
+        (format!("?code=c&state={state}"), doubled.as_str()),
+        ("?code=c&state=".to_owned(), "."),
+    ] {
+        let reply = callback(&data.0, &login, &query, Some(cookie));
+        assert_eq!(reply.status, 400, "{cookie}: {}", reply.body);
+    }
+    assert!(github.seen().is_empty());
+}
+
+// spec: 040-V04
+#[test]
+fn text_from_github_is_escaped_in_the_page() {
+    let data = Data::new();
+    let github = FakeGithub::start(answers(github_id(), "octocat"));
+    let login = login_to(&github.url, "octocat");
+    let (state, _, cookie) = begin(&data.0, &login);
+    let reply = callback(
+        &data.0,
+        &login,
+        &format!("?error=%3Cscript%3Ealert(1)%3C%2Fscript%3E&state={state}"),
+        Some(&cookie),
+    );
+    assert_eq!(reply.status, 400);
+    assert!(!reply.body.contains("<script>"), "{}", reply.body);
+    assert!(reply.body.contains("&lt;script&gt;"), "{}", reply.body);
+}
+
+// spec: 040-E03
+#[test]
+fn a_refused_app_setting_is_a_bad_gateway() {
+    let data = Data::new();
+    let id = github_id();
+    let github = FakeGithub::start(Answers {
+        token: json!({"error": "incorrect_client_credentials"}),
+        user: (200, json!({"id": id, "login": "octocat"})),
+    });
+    let login = login_to(&github.url, "octocat");
+    let (state, _, cookie) = begin(&data.0, &login);
+    let reply = callback(
+        &data.0,
+        &login,
+        &format!("?code=c&state={state}"),
+        Some(&cookie),
+    );
+    assert_eq!(reply.status, 502, "{}", reply.body);
+    assert_eq!(stored(id), (None, 0));
 }

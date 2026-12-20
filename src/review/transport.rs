@@ -41,6 +41,8 @@ struct Visitor {
     github_id: i64,
     /// このセッションの操作トークン。画面に埋め込み、API の `X-Review-Token` と照らす。
     operation_token: String,
+    /// このセッションの Cookie の値の SHA-256（ログアウトで消す行）。
+    token_sha: [u8; 32],
 }
 
 fn duplicated_headers(request: &HttpRequest) -> Result<(), Rejection> {
@@ -209,6 +211,7 @@ async fn authorize_login(
     Ok(Some(Visitor {
         github_id: session.github_id,
         operation_token: session.operation_token,
+        token_sha: sha,
     }))
 }
 
@@ -399,6 +402,27 @@ fn own_cases(data: &Path, owner: Option<i64>) -> io::Result<Vec<String>> {
     )?;
     Ok(vec![id])
 }
+/// No.041 ログアウト。共通の検査（セッション・操作トークン・Origin・JSON）を通った後で呼ぶ。
+async fn logout(login: &super::login::Login, token_sha: [u8; 32], body: &[u8]) -> Response {
+    // 本文は `{}` だけ。後で項目を足したときに、古い画面の送る値の意味が変わらないように。
+    if !serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(body)
+        .is_ok_and(|object| object.is_empty())
+    {
+        return failure(400, "ログアウトの本文は {} だけです");
+    }
+    // 応答を先に作り、行を消した後で応答を作れずに Cookie が残ることがないようにする。
+    let Ok(response) = login.logged_out() else {
+        return failure(500, "ログアウトを完了できませんでした");
+    };
+    match tokio::task::spawn_blocking(move || workspace::accounts::sign_out(&token_sha)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {
+            return failure(409, "混み合っています。後で再試行してください");
+        }
+        _ => return failure(500, "ログアウトを保存できませんでした"),
+    }
+    response
+}
 async fn handle(server: Server, request: HttpRequest) -> Response {
     let asynchronous = request
         .headers()
@@ -464,6 +488,12 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
     if server.login.is_some() && visitor.is_none() && !open_without_session(parts.uri.path()) {
         // 共通の検査がセッションなしで通すのは上の経路だけ。ほかに来たら（入口の誤りなど）止める。
         return failure(401, "ログインが必要です");
+    }
+    if let (Some(login), Some(visitor)) = (&server.login, &visitor)
+        && parts.method == axum::http::Method::POST
+        && parts.uri.path() == "/api/v1/logout"
+    {
+        return logout(login, visitor.token_sha, &body).await;
     }
     let owner = visitor.as_ref().map(|v| v.github_id);
     // 経路の事例IDの照合は、保存先（ファイルと PostgreSQL）を読むので、非同期の処理の外で行う。

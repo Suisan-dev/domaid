@@ -98,13 +98,21 @@ struct Ask<'a> {
     host: Option<&'a str>,
     origin: Option<&'a str>,
     body: Option<Value>,
+    /// 公開の URL（既定は `http://<待ち受けのアドレス>`）。
+    public: Option<&'a str>,
+    /// ログインなしのサーバーに送る（操作トークンはサーバーのもの）。
+    without_login: bool,
+    /// 本文をこの文字列のまま送る（`body` より優先）。
+    raw: Option<&'a str>,
 }
 
 /// ログインありのサーバー（公開の URL は `http://127.0.0.1:<port>`）に要求を1回送る。
 fn ask(data: &Path, method: &str, path: &str, how: Ask) -> Reply {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let public = format!("http://{address}");
+    let public = how
+        .public
+        .map_or_else(|| format!("http://{address}"), str::to_owned);
     let login = login::configure(Some(&public), Some("octocat"), &|name: &str| match name {
         "DOMAID_GITHUB_CLIENT_ID" => Some("client-1".into()),
         "DOMAID_GITHUB_CLIENT_SECRET" => Some("secret-xyz".into()),
@@ -112,18 +120,35 @@ fn ask(data: &Path, method: &str, path: &str, how: Ask) -> Reply {
     })
     .unwrap()
     .unwrap();
+    let login_host = login.host().to_owned();
     let data = data.to_owned();
+    let without_login = how.without_login;
     let server = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        review::handle_connection_login_app(stream, &data, "server-token", &login).unwrap();
+        if without_login {
+            review::handle_connection(stream, &data, "server-token").unwrap();
+        } else {
+            review::handle_connection_login_app(stream, &data, "server-token", &login).unwrap();
+        }
     });
-    let body = how.body.map(|b| b.to_string()).unwrap_or_default();
+    let body = match how.raw {
+        Some(raw) => raw.to_owned(),
+        None => how.body.map(|b| b.to_string()).unwrap_or_default(),
+    };
+    let default_host = if without_login {
+        address.to_string()
+    } else {
+        login_host
+    };
     let mut headers = format!(
         "Host: {}\r\nOrigin: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-        how.host.unwrap_or(&address.to_string()),
+        how.host.unwrap_or(&default_host),
         how.origin.unwrap_or(&public),
         body.len()
     );
+    if without_login {
+        headers.push_str("X-Review-Token: server-token\r\n");
+    }
     if let Some(user) = how.user {
         headers.push_str(&format!("Cookie: domaid_session={}\r\n", user.cookie));
         headers.push_str(&format!(
@@ -475,4 +500,179 @@ fn an_expired_session_is_not_logged_in() {
         ask(&data.0, "GET", "/api/v1/cases", as_user(&user)).status,
         401
     );
+}
+
+fn logout<'a>(data: &Path, how: Ask<'a>) -> Reply {
+    ask(data, "POST", "/api/v1/logout", how)
+}
+
+fn signed_in(user: &User) -> bool {
+    let sha: [u8; 32] = Sha256::digest(user.cookie.as_bytes()).into();
+    workspace::accounts::session(&sha).unwrap().is_some()
+}
+
+/// 同じ利用者の、もう1つのセッション（別のブラウザ）。
+fn another_session(user: &User) -> User {
+    let cookie: String = random_bytes::<43>()
+        .iter()
+        .map(|b| {
+            char::from(
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+                    [usize::from(*b) % 64],
+            )
+        })
+        .collect();
+    let token = random_text(24);
+    let sha: [u8; 32] = Sha256::digest(cookie.as_bytes()).into();
+    workspace::accounts::sign_in(user.id, &format!("user{}", user.id), &sha, &token, 14).unwrap();
+    User {
+        id: user.id,
+        cookie,
+        token,
+    }
+}
+
+// spec: 041-N01
+#[test]
+fn logging_out_ends_the_session_and_clears_the_cookie() {
+    let data = Data::new();
+    let user = user();
+    let reply = logout(
+        &data.0,
+        Ask {
+            body: Some(json!({})),
+            ..as_user(&user)
+        },
+    );
+    assert_eq!(reply.status, 204, "{}", reply.body);
+    let cookie = reply.header("set-cookie").unwrap();
+    assert!(cookie.starts_with("domaid_session=;"), "{cookie}");
+    for part in ["Max-Age=0", "Path=/", "HttpOnly", "SameSite=Lax"] {
+        assert!(cookie.contains(part), "{part}: {cookie}");
+    }
+    assert!(!cookie.contains("Secure"), "{cookie}");
+    assert_eq!(reply.header("content-length"), None);
+    assert!(!signed_in(&user));
+    let after = ask(&data.0, "GET", "/api/v1/cases", as_user(&user));
+    assert_eq!(after.status, 401, "{}", after.body);
+}
+
+// spec: 041-N02
+#[test]
+fn on_https_the_cleared_cookie_is_secure() {
+    let data = Data::new();
+    let user = user();
+    let reply = logout(
+        &data.0,
+        Ask {
+            body: Some(json!({})),
+            public: Some("https://domaid.example"),
+            ..as_user(&user)
+        },
+    );
+    assert_eq!(reply.status, 204, "{}", reply.body);
+    assert!(reply.header("set-cookie").unwrap().contains("Secure"));
+}
+
+// spec: 041-V01
+#[test]
+fn logging_out_needs_an_empty_object() {
+    let data = Data::new();
+    let user = user();
+    for raw in [r#"{"all":true}"#, "[]", ""] {
+        let reply = logout(
+            &data.0,
+            Ask {
+                raw: Some(raw),
+                ..as_user(&user)
+            },
+        );
+        assert_eq!(reply.status, 400, "{raw}: {}", reply.body);
+        assert!(signed_in(&user), "{raw}");
+    }
+}
+
+// spec: 041-A01
+#[test]
+fn logging_out_needs_the_session_and_its_token() {
+    let data = Data::new();
+    let user = user();
+    let without = logout(
+        &data.0,
+        Ask {
+            body: Some(json!({})),
+            ..Ask::default()
+        },
+    );
+    assert_eq!(without.status, 401, "{}", without.body);
+    let wrong = logout(
+        &data.0,
+        Ask {
+            token: Some("wrong-token"),
+            body: Some(json!({})),
+            ..as_user(&user)
+        },
+    );
+    assert_eq!(wrong.status, 403, "{}", wrong.body);
+    let elsewhere = logout(
+        &data.0,
+        Ask {
+            origin: Some("https://evil.example"),
+            body: Some(json!({})),
+            ..as_user(&user)
+        },
+    );
+    assert_eq!(elsewhere.status, 403, "{}", elsewhere.body);
+    assert!(signed_in(&user));
+}
+
+// spec: 041-B01
+#[test]
+fn without_login_there_is_no_logout() {
+    let data = Data::new();
+    let reply = logout(
+        &data.0,
+        Ask {
+            body: Some(json!({})),
+            without_login: true,
+            ..Ask::default()
+        },
+    );
+    assert_eq!(reply.status, 404, "{}", reply.body);
+}
+
+// spec: 041-S01
+#[test]
+fn other_sessions_of_the_same_user_stay() {
+    let data = Data::new();
+    let user = user();
+    let other = another_session(&user);
+    let reply = logout(
+        &data.0,
+        Ask {
+            body: Some(json!({})),
+            ..as_user(&user)
+        },
+    );
+    assert_eq!(reply.status, 204, "{}", reply.body);
+    let still = ask(&data.0, "GET", "/api/v1/cases", as_user(&other));
+    assert_eq!(still.status, 200, "{}", still.body);
+}
+
+// spec: 041-D01
+#[test]
+fn logging_out_keeps_the_user_and_the_cases() {
+    let data = Data::new();
+    let user = user();
+    let case = create(&data.0, &user, "ログアウトの前の事例");
+    let other = another_session(&user);
+    let reply = logout(
+        &data.0,
+        Ask {
+            body: Some(json!({})),
+            ..as_user(&user)
+        },
+    );
+    assert_eq!(reply.status, 204, "{}", reply.body);
+    assert_eq!(listed(&data.0, &other), vec![case]);
 }

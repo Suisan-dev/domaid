@@ -84,6 +84,67 @@ pub fn sign_out(token_sha: &[u8; 32]) -> io::Result<()> {
     Ok(())
 }
 
+/// No.516 事例の持ち主を付ける。`github_login` の利用者（大文字と小文字は区別しない）を、持ち主の空の事例に付ける。
+///
+/// 戻り値は、保存先にある利用者の名前と、持ち主を付けたか（すでに同じ人なら `false`）。
+/// 別の人が持ち主なら止める。照合と書き込みは1つの UPDATE 文で行う。
+pub fn assign_owner(case_id: &str, github_login: &str) -> io::Result<(String, bool)> {
+    let mut client = connect()?;
+    let users = client
+        .query(
+            "SELECT github_id, github_login FROM domaid.users
+             WHERE lower(github_login) = lower($1) ORDER BY github_id",
+            &[&github_login],
+        )
+        .map_err(pg)?;
+    let (github_id, stored_login): (i64, String) = match users.as_slice() {
+        [] => {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "GitHub ユーザー {github_login} はまだ domaid にログインしていません。一度ログインしてから実行してください"
+                ),
+            ));
+        }
+        [user] => (user.get(0), user.get(1)),
+        many => {
+            let ids: Vec<String> = many
+                .iter()
+                .map(|u| u.get::<_, i64>(0).to_string())
+                .collect();
+            return Err(io::Error::other(format!(
+                "同じ名前 {github_login} の利用者が複数います（GitHub の番号 {}）。GitHub で名前を変えた人の古い名前が残っている可能性があります",
+                ids.join(", ")
+            )));
+        }
+    };
+    let changed = client
+        .execute(
+            "UPDATE domaid.cases SET owner_id = $2 WHERE id = $1::text::uuid AND owner_id IS NULL",
+            &[&case_id, &github_id],
+        )
+        .map_err(pg)?;
+    if changed == 1 {
+        return Ok((stored_login, true));
+    }
+    match client
+        .query_opt(
+            "SELECT owner_id FROM domaid.cases WHERE id = $1::text::uuid",
+            &[&case_id],
+        )
+        .map_err(pg)?
+    {
+        None => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "事例が保存先にありません。古い形式の事例は先に case migrate で移してください",
+        )),
+        Some(row) if row.get::<_, Option<i64>>(0) == Some(github_id) => Ok((stored_login, false)),
+        Some(_) => Err(io::Error::other(
+            "別の利用者が持ち主の事例です。持ち主は替えません",
+        )),
+    }
+}
+
 /// 事例の持ち主（`domaid.cases.owner_id`）。事例が無いか持ち主が空なら `None`。
 pub fn owner(case_id: &str) -> io::Result<Option<i64>> {
     let mut client = connect()?;

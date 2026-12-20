@@ -62,6 +62,16 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
                     .unwrap_or("事例を初期化する。条件・発言・根拠は入力された範囲だけを扱う"),
             )?)
         }
+        "own" => {
+            let opts = options(&args[2..], &["--github-user"])?;
+            let user = required(&opts, "--github-user")?;
+            if !domaid::review::login::is_github_login(&user) {
+                return Err(invalid(format!(
+                    "--github-user は GitHub のユーザー名で指定します: {user:?}"
+                )));
+            }
+            print_json(&workspace::own_case(&directory, &user)?)
+        }
         "migrate" if args.len() == 2 => print_json(&workspace::migrate(&directory)?),
         "show" if args.len() == 2 => print_json(&workspace::view(workspace::load(&directory)?)),
         "report" => {

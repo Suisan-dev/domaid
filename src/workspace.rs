@@ -688,6 +688,28 @@ pub use storage::{DATABASE_CA_FILE, DATABASE_MAX_CONNECTIONS, DATABASE_URL, Migr
 pub(crate) fn check_storage() -> io::Result<()> {
     storage::check_available()
 }
+/// No.516 事例の持ち主を付けた結果。
+#[derive(Debug, serde::Serialize)]
+pub struct Ownership {
+    pub case_id: String,
+    pub github_login: String,
+    pub changed: bool,
+}
+/// No.516 事例の持ち主を付ける。`directory` の `case.json` の事例に、ログインしたことのある利用者を付ける。
+pub fn own_case(directory: &Path, github_login: &str) -> io::Result<Ownership> {
+    let case_id = storage::case_id(directory)?.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "case.json がありません。PostgreSQL に保存した事例のディレクトリを指定してください",
+        )
+    })?;
+    let (github_login, changed) = storage::accounts::assign_owner(&case_id, github_login)?;
+    Ok(Ownership {
+        case_id,
+        github_login,
+        changed,
+    })
+}
 pub fn migrate(directory: &Path) -> io::Result<Migration> {
     storage::migrate(directory)
 }

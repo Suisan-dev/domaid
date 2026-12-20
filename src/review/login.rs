@@ -160,6 +160,18 @@ fn base_url(value: Option<String>, default: &str, name: &str) -> io::Result<Stri
 }
 
 impl Login {
+    /// 利用者がブラウザで開く URL（`Origin` と照らす）。
+    pub fn origin(&self) -> &str {
+        &self.public_url
+    }
+
+    /// `Host` ヘッダーと照らす値（`--public-url` のホストとポート）。
+    pub fn host(&self) -> &str {
+        self.public_url
+            .split_once("://")
+            .map_or(self.public_url.as_str(), |(_, host)| host)
+    }
+
     fn secure(&self) -> bool {
         self.public_url.starts_with("https://")
     }
@@ -445,6 +457,11 @@ fn cookie(headers: &[&str], name: &str) -> Option<String> {
         .map(|(_, value)| value.to_owned());
     let first = found.next()?;
     found.next().is_none().then_some(first)
+}
+
+/// `Cookie` ヘッダーからセッションの Cookie の値を読む。1つだけで、No.040 が作った形のときだけ返す。
+pub(super) fn session_cookie(headers: &[&str]) -> Option<String> {
+    cookie(headers, SESSION_COOKIE).filter(|value| is_random_value(value))
 }
 
 /// `random()` の32バイトを base64url にした値（43文字）の形か。

@@ -34,18 +34,163 @@ pub(super) fn failure(status: u16, message: &str) -> Response {
     response
 }
 struct Rejection(u16, &'static str);
-fn authorize(request: &HttpRequest, server: &Server) -> Result<(), Rejection> {
+
+/// ログインありで、共通の検査を通った利用者（`request.extensions()` に入れて渡す）。
+#[derive(Clone)]
+struct Visitor {
+    github_id: i64,
+    /// このセッションの操作トークン。画面に埋め込み、API の `X-Review-Token` と照らす。
+    operation_token: String,
+}
+
+fn duplicated_headers(request: &HttpRequest) -> Result<(), Rejection> {
     for name in [
         "host",
         "origin",
         "x-review-token",
         "content-type",
         "content-length",
+        "cookie",
     ] {
         if request.headers().get_all(name).iter().count() > 1 {
             return Err(Rejection(400, "HTTPヘッダーが重複しています"));
         }
     }
+    Ok(())
+}
+
+fn retired(path: &str) -> Result<(), Rejection> {
+    if path.starts_with("/api/") && !path.starts_with("/api/v1/") {
+        return Err(Rejection(
+            410,
+            "旧APIは廃止しました。/api/v1/を使用してください",
+        ));
+    }
+    Ok(())
+}
+
+fn header<'a>(request: &'a HttpRequest, name: &str) -> &'a str {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+}
+
+/// 共通の検査。ログインなしは `authorize`、ログインありは `authorize_login`（ログイン.md の「共通の検査」）。
+/// 通れば、ログインありの利用者を `request` に入れる。
+async fn admit(server: &Server, mut request: HttpRequest) -> Result<HttpRequest, Box<Response>> {
+    let Some(login) = server.login.clone() else {
+        return authorize(&request, server)
+            .map(|()| request)
+            .map_err(|Rejection(status, message)| Box::new(failure(status, message)));
+    };
+    // 要求への参照は await をまたいで持たない（本文の型が Sync でないため）。要る値だけ写す。
+    let head = Head::of(&request).map_err(|Rejection(s, m)| Box::new(failure(s, m)))?;
+    if let Some(visitor) = authorize_login(head, &login).await? {
+        request.extensions_mut().insert(visitor);
+    }
+    Ok(request)
+}
+
+/// ログインありの検査に使う、要求の頭の値。
+struct Head {
+    host: String,
+    path: String,
+    reading: bool,
+    cookie: String,
+    token: String,
+    origin: String,
+    content_type: String,
+}
+impl Head {
+    fn of(request: &HttpRequest) -> Result<Self, Rejection> {
+        duplicated_headers(request)?;
+        Ok(Self {
+            host: header(request, "host").to_owned(),
+            path: request.uri().path().to_owned(),
+            reading: matches!(
+                *request.method(),
+                axum::http::Method::GET | axum::http::Method::HEAD
+            ),
+            cookie: header(request, "cookie").to_owned(),
+            token: header(request, "x-review-token").to_owned(),
+            origin: header(request, "origin").to_owned(),
+            content_type: header(request, "content-type").to_owned(),
+        })
+    }
+}
+
+/// ログインありの共通の検査。順はログイン.md の「共通の検査（ログインあり）」の 1〜7。
+async fn authorize_login(
+    head: Head,
+    login: &super::login::Login,
+) -> Result<Option<Visitor>, Box<Response>> {
+    if !head.host.eq_ignore_ascii_case(login.host()) {
+        return Err(Box::new(failure(
+            403,
+            "公開の URL の Host だけを受け付けます",
+        )));
+    }
+    let path = head.path.as_str();
+    retired(path).map_err(|Rejection(status, message)| Box::new(failure(status, message)))?;
+    // ログインの入口と、事例の中身を含まない画面の資源は、セッションなしで通す。
+    if matches!(
+        path,
+        "/auth/github" | "/auth/github/callback" | "/api/v1/capabilities"
+    ) || path.starts_with("/ui/")
+    {
+        return Ok(None);
+    }
+    let api = path.starts_with("/api/");
+    let unauthenticated = || {
+        if api {
+            failure(401, "ログインが必要です")
+        } else {
+            // 画面はログインの入口へ移す。
+            let mut response = Response::new(Body::empty());
+            let _ = respond(&mut response, 303, "text/plain; charset=utf-8", b"");
+            response.headers_mut().insert(
+                "location",
+                axum::http::HeaderValue::from_static("/auth/github"),
+            );
+            response
+        }
+    };
+    let cookies = [head.cookie.as_str()];
+    let Some(cookie) = super::login::session_cookie(&cookies) else {
+        return Err(Box::new(unauthenticated()));
+    };
+    let sha: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(cookie.as_bytes()).into();
+    let session =
+        match tokio::task::spawn_blocking(move || workspace::accounts::session(&sha)).await {
+            Ok(Ok(Some(session))) => session,
+            Ok(Ok(None)) => return Err(Box::new(unauthenticated())),
+            Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {
+                return Err(Box::new(failure(
+                    409,
+                    "混み合っています。後で再試行してください",
+                )));
+            }
+            _ => return Err(Box::new(failure(500, "ログインの情報を読めませんでした"))),
+        };
+    if api && head.token != session.operation_token {
+        return Err(Box::new(failure(403, "APIの操作トークンが必要です")));
+    }
+    if !head.reading && (head.origin != login.origin() || head.content_type != "application/json") {
+        return Err(Box::new(failure(
+            403,
+            "画面のOrigin・操作トークン・JSON形式が必要です",
+        )));
+    }
+    Ok(Some(Visitor {
+        github_id: session.github_id,
+        operation_token: session.operation_token,
+    }))
+}
+
+fn authorize(request: &HttpRequest, server: &Server) -> Result<(), Rejection> {
+    duplicated_headers(request)?;
     let host = request
         .headers()
         .get("host")
@@ -56,12 +201,7 @@ fn authorize(request: &HttpRequest, server: &Server) -> Result<(), Rejection> {
         return Err(Rejection(403, "localhostのHostだけを受け付けます"));
     }
     let path = request.uri().path();
-    if path.starts_with("/api/") && !path.starts_with("/api/v1/") {
-        return Err(Rejection(
-            410,
-            "旧APIは廃止しました。/api/v1/を使用してください",
-        ));
-    }
+    retired(path)?;
     let authenticated = request
         .headers()
         .get("x-review-token")
@@ -92,9 +232,9 @@ fn authorize(request: &HttpRequest, server: &Server) -> Result<(), Rejection> {
     Ok(())
 }
 async fn gate(State(server): State<Server>, request: HttpRequest, next: Next) -> Response {
-    match authorize(&request, &server) {
-        Ok(()) => next.run(request).await,
-        Err(Rejection(status, message)) => failure(status, message),
+    match admit(&server, request).await {
+        Ok(request) => next.run(request).await,
+        Err(response) => *response,
     }
 }
 /// AIと外部読取の待ちが、事例・結果の読出しの枠を使い切らないようにする。
@@ -120,24 +260,35 @@ fn slow(method: &str, path: &str) -> bool {
 /// - 画面版で事例の画面を事例IDなしで開いたら、事例が1つならその事例の画面へ 303 で移す
 ///
 /// 事例IDの形が違えば 400、事例が無ければ 404。クエリは残す。
+///
+/// ログインありでは、持ち主が `owner` でない事例を 404 にする（他人の事例があることを示さない）。
 fn route(
     server: &Server,
     method: &axum::http::Method,
     path: String,
+    owner: Option<i64>,
 ) -> Result<(String, Option<PathBuf>), Box<Response>> {
     let (bare, query) = match path.split_once('?') {
         Some((bare, query)) => (bare.to_owned(), format!("?{query}")),
         None => (path.clone(), String::new()),
     };
     let directory = |id: &str| {
-        workspace::case_directory(&server.data, id).map_err(|error| {
+        let directory = workspace::case_directory(&server.data, id).map_err(|error| {
             let status = if error.kind() == io::ErrorKind::NotFound {
                 404
             } else {
                 400
             };
             Box::new(failure(status, &error.to_string()))
-        })
+        })?;
+        if server.login.is_some() {
+            let stored = workspace::accounts::owner(id)
+                .map_err(|e| Box::new(failure(500, &e.to_string())))?;
+            if owner.is_none() || stored != owner {
+                return Err(Box::new(failure(404, "事例がありません")));
+            }
+        }
+        Ok(directory)
     };
     if let Some(inner) = bare.strip_prefix("/api/v1/cases/") {
         let (id, rest) = inner.split_once('/').unwrap_or((inner, ""));
@@ -176,8 +327,12 @@ fn route(
         && case_screen(rest)
     {
         // 事例の一覧の画面ができるまでは、事例が1つのときだけその事例へ移す。
-        let ids = workspace::case_ids(&server.data)
-            .map_err(|e| Box::new(failure(500, &e.to_string())))?;
+        // ログインありでは自分の事例で数え、0なら1つ作る（ログイン.md の「事例の持ち主」）。
+        let ids = match (&server.login, owner) {
+            (None, _) => workspace::case_ids(&server.data),
+            (Some(_), owner) => own_cases(&server.data, owner),
+        }
+        .map_err(|e| Box::new(failure(500, &e.to_string())))?;
         let [id] = ids.as_slice() else {
             return Err(Box::new(failure(
                 409,
@@ -193,11 +348,28 @@ fn route(
     }
     Ok((path, None))
 }
+/// ログインありで、自分の事例の ID（2つまで）。無ければ空の事例を1つ作る。
+fn own_cases(data: &Path, owner: Option<i64>) -> io::Result<Vec<String>> {
+    let owner = owner.ok_or_else(|| io::Error::other("ログインが必要です"))?;
+    let found = workspace::list_cases(data, 2, None, Some(owner))?;
+    if !found.is_empty() {
+        return Ok(found.into_iter().map(|c| c.case_id).collect());
+    }
+    let (id, _) = workspace::create_owned_case(
+        data,
+        workspace::empty_workspace("app".into(), "期待する動作と試験の記録".into()),
+        "基盤",
+        "ログインした利用者が最初に画面を開いたので、空の事例を作成した",
+        Some(owner),
+    )?;
+    Ok(vec![id])
+}
 async fn handle(server: Server, request: HttpRequest) -> Response {
     let asynchronous = request
         .headers()
         .get("prefer")
         .is_some_and(|v| v == "respond-async");
+    let visitor = request.extensions().get::<Visitor>().cloned();
     let (parts, body) = request.into_parts();
     let body = match tokio::time::timeout(Duration::from_secs(3), to_bytes(body, MAX_BODY)).await {
         Ok(Ok(body)) => body.to_vec(),
@@ -254,9 +426,35 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         .path_and_query()
         .map_or("/", |p| p.as_str())
         .to_owned();
-    let (path, case) = match route(&server, &parts.method, path) {
-        Ok(routed) => routed,
-        Err(response) => return *response,
+    if server.login.is_some()
+        && visitor.is_none()
+        && !matches!(parts.uri.path(), "/auth/github" | "/api/v1/capabilities")
+        && !parts.uri.path().starts_with("/ui/")
+    {
+        // 共通の検査がセッションなしで通すのは上の経路だけ。ほかに来たら（入口の誤りなど）止める。
+        return failure(401, "ログインが必要です");
+    }
+    if server.login.is_some()
+        && parts.method == axum::http::Method::POST
+        && parts.uri.path() == "/api/v1/ai"
+    {
+        // AI の接続先と API キーはサーバーの全員が使う設定なので、ログインありでは画面から変えさせない。
+        return failure(
+            403,
+            "ログインありのサーバーでは、AI の設定は起動する人が起動の前に行います",
+        );
+    }
+    let owner = visitor.as_ref().map(|v| v.github_id);
+    // 経路の事例IDの照合は、保存先（ファイルと PostgreSQL）を読むので、非同期の処理の外で行う。
+    let routed = {
+        let server = server.clone();
+        let method = parts.method.clone();
+        tokio::task::spawn_blocking(move || route(&server, &method, path, owner)).await
+    };
+    let (path, case) = match routed {
+        Ok(Ok(routed)) => routed,
+        Ok(Err(response)) => return *response,
+        Err(_) => return failure(500, "操作を完了できませんでした"),
     };
     let request = Request {
         method: parts.method.to_string(),
@@ -270,8 +468,8 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         .and_then(|id| id.parse::<u64>().ok())
     {
         let result = match request.method.as_str() {
-            "GET" => server.jobs.get(id),
-            "DELETE" => server.jobs.cancel(id),
+            "GET" => server.jobs.get(id, owner),
+            "DELETE" => server.jobs.cancel(id, owner),
             _ => return failure(404, "この操作はありません"),
         };
         let mut response = Response::new(Body::empty());
@@ -280,7 +478,9 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
     }
     if slow && asynchronous {
         let queue = server.jobs.clone();
-        let result = queue.start(move || dispatch(&server, request, case.as_deref()));
+        let result = queue.start(owner, move || {
+            dispatch(&server, request, case.as_deref(), visitor.as_ref())
+        });
         let mut response = Response::new(Body::empty());
         match result {
             Ok(job) => {
@@ -302,7 +502,7 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
     };
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        dispatch(&server, request, case.as_deref())
+        dispatch(&server, request, case.as_deref(), visitor.as_ref())
     })
     .await
     {
@@ -310,7 +510,12 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         Err(_) => failure(500, "処理を完了できませんでした"),
     }
 }
-fn dispatch(server: &Server, request: Request, case: Option<&Path>) -> Response {
+fn dispatch(
+    server: &Server,
+    request: Request,
+    case: Option<&Path>,
+    visitor: Option<&Visitor>,
+) -> Response {
     let mut response = Response::new(Body::empty());
     match handle_request(
         request,
@@ -318,8 +523,10 @@ fn dispatch(server: &Server, request: Request, case: Option<&Path>) -> Response 
         Place {
             data: &server.data,
             case,
+            owner: visitor.map(|v| v.github_id),
         },
-        &server.token,
+        // ログインありでは、画面に埋め込む操作トークンはセッションごとのもの。
+        visitor.map_or(&server.token, |v| &v.operation_token),
         server.controller.as_ref(),
         server.app.as_ref(),
         &server.store,
@@ -416,9 +623,9 @@ pub(super) fn connection(
                 let server = server.clone();
                 async move {
                     let request = request.map(Body::new);
-                    let response = match authorize(&request, &server) {
-                        Ok(()) => handle(server, request).await,
-                        Err(Rejection(status, message)) => failure(status, message),
+                    let response = match admit(&server, request).await {
+                        Ok(request) => handle(server, request).await,
+                        Err(response) => *response,
                     };
                     Ok::<_, std::convert::Infallible>(response)
                 }

@@ -5,7 +5,7 @@ use domaid::review;
 use std::{collections::BTreeMap, io, path::PathBuf};
 
 const HELP: &str = "domaid
-  app DATA_DIR [--port 8765] [--execution-mode local|bubblewrap] [--public-url URL --allow-github-users LOGIN[,LOGIN...]（作業中）]
+  app DATA_DIR [--port 8765] [--execution-mode local|bubblewrap] [--public-url URL --allow-github-users LOGIN[,LOGIN...]]
   ai init|test [--data-dir data/app]
   api DATA_DIR --token-file NEW_FILE [--port 8765] [--repository-root DIR --execution-mode local|bubblewrap]
   case init CASE_DIR [--file SPEC_JSON | --id CASE_ID --title TEXT] [--actor TEXT] [--reason TEXT]

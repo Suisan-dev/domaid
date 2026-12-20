@@ -41,3 +41,61 @@ pub fn sign_in(
         .map_err(pg)?;
     transaction.commit().map_err(pg)
 }
+
+/// 期限内のセッション。
+pub struct Session {
+    pub github_id: i64,
+    pub github_login: String,
+    /// 画面に埋め込み、API の `X-Review-Token` と照らす値。
+    pub operation_token: String,
+    /// 期限（RFC 3339、UTC）。
+    pub expires_at: String,
+}
+
+/// Cookie の値の SHA-256 から、期限内のセッションを読む。無いか期限切れなら `None`。
+pub fn session(token_sha: &[u8; 32]) -> io::Result<Option<Session>> {
+    let mut client = connect()?;
+    let row = client
+        .query_opt(
+            "SELECT s.github_id, u.github_login, s.operation_token,
+                    to_char(s.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
+             FROM domaid.sessions s JOIN domaid.users u USING (github_id)
+             WHERE s.token_sha = $1 AND s.expires_at > now()",
+            &[&token_sha.as_slice()],
+        )
+        .map_err(pg)?;
+    Ok(row.map(|row| Session {
+        github_id: row.get(0),
+        github_login: row.get(1),
+        operation_token: row.get(2),
+        expires_at: row.get(3),
+    }))
+}
+
+/// 事例の持ち主（`domaid.cases.owner_id`）。事例が無いか持ち主が空なら `None`。
+pub fn owner(case_id: &str) -> io::Result<Option<i64>> {
+    let mut client = connect()?;
+    Ok(client
+        .query_opt(
+            "SELECT owner_id FROM domaid.cases WHERE id = $1::text::uuid",
+            &[&case_id],
+        )
+        .map_err(pg)?
+        .and_then(|row| row.get(0)))
+}
+
+/// 事例に持ち主を付ける。
+pub(in crate::workspace) fn set_owner(case_id: &str, github_id: i64) -> io::Result<()> {
+    let mut client = connect()?;
+    let changed = client
+        .execute(
+            "UPDATE domaid.cases SET owner_id = $2 WHERE id = $1::text::uuid",
+            &[&case_id, &github_id],
+        )
+        .map_err(pg)?;
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(io::Error::other("持ち主を付ける事例が保存先にありません"))
+    }
+}

@@ -93,6 +93,12 @@ const MIGRATIONS: &[(i32, &str)] = &[(
     ALTER TABLE domaid.cases ADD CONSTRAINT cases_owner FOREIGN KEY (owner_id)
         REFERENCES domaid.users (github_id);
     ",
+), (
+    3,
+    "
+    -- ログインありの一覧と経路の照合で、持ち主で絞り込む。
+    CREATE INDEX cases_owner_id ON domaid.cases (owner_id);
+    ",
 )];
 
 fn pg(error: postgres::Error) -> io::Error {
@@ -670,6 +676,7 @@ pub(super) fn summaries(
     ids: &[String],
     limit: usize,
     after: Option<(i64, String)>,
+    owner: Option<i64>,
 ) -> io::Result<Vec<CaseSummary>> {
     if ids.is_empty() {
         return Ok(vec![]);
@@ -696,10 +703,12 @@ pub(super) fn summaries(
              JOIN domaid.case_entries et ON et.case_id = l.case_id AND et.field = 'title'
                   AND et.position = '' AND et.until_revision IS NULL
              JOIN domaid.case_objects ot ON ot.case_id = et.case_id AND ot.sha = et.sha
-             WHERE $2::bigint IS NULL OR (l.micros, l.case_id) < ($2, $3::text::uuid)
+             JOIN domaid.cases c ON c.id = l.case_id
+             WHERE ($2::bigint IS NULL OR (l.micros, l.case_id) < ($2, $3::text::uuid))
+               AND ($5::bigint IS NULL OR c.owner_id = $5)
              ORDER BY l.micros DESC, l.case_id DESC
              LIMIT $4",
-            &[&ids, &after_micros, &after_case, &limit],
+            &[&ids, &after_micros, &after_case, &limit, &owner],
         )
         .map_err(pg)?;
     rows.iter()

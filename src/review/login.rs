@@ -76,36 +76,48 @@ pub fn configure(
     }))
 }
 
-/// `--public-url` を検査する。スキームとホスト（とポート）だけを受け付け、末尾の `/` 1つは落とす。
-/// `http` は手元で試すための `127.0.0.1` と `localhost` だけ（Cookie に `Secure` を付けられないため）。
+/// `--public-url` を検査する（`origin_of` の規則）。
 fn public_url_of(url: &str) -> io::Result<String> {
-    let error = || {
+    origin_of(url).ok_or_else(|| {
         invalid(format!(
             "--public-url は https://<ホスト>[:<ポート>] の形にしてください（手元だけ http://127.0.0.1:<ポート> も可）: {url}"
         ))
-    };
+    })
+}
+
+/// スキームとホスト（とポート）だけの URL を検査し、末尾の `/` 1つを落として、ホストを小文字にそろえて返す。
+/// `http` は手元で試すための `127.0.0.1` と `localhost` だけ（Cookie に `Secure` を付けられず、
+/// GitHub へ秘密の値を平文で送ることになるため）。ホストは DNS の名前の形（ラベルは1〜63文字の
+/// 英数字とハイフンで、ハイフンで始まらず終わらない）、ポートは1〜65535。形が違えば `None`。
+fn origin_of(url: &str) -> Option<String> {
     let trimmed = url.strip_suffix('/').unwrap_or(url);
-    let (scheme, authority) = trimmed.split_once("://").ok_or_else(error)?;
+    let (scheme, authority) = trimmed.split_once("://")?;
     let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
-            (host, Some(port))
-        }
-        Some(_) => return Err(error()),
+        Some((host, port)) => (host, Some(port)),
         None => (authority, None),
     };
-    let host_ok = !host.is_empty()
-        && host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+    let label_ok = |label: &str| {
+        (1..=63).contains(&label.len())
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+    let host = host.to_ascii_lowercase();
+    let host_ok = host.len() <= 253 && host.split('.').all(label_ok);
+    let port_ok = port.is_none_or(|p| {
+        p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|p| p > 0)
+    });
     let scheme_ok = match scheme {
         "https" => true,
-        "http" => matches!(host, "127.0.0.1" | "localhost") && port.is_some(),
+        "http" => matches!(host.as_str(), "127.0.0.1" | "localhost") && port.is_some(),
         _ => false,
     };
-    if !host_ok || !scheme_ok || port.is_some_and(|p| p.parse::<u16>().is_err()) {
-        return Err(error());
-    }
-    Ok(trimmed.to_owned())
+    (host_ok && port_ok && scheme_ok).then(|| match port {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    })
 }
 
 /// `--allow-github-users` をカンマで分けて検査する。GitHub のユーザー名は英数字とハイフンで39文字まで、
@@ -130,14 +142,15 @@ fn users_of(users: &str) -> io::Result<Vec<String>> {
         .collect()
 }
 
+/// GitHub の接続先を検査する。`--public-url` と同じ規則（`https`、`http` は手元だけ）。
+/// No.040 で App の秘密の値とコードを送る先なので、ほかの場所への平文の送信を許さない。
 fn base_url(value: Option<String>, default: &str, name: &str) -> io::Result<String> {
     let url = value.unwrap_or_else(|| default.to_owned());
-    let url = url.strip_suffix('/').unwrap_or(&url).to_owned();
-    if url.starts_with("https://") || url.starts_with("http://") {
-        Ok(url)
-    } else {
-        Err(invalid(format!("{name} は http(s):// で始めてください")))
-    }
+    origin_of(&url).ok_or_else(|| {
+        invalid(format!(
+            "{name} は https://<ホスト>[:<ポート>] の形にしてください（手元だけ http://127.0.0.1:<ポート> も可）"
+        ))
+    })
 }
 
 impl Login {

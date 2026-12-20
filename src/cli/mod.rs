@@ -5,7 +5,7 @@ use domaid::review;
 use std::{collections::BTreeMap, io, path::PathBuf};
 
 const HELP: &str = "domaid
-  app DATA_DIR [--port 8765] [--execution-mode local|bubblewrap] [--public-url URL --allow-github-users LOGIN[,LOGIN...]]
+  app DATA_DIR [--port 8765] [--execution-mode local|bubblewrap] [--public-url URL --allow-github-users LOGIN[,LOGIN...]（作業中）]
   ai init|test [--data-dir data/app]
   api DATA_DIR --token-file NEW_FILE [--port 8765] [--repository-root DIR --execution-mode local|bubblewrap]
   case init CASE_DIR [--file SPEC_JSON | --id CASE_ID --title TEXT] [--actor TEXT] [--reason TEXT]
@@ -156,13 +156,6 @@ pub fn run(args: &[String]) -> io::Result<()> {
                 opts.get("--allow-github-users").map(String::as_str),
                 &|name| std::env::var(name).ok(),
             )?;
-            if login.is_some() {
-                // ログインの戻り先（No.040）と利用者ごとの分離を入れるまでは、ログインありで起動すると
-                // ログインしていない人も全部の事例を操作できてしまうので、設定を検査した後で止める。
-                return Err(invalid(
-                    "ログインありの起動は作業中です（ログインの戻り先と利用者ごとの分離を入れた後に使えます）",
-                ));
-            }
             review::serve_app(PathBuf::from(&args[1]), port, mode, login)?;
         }
         _ => return Err(invalid(format!("引数を確認してください\n{HELP}"))),

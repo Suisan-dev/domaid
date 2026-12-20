@@ -203,6 +203,9 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         && parts.uri.path() == "/auth/github"
     {
         // No.039 ログインの開始。ログインなしと GET 以外は、ほかの知らない経路と同じく 404 になる。
+        if !body.is_empty() {
+            return failure(400, "GETに本文は指定できません");
+        }
         return login.start(parts.uri.query()).unwrap_or_else(|error| {
             let mut response = Response::new(Body::empty());
             let _ = result_response::<()>(&mut response, Err(error));

@@ -703,6 +703,14 @@ pub fn serve_app(
     mode: crate::execution::ExecutionMode,
     login: Option<login::Login>,
 ) -> io::Result<()> {
+    if login.is_some() {
+        // ログインの戻り先（No.040）と利用者ごとの分離を入れるまでは、ログインありで起動すると
+        // ログインしていない人も全部の事例を操作できてしまうので、何も作らずに止める
+        // （ログイン.md の「移す順番」の【設計判断】）。
+        return Err(crate::error::invalid(
+            "ログインありの起動は作業中です（ログインの戻り先と利用者ごとの分離を入れた後に使えます）",
+        ));
+    }
     std::fs::create_dir_all(&data)?;
     if let Some(id) = workspace::move_single_case(&data)? {
         println!(

@@ -85,10 +85,13 @@ fn send(data: &Path, login: Option<login::Login>, method: &str, path: &str) -> R
         }
         .unwrap();
     });
+    // GET には本文を付けない（付けると共通の検査で 400 になる）。
+    let body = if method == "GET" { "" } else { "{}" };
     let mut stream = TcpStream::connect(address).unwrap();
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\nX-Review-Token: test-token\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\nX-Review-Token: test-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
     )
     .unwrap();
     let mut response = String::new();

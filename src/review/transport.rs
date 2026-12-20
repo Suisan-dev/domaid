@@ -43,6 +43,9 @@ struct Visitor {
     operation_token: String,
     /// このセッションの Cookie の値の SHA-256（ログアウトで消す行）。
     token_sha: [u8; 32],
+    /// No.042 自分の情報で返す、GitHub のユーザー名とセッションの期限（RFC 3339、UTC）。
+    github_login: String,
+    expires_at: String,
 }
 
 fn duplicated_headers(request: &HttpRequest) -> Result<(), Rejection> {
@@ -212,6 +215,8 @@ async fn authorize_login(
         github_id: session.github_id,
         operation_token: session.operation_token,
         token_sha: sha,
+        github_login: session.github_login,
+        expires_at: session.expires_at,
     }))
 }
 
@@ -494,6 +499,35 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         && parts.uri.path() == "/api/v1/logout"
     {
         return logout(login, visitor.token_sha, &body).await;
+    }
+    if let (Some(_), Some(visitor)) = (&server.login, &visitor)
+        && parts.method == axum::http::Method::GET
+        && parts.uri.path() == "/api/v1/me"
+    {
+        // No.042 自分の情報。セッションは共通の検査で読んだものを使う。
+        if parts.uri.query().is_some() {
+            return failure(400, "自分の情報にクエリは指定できません");
+        }
+        if !body.is_empty() {
+            return failure(400, "GETに本文は指定できません");
+        }
+        let mut response = Response::new(Body::empty());
+        let body = serde_json::json!({
+            "login": true,
+            "github_login": visitor.github_login,
+            "expires_at": visitor.expires_at,
+        });
+        if respond(
+            &mut response,
+            200,
+            "application/json; charset=utf-8",
+            body.to_string().as_bytes(),
+        )
+        .is_err()
+        {
+            return failure(500, "自分の情報を返せませんでした");
+        }
+        return response;
     }
     let owner = visitor.as_ref().map(|v| v.github_id);
     // 経路の事例IDの照合は、保存先（ファイルと PostgreSQL）を読むので、非同期の処理の外で行う。

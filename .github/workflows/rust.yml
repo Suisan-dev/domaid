@@ -59,6 +59,12 @@ jobs:
       CARGO_INCREMENTAL: '0'
     timeout-minutes: 15
     steps:
+      - name: Free disk space for the build cache
+        # 依存と試験の実行ファイルのキャッシュ（展開で数GB）を広げると、runner の空きが尽きる（2026-12-20、
+        # 展開の途中で No space left on device）。使わない同梱の道具を消して空きを作る。
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         id: cargo-cache
@@ -67,11 +73,13 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-rust-1.99-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          # v2：2026-12-20 に展開の途中で止まった target を保存したキャッシュがあるので、名前を変えて使わない。
+          key: ${{ runner.os }}-rust-1.99-v2-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-rust-1.99-
+            ${{ runner.os }}-rust-1.99-v2-
       - run: rustup toolchain install 1.99.0 --profile minimal --component clippy
-      - run: cargo check --locked
+      - id: check
+        run: cargo check --locked
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo build --locked
@@ -90,7 +98,8 @@ jobs:
           path: target/debug/domaid
           retention-days: 1
       - name: Save compiled Cargo dependencies even when a check fails
-        if: ${{ !cancelled() && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        # 展開に失敗した・組み立てられなかった target は保存しない（壊れたキャッシュを次の実行に渡さない）。
+        if: ${{ !cancelled() && steps.cargo-cache.outcome == 'success' && steps.check.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |

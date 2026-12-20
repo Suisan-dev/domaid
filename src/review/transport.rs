@@ -508,6 +508,9 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         if parts.uri.query().is_some() {
             return failure(400, "自分の情報にクエリは指定できません");
         }
+        if !body.is_empty() {
+            return failure(400, "GETに本文は指定できません");
+        }
         let mut response = Response::new(Body::empty());
         let body = serde_json::json!({
             "login": true,

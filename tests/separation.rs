@@ -729,6 +729,7 @@ fn me_takes_no_query() {
     let user = user();
     let with_login = ask(&data.0, "GET", "/api/v1/me?x=1", as_user(&user));
     assert_eq!(with_login.status, 400, "{}", with_login.body);
+    assert!(with_login.body.contains("クエリ"), "{}", with_login.body);
     let without_login = ask(
         &data.0,
         "GET",
@@ -739,6 +740,30 @@ fn me_takes_no_query() {
         },
     );
     assert_eq!(without_login.status, 400, "{}", without_login.body);
+    assert!(
+        without_login.body.contains("クエリ"),
+        "{}",
+        without_login.body
+    );
+    // 本文付きの GET も、ログインあり・なしとも 400。
+    for without_login in [false, true] {
+        let reply = ask(
+            &data.0,
+            "GET",
+            "/api/v1/me",
+            Ask {
+                raw: Some("{}"),
+                without_login,
+                ..if without_login {
+                    Ask::default()
+                } else {
+                    as_user(&user)
+                }
+            },
+        );
+        assert_eq!(reply.status, 400, "{without_login}: {}", reply.body);
+        assert!(reply.body.contains("本文"), "{}", reply.body);
+    }
 }
 
 // spec: 042-A01
@@ -768,10 +793,6 @@ fn me_does_not_return_the_token_or_the_number() {
     let reply = ask(&data.0, "GET", "/api/v1/me", as_user(&user));
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert!(!reply.body.contains(&user.token), "{}", reply.body);
-    assert!(
-        !reply.body.contains(&user.id.to_string())
-            || reply.body.contains(&format!("user{}", user.id))
-    );
     let body = reply.json();
     let mut values = body
         .as_object()

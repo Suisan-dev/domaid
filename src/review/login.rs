@@ -130,18 +130,21 @@ fn origin_of(url: &str) -> Option<String> {
     })
 }
 
-/// `--allow-github-users` をカンマで分けて検査する。GitHub のユーザー名は英数字とハイフンで39文字まで、
-/// ハイフンで始まる・終わる・2つ続くものは無い。
+/// GitHub のユーザー名の形か（英数字とハイフン、39文字まで。ハイフンで始まる・終わる・2つ続くものは不可）。
+pub fn is_github_login(name: &str) -> bool {
+    (1..=39).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
+}
+
+/// `--allow-github-users` をカンマで分けて、それぞれ `is_github_login` で検査する。
 fn users_of(users: &str) -> io::Result<Vec<String>> {
     users
         .split(',')
         .map(|name| {
-            let ok = (1..=39).contains(&name.len())
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                && !name.starts_with('-')
-                && !name.ends_with('-')
-                && !name.contains("--");
-            if ok {
+            if is_github_login(name) {
                 Ok(name.to_ascii_lowercase())
             } else {
                 Err(invalid(format!(

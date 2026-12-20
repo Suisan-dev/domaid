@@ -551,6 +551,7 @@ fn logging_out_ends_the_session_and_clears_the_cookie() {
         assert!(cookie.contains(part), "{part}: {cookie}");
     }
     assert!(!cookie.contains("Secure"), "{cookie}");
+    assert_eq!(reply.header("content-length"), None);
     assert!(!signed_in(&user));
     let after = ask(&data.0, "GET", "/api/v1/cases", as_user(&user));
     assert_eq!(after.status, 401, "{}", after.body);
@@ -613,6 +614,15 @@ fn logging_out_needs_the_session_and_its_token() {
         },
     );
     assert_eq!(wrong.status, 403, "{}", wrong.body);
+    let elsewhere = logout(
+        &data.0,
+        Ask {
+            origin: Some("https://evil.example"),
+            body: Some(json!({})),
+            ..as_user(&user)
+        },
+    );
+    assert_eq!(elsewhere.status, 403, "{}", elsewhere.body);
     assert!(signed_in(&user));
 }
 

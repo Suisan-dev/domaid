@@ -410,6 +410,10 @@ async fn logout(login: &super::login::Login, token_sha: [u8; 32], body: &[u8]) -
     {
         return failure(400, "ログアウトの本文は {} だけです");
     }
+    // 応答を先に作り、行を消した後で応答を作れずに Cookie が残ることがないようにする。
+    let Ok(response) = login.logged_out() else {
+        return failure(500, "ログアウトを完了できませんでした");
+    };
     match tokio::task::spawn_blocking(move || workspace::accounts::sign_out(&token_sha)).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -417,9 +421,7 @@ async fn logout(login: &super::login::Login, token_sha: [u8; 32], body: &[u8]) -
         }
         _ => return failure(500, "ログアウトを保存できませんでした"),
     }
-    login
-        .logged_out()
-        .unwrap_or_else(|_| failure(500, "ログアウトを完了できませんでした"))
+    response
 }
 async fn handle(server: Server, request: HttpRequest) -> Response {
     let asynchronous = request

@@ -382,6 +382,9 @@ impl Login {
     pub(super) fn logged_out(&self) -> io::Result<Response> {
         let mut response = Response::new(Body::empty());
         super::respond(&mut response, 204, "text/plain; charset=utf-8", b"")?;
+        // 204 は本文を持たないので、共通の応答が付ける本文の長さと種類は外す（RFC 9110）。
+        response.headers_mut().remove("content-length");
+        response.headers_mut().remove("content-type");
         response.headers_mut().append(
             "set-cookie",
             format!(

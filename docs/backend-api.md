@@ -35,6 +35,7 @@ APIを呼ぶクライアントは`X-Review-Token`を指定する。POSTは`Conte
 | POST `/api/v1/cases` | `{title, id?, actor, reason}` | 事例を作る（No.037）。201 と `{case_id, view}`、`Location: /api/v1/cases/{case_id}/case`。`id` を省くと `case`。知らない項目（テンプレートや事例の中身）は400。同じ内容でも呼ぶたびに別の事例になる。詳細は[事例のAPI設計](詳細設計/API設計/事例.md#no037-事例の作成) |
 | GET `/api/v1/cases` | クエリ `limit`（1〜200、省略時50）、`after`（前のページの `next`） | 事例の一覧（No.038）。`{cases: [{case_id, id, title, revision, updated_at}], next}`。`DATA_DIR/cases/` にあり版のある事例を、最後に更新した時刻の新しい順に返す。続きがなければ `next` は `null`。知らないクエリの項目は400。詳細は[事例のAPI設計](詳細設計/API設計/事例.md#no038-事例の一覧) |
 | GET `/auth/github` | なし（クエリは400） | ログインの開始（No.039）。ログインあり（`app` の `--public-url` と `--allow-github-users`）でだけ使える。GitHub の承認の画面へ303で移し、`state` と PKCE の `code_verifier` を Cookie `domaid_login`（10分）に入れる。ログインなしでは404。詳細は[ログインのAPI設計](詳細設計/API設計/ログイン.md#no039-ログインの開始) |
+| GET `/auth/github/callback` | クエリ `code`・`state`（GitHub が付ける）と Cookie `domaid_login` | ログインの戻り先（No.040）。`state` を Cookie と比べ、GitHub でコードをトークンに換えてユーザーを読み、`--allow-github-users` にあれば利用者とセッション（14日）を PostgreSQL に保存して、Cookie `domaid_session` を付けて `/` へ303。GitHub のトークンは保存しない。失敗は HTML の説明で返す（400 戻り方の誤り・コードの期限切れ、403 許可していないユーザー、502 GitHub の失敗）。ログインなしでは404。詳細は[ログインのAPI設計](詳細設計/API設計/ログイン.md#no040-ログインの戻り先) |
 | GET `/api/v1/cases/{case_id}/case` | 操作トークン | 最新のWorkspaceView。現在と観測時の判定、適用範囲、未回答、次の確認 |
 | POST `/api/v1/cases/{case_id}/change` | ChangeRequest | 条件・出所・質問・依存先・判断の更新、報告観測の取り込み。更新後のWorkspaceView |
 | POST `/api/v1/cases/{case_id}/compare` | expected_revision、check_id、before_id、after_id | 同じ確認事項の異なる二試行の判定と構成の差・不足 |

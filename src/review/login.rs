@@ -3,10 +3,12 @@
 //! ログインは `domaid app` の起動の設定（`--public-url` と `--allow-github-users`）で有効にする。
 //! 設定が無ければ、今までどおり `127.0.0.1` と操作トークンだけで動く（ログインなし）。
 use axum::{body::Body, response::Response};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{self, Read},
+    time::Duration,
 };
 
 /// GitHub の OAuth App の ID と秘密の値を渡す環境変数。秘密の値は起動のオプションにしない
@@ -20,6 +22,13 @@ pub const GITHUB_API_URL: &str = "DOMAID_GITHUB_API_URL";
 /// ログインの開始で `state` と `code_verifier` を入れる Cookie。GitHub の承認のコードと同じ10分で消す。
 const LOGIN_COOKIE: &str = "domaid_login";
 const LOGIN_COOKIE_SECONDS: u32 = 600;
+/// ログインで発行する Cookie。セッションの期限（14日、使っても延ばさない）と同じ長さで消す。
+const SESSION_COOKIE: &str = "domaid_session";
+const SESSION_DAYS: i32 = 14;
+/// GitHub への1回の呼び出しの打ち切り（ログイン.md の No.040 の【設計判断】）。
+const GITHUB_TIMEOUT: Duration = Duration::from_secs(10);
+/// GitHub の答えを読む上限。トークンとユーザーの情報は数KBに収まる。
+const GITHUB_MAX_RESPONSE: u64 = 64 * 1024;
 
 /// ログインありの設定。起動のときに一度だけ検査して作る。
 #[derive(Clone)]
@@ -27,13 +36,10 @@ pub struct Login {
     /// 利用者がブラウザで開く URL（末尾の `/` なし）。
     public_url: String,
     /// ログインを許す GitHub のユーザー名（小文字にそろえる。照合は大文字と小文字を区別しない）。
-    #[allow(dead_code)] // No.040 の許可の照合で使う
     allowed_users: Vec<String>,
     client_id: String,
-    #[allow(dead_code)] // No.040 のトークンの交換で使う
     client_secret: String,
     github_url: String,
-    #[allow(dead_code)] // No.040 のユーザーの読み取りで使う
     github_api_url: String,
 }
 
@@ -158,7 +164,7 @@ impl Login {
         self.public_url.starts_with("https://")
     }
 
-    fn callback(&self) -> String {
+    fn callback_url(&self) -> String {
         format!("{}/auth/github/callback", self.public_url)
     }
 
@@ -175,7 +181,7 @@ impl Login {
             "{}/login/oauth/authorize?client_id={}&redirect_uri={}&state={state}&code_challenge={challenge}&code_challenge_method=S256&allow_signup=false",
             self.github_url,
             encode(&self.client_id),
-            encode(&self.callback()),
+            encode(&self.callback_url()),
         );
         // state と code_verifier は保存先に置かず、この Cookie に入れる。GitHub から戻るときは
         // サイトをまたぐトップレベルの移動なので、SameSite=Lax の Cookie は送られる。
@@ -191,6 +197,318 @@ impl Login {
         headers.insert("set-cookie", cookie.parse().map_err(io::Error::other)?);
         Ok(response)
     }
+}
+
+/// No.040 の失敗。どれも利用者が読む HTML のページで返す。
+enum Failure {
+    /// 400：戻り方が正しくない。もう一度ログインすれば直る。
+    Again(String),
+    /// 403：許可していない GitHub ユーザー。
+    NotAllowed(String),
+    /// 502：GitHub が答えない、形の違う答え。
+    Github(String),
+    /// 409・500：保存先の失敗。
+    Storage(io::Error),
+}
+
+impl Login {
+    /// No.040 ログインの戻り先。`query` は `?` より後ろ、`cookies` は `Cookie` ヘッダーの値。
+    /// GitHub と保存先へ同期の呼び出しをするので、呼ぶ側は非同期の処理の外（`spawn_blocking`）で呼ぶ。
+    pub(super) fn callback(&self, query: Option<&str>, cookies: &[&str]) -> io::Result<Response> {
+        match self.sign_in(query.unwrap_or(""), cookies) {
+            Ok(session) => self.signed_in(&session),
+            Err(failure) => failure_page(failure, self.secure()),
+        }
+    }
+
+    /// 処理の順はログイン.md の No.040 の「処理」の 1〜6。
+    fn sign_in(&self, query: &str, cookies: &[&str]) -> Result<String, Failure> {
+        let mut code = None;
+        let mut state = None;
+        let mut refused = None;
+        for (key, value) in query
+            .split('&')
+            .filter(|item| !item.is_empty())
+            .map(|item| item.split_once('=').unwrap_or((item, "")))
+        {
+            // ほかの項目は読み飛ばす（送り手は GitHub で、項目が増えても止めない）。
+            match key {
+                "code" => code = Some(decode(value)),
+                "state" => state = Some(decode(value)),
+                "error" => refused = Some(decode(value)),
+                _ => {}
+            }
+        }
+        // 1. state を Cookie と比べる。ここまでで止まるものは GitHub に送らない。
+        // 同じ名前の Cookie が2つ届いたら止める（別のサブドメインから差し込まれた値を選ばないため）。
+        // 値は No.039 が作った形（43文字の base64url を `.` でつないだもの）だけを受け付ける。
+        let (expected, verifier) = cookie(cookies, LOGIN_COOKIE)
+            .and_then(|value| value.split_once('.').map(|(s, v)| (s.to_owned(), v.to_owned())))
+            .filter(|(state, verifier)| is_random_value(state) && is_random_value(verifier))
+            .ok_or_else(|| Failure::Again("ログインの途中の情報がありません（10分を過ぎたか、別のブラウザで開いた可能性があります）".into()))?;
+        let state = state
+            .ok_or_else(|| Failure::Again("GitHub から戻った情報に state がありません".into()))?;
+        if !same(state.as_bytes(), expected.as_bytes()) {
+            return Err(Failure::Again(
+                "ログインを始めたときの情報と合いません".into(),
+            ));
+        }
+        if let Some(refused) = refused {
+            return Err(Failure::Again(format!(
+                "GitHub でログインが完了しませんでした（{refused}）"
+            )));
+        }
+        let code =
+            code.ok_or_else(|| Failure::Again("GitHub から戻った情報に code がありません".into()))?;
+        // 2・3. GitHub でコードをトークンに換え、ユーザーを読む。トークンは保存しない。
+        let agent = github_agent();
+        let token = self.exchange(&agent, &code, &verifier)?;
+        let (github_id, github_login) = self.user(&agent, &token)?;
+        // 4. 許可の照合（大文字と小文字を区別しない）。
+        if !self
+            .allowed_users
+            .contains(&github_login.to_ascii_lowercase())
+        {
+            return Err(Failure::NotAllowed(github_login));
+        }
+        // 5・6. 利用者とセッションを保存する。保存先には Cookie の値の SHA-256 だけを置く。
+        let session = base64url(&random().map_err(Failure::Storage)?);
+        let operation_token = hex(&random().map_err(Failure::Storage)?[..24]);
+        let token_sha: [u8; 32] = Sha256::digest(session.as_bytes()).into();
+        crate::workspace::accounts::sign_in(
+            github_id,
+            &github_login,
+            &token_sha,
+            &operation_token,
+            SESSION_DAYS,
+        )
+        .map_err(Failure::Storage)?;
+        Ok(session)
+    }
+
+    fn exchange(&self, agent: &ureq::Agent, code: &str, verifier: &str) -> Result<String, Failure> {
+        let callback = self.callback_url();
+        let response = agent
+            .post(format!("{}/login/oauth/access_token", self.github_url))
+            .header("accept", "application/json")
+            .header("user-agent", "domaid")
+            .send_form([
+                ("client_id", self.client_id.as_str()),
+                ("client_secret", self.client_secret.as_str()),
+                ("code", code),
+                ("redirect_uri", callback.as_str()),
+                ("code_verifier", verifier),
+            ])
+            .map_err(|_| Failure::Github("GitHub に接続できませんでした".into()))?;
+        let answer = read_json(response)?;
+        if let Some(error) = answer["error"].as_str() {
+            // コードの期限切れや使い済み（bad_verification_code）だけは、もう一度ログインすれば直る。
+            // App の ID・秘密の値・戻り先の誤り（incorrect_client_credentials、redirect_uri_mismatch など）は
+            // サーバーの設定の誤りで、繰り返しても直らない。502 にして運用する人が気づけるようにする。
+            if error != "bad_verification_code" {
+                return Err(Failure::Github(format!(
+                    "GitHub がこのサーバーの設定を受け付けませんでした（{error}）。運用する人に連絡してください"
+                )));
+            }
+            return Err(Failure::Again(format!(
+                "GitHub がログインのコードを受け付けませんでした（{error}）"
+            )));
+        }
+        answer["access_token"]
+            .as_str()
+            .filter(|token| !token.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| Failure::Github("GitHub の答えにトークンがありません".into()))
+    }
+
+    fn user(&self, agent: &ureq::Agent, token: &str) -> Result<(i64, String), Failure> {
+        let response = agent
+            .get(format!("{}/user", self.github_api_url))
+            .header("accept", "application/vnd.github+json")
+            .header("authorization", format!("Bearer {token}"))
+            .header("user-agent", "domaid")
+            .call()
+            .map_err(|_| Failure::Github("GitHub に接続できませんでした".into()))?;
+        let user = read_json(response)?;
+        match (user["id"].as_i64(), user["login"].as_str()) {
+            (Some(id), Some(login)) if id > 0 && !login.is_empty() => Ok((id, login.to_owned())),
+            _ => Err(Failure::Github(
+                "GitHub のユーザーの情報を読めませんでした".into(),
+            )),
+        }
+    }
+
+    fn signed_in(&self, session: &str) -> io::Result<Response> {
+        let secure = if self.secure() { "; Secure" } else { "" };
+        let mut response = Response::new(Body::empty());
+        super::respond(&mut response, 303, "text/plain; charset=utf-8", b"")?;
+        let headers = response.headers_mut();
+        headers.insert("location", axum::http::HeaderValue::from_static("/"));
+        let max_age = i64::from(SESSION_DAYS) * 86_400;
+        headers.append(
+            "set-cookie",
+            format!("{SESSION_COOKIE}={session}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{secure}")
+                .parse()
+                .map_err(io::Error::other)?,
+        );
+        headers.append(
+            "set-cookie",
+            clear_login_cookie(self.secure())
+                .parse()
+                .map_err(io::Error::other)?,
+        );
+        Ok(response)
+    }
+}
+
+fn clear_login_cookie(secure: bool) -> String {
+    format!(
+        "{LOGIN_COOKIE}=; HttpOnly; SameSite=Lax; Path=/auth/github; Max-Age=0{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
+
+fn github_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(GITHUB_TIMEOUT))
+        .build()
+        .into()
+}
+
+fn read_json(mut response: ureq::http::Response<ureq::Body>) -> Result<Value, Failure> {
+    let status = response.status().as_u16();
+    let text = response
+        .body_mut()
+        .with_config()
+        .limit(GITHUB_MAX_RESPONSE)
+        .read_to_string()
+        .map_err(|_| Failure::Github("GitHub の答えを読めませんでした".into()))?;
+    if status != 200 {
+        return Err(Failure::Github(format!(
+            "GitHub が HTTP {status} を返しました"
+        )));
+    }
+    serde_json::from_str(&text)
+        .map_err(|_| Failure::Github("GitHub の答えが JSON ではありません".into()))
+}
+
+/// 失敗を、利用者が読む短い HTML のページにする（ログイン.md の No.040 の「エラー」）。
+fn failure_page(failure: Failure, secure: bool) -> io::Result<Response> {
+    let (status, message) = match failure {
+        Failure::Again(message) => (400, message),
+        Failure::NotAllowed(name) => (
+            403,
+            format!("GitHub のユーザー {name} は、このサーバーでのログインを許可されていません"),
+        ),
+        Failure::Github(message) => (502, message),
+        Failure::Storage(error) if error.kind() == io::ErrorKind::WouldBlock => (
+            409,
+            "混み合っています。しばらくしてからもう一度ログインしてください".into(),
+        ),
+        Failure::Storage(_) => (500, "ログインの情報を保存できませんでした".into()),
+    };
+    let html = format!(
+        "<!doctype html><html lang=\"ja\"><meta charset=\"utf-8\"><title>ログインできませんでした</title><h1>ログインできませんでした</h1><p>{}</p><p><a href=\"/auth/github\">もう一度ログインする</a></p></html>",
+        escape(&message)
+    );
+    let mut response = Response::new(Body::empty());
+    super::respond(
+        &mut response,
+        status,
+        "text/html; charset=utf-8",
+        html.as_bytes(),
+    )?;
+    // 失敗しても途中の Cookie を消す。同じ Cookie で何度も戻り先を呼ばせない。
+    response.headers_mut().append(
+        "set-cookie",
+        clear_login_cookie(secure)
+            .parse()
+            .map_err(io::Error::other)?,
+    );
+    Ok(response)
+}
+
+/// `Cookie` ヘッダーから名前の値を読む。
+fn cookie(headers: &[&str], name: &str) -> Option<String> {
+    let mut found = headers
+        .iter()
+        .flat_map(|header| header.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .filter(|(key, _)| *key == name)
+        .map(|(_, value)| value.to_owned());
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// `random()` の32バイトを base64url にした値（43文字）の形か。
+fn is_random_value(value: &str) -> bool {
+    value.len() == 43
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// 長さと中身を、途中で止めずに比べる（比べる時間から中身を推測させない）。
+fn same(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
+/// クエリの値のパーセント符号化と `+` を戻す。戻せない値はそのまま返す（後の照合で合わずに止まる）。
+fn decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                match std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                {
+                    Some(byte) => {
+                        out.push(byte);
+                        i += 3;
+                    }
+                    None => {
+                        out.push(b'%');
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| value.to_owned())
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// 32バイトの乱数（操作トークンと同じく `/dev/urandom` から読む）。

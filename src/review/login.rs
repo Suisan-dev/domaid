@@ -377,6 +377,24 @@ impl Login {
     }
 }
 
+impl Login {
+    /// No.041 ログアウトの応答。204 で、セッションの Cookie を作ったときと同じ属性で消す。
+    pub(super) fn logged_out(&self) -> io::Result<Response> {
+        let mut response = Response::new(Body::empty());
+        super::respond(&mut response, 204, "text/plain; charset=utf-8", b"")?;
+        response.headers_mut().append(
+            "set-cookie",
+            format!(
+                "{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{}",
+                if self.secure() { "; Secure" } else { "" }
+            )
+            .parse()
+            .map_err(io::Error::other)?,
+        );
+        Ok(response)
+    }
+}
+
 fn clear_login_cookie(secure: bool) -> String {
     format!(
         "{LOGIN_COOKIE}=; HttpOnly; SameSite=Lax; Path=/auth/github; Max-Age=0{}",

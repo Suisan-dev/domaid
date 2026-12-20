@@ -72,6 +72,18 @@ pub fn session(token_sha: &[u8; 32]) -> io::Result<Option<Session>> {
     }))
 }
 
+/// No.041 ログアウト。Cookie の値の SHA-256 のセッションの行だけを消す（同じ人のほかのセッションは残す）。
+pub fn sign_out(token_sha: &[u8; 32]) -> io::Result<()> {
+    let mut client = connect()?;
+    client
+        .execute(
+            "DELETE FROM domaid.sessions WHERE token_sha = $1",
+            &[&token_sha.as_slice()],
+        )
+        .map_err(pg)?;
+    Ok(())
+}
+
 /// 事例の持ち主（`domaid.cases.owner_id`）。事例が無いか持ち主が空なら `None`。
 pub fn owner(case_id: &str) -> io::Result<Option<i64>> {
     let mut client = connect()?;

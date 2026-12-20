@@ -14,6 +14,7 @@ use std::{
 mod assets;
 mod cases;
 mod jobs;
+pub mod login;
 mod transport;
 use axum::response::Response;
 const MAX_BODY: usize = 1024 * 1024;
@@ -122,7 +123,16 @@ fn script_response(stream: &mut Response, script: &str) -> io::Result<()> {
 /// 任意ファイルへのアクセスや任意コマンド実行は公開しない。変更JSONのimportはCLI専用。
 /// `data` はデータの保存先。事例は `data/cases/{case_id}` に置き、経路の事例IDで選ぶ。
 pub fn handle_connection(stream: TcpStream, data: &Path, token: &str) -> io::Result<()> {
-    transport::connection(stream, data, token, None, None)
+    transport::connection(stream, data, token, None, None, None)
+}
+/// ログインありのサーバーで1つの接続を受ける（試験用。実行の管理と画面版の設定は持たない）。
+pub fn handle_connection_login(
+    stream: TcpStream,
+    data: &Path,
+    token: &str,
+    login: &login::Login,
+) -> io::Result<()> {
+    transport::connection(stream, data, token, None, None, Some(login))
 }
 pub fn handle_connection_with_execution(
     stream: TcpStream,
@@ -130,7 +140,7 @@ pub fn handle_connection_with_execution(
     token: &str,
     controller: &Controller,
 ) -> io::Result<()> {
-    transport::connection(stream, data, token, Some(controller), None)
+    transport::connection(stream, data, token, Some(controller), None, None)
 }
 pub fn handle_connection_app(
     stream: TcpStream,
@@ -139,7 +149,7 @@ pub fn handle_connection_app(
     controller: &Controller,
     app: &App,
 ) -> io::Result<()> {
-    transport::connection(stream, data, token, Some(controller), Some(app))
+    transport::connection(stream, data, token, Some(controller), Some(app), None)
 }
 
 /// 事例に属する API の経路か（`/api/v1/` の後ろ）。これらは `/api/v1/cases/{case_id}/` の下でだけ受け付ける。
@@ -685,11 +695,22 @@ fn result_response<T: serde::Serialize>(
     }
 }
 /// 理解と試験の画面を起動する。データの保存先に、事例（`cases/`）・読取記録・取得したリポジトリ・試行を置く。
+///
+/// `login` があればログインありで起動する（docs/詳細設計/API設計/ログイン.md）。
 pub fn serve_app(
     data: PathBuf,
     port: u16,
     mode: crate::execution::ExecutionMode,
+    login: Option<login::Login>,
 ) -> io::Result<()> {
+    if login.is_some() {
+        // ログインの戻り先（No.040）と利用者ごとの分離を入れるまでは、ログインありで起動すると
+        // ログインしていない人も全部の事例を操作できてしまうので、何も作らずに止める
+        // （ログイン.md の「移す順番」の【設計判断】）。
+        return Err(crate::error::invalid(
+            "ログインありの起動は作業中です（ログインの戻り先と利用者ごとの分離を入れた後に使えます）",
+        ));
+    }
     std::fs::create_dir_all(&data)?;
     if let Some(id) = workspace::move_single_case(&data)? {
         println!(
@@ -697,7 +718,8 @@ pub fn serve_app(
             workspace::cases_root(&data).join(id).display()
         );
     }
-    if workspace::case_ids(&data)?.is_empty() {
+    // ログインありでは事例を利用者ごとに作るので、起動のときに空の事例を作らない。
+    if login.is_none() && workspace::case_ids(&data)?.is_empty() {
         workspace::create_case(
             &data,
             workspace::empty_workspace("app".into(), "期待する動作と試験の記録".into()),
@@ -724,7 +746,7 @@ pub fn serve_app(
             .as_str()
             .unwrap_or_default()
     );
-    serve_mode(data, port, Some(controller), None, Some(app))
+    serve_mode(data, port, Some(controller), None, Some(app), login)
 }
 
 /// API だけを起動する。`data` はデータの保存先で、事例は `data/cases/{case_id}` に置く。
@@ -747,7 +769,7 @@ pub fn serve_api(
     let controller = execution
         .map(|(root, mode)| Controller::new(root, mode))
         .transpose()?;
-    serve_mode(data, port, controller, Some(token_file), None)
+    serve_mode(data, port, controller, Some(token_file), None, None)
 }
 
 fn serve_mode(
@@ -756,6 +778,7 @@ fn serve_mode(
     controller: Option<Controller>,
     token_file: Option<PathBuf>,
     app: Option<App>,
+    login: Option<login::Login>,
 ) -> io::Result<()> {
     let mut bytes = [0; 24];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
@@ -780,5 +803,5 @@ fn serve_mode(
     } else {
         println!("API: http://{}\n終了: Ctrl+C。", listener.local_addr()?);
     }
-    transport::serve(listener, data, token, controller, app)
+    transport::serve(listener, data, token, controller, app, login)
 }

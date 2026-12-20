@@ -21,8 +21,13 @@ struct Server {
     login: Option<Arc<super::login::Login>>,
     store: crate::understanding::Store,
     slow: Arc<tokio::sync::Semaphore>,
+    /// ログインの戻り先で GitHub を同時に呼ぶ数の枠（ログイン.md の No.040 の【設計判断】）。
+    logins: Arc<tokio::sync::Semaphore>,
     jobs: super::jobs::Queue,
 }
+/// ログインの戻り先で GitHub を同時に呼ぶ上限。1回の呼び出しは最大10秒で、ログインは人の操作なので、
+/// 数人が同時にログインする程度を超えたら 503 にして、GitHub への呼び出しを積み上げない。
+const LOGINS_AT_ONCE: usize = 4;
 pub(super) fn failure(status: u16, message: &str) -> Response {
     let mut response = Response::new(Body::empty());
     let _ = json(&mut response, status, &serde_json::json!({"error":message}));
@@ -213,7 +218,14 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
             .iter()
             .filter_map(|v| v.to_str().ok().map(str::to_owned))
             .collect();
+        let Ok(permit) = server.logins.clone().try_acquire_owned() else {
+            return failure(
+                503,
+                "ログインが混み合っています。しばらくしてからもう一度ログインしてください",
+            );
+        };
         return match tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             let cookies: Vec<&str> = cookies.iter().map(String::as_str).collect();
             login.callback(query.as_deref(), &cookies)
         })
@@ -342,6 +354,7 @@ fn state(
         store,
         jobs: super::jobs::Queue::new(slow.clone()),
         slow,
+        logins: Arc::new(tokio::sync::Semaphore::new(LOGINS_AT_ONCE)),
     })
 }
 pub(super) fn serve(
@@ -390,6 +403,7 @@ pub(super) fn connection(
         store,
         jobs: super::jobs::Queue::new(slow.clone()),
         slow,
+        logins: Arc::new(tokio::sync::Semaphore::new(LOGINS_AT_ONCE)),
     };
     stream.set_nonblocking(true)?;
     let runtime = tokio::runtime::Builder::new_current_thread()

@@ -5,7 +5,7 @@ use std::io;
 
 /// ログインの照合を通った利用者を保存し、新しいセッションを作る。
 ///
-/// 1つのトランザクションで、期限切れのセッションを消し、利用者を番号で入れるか名前と最後のログインの
+/// 期限切れのセッションを消した後、1つのトランザクションで、利用者を番号で入れるか名前と最後のログインの
 /// 時刻を更新し、セッションを足す。`token_sha` はブラウザに渡す値の SHA-256。期限は今から `days` 日。
 pub fn sign_in(
     github_id: i64,
@@ -15,10 +15,15 @@ pub fn sign_in(
     days: i32,
 ) -> io::Result<()> {
     let mut client = connect()?;
+    // 期限切れのセッションの片付けは、ログインとは別の文にし、ほかの人の片付けが取った行は飛ばす。
+    // 同時のログインが互いの片付けを待って失敗しないように、失敗しても無視する（次のログインで消える）。
+    let _ = client.execute(
+        "DELETE FROM domaid.sessions WHERE token_sha IN (
+             SELECT token_sha FROM domaid.sessions WHERE expires_at <= now()
+             FOR UPDATE SKIP LOCKED)",
+        &[],
+    );
     let mut transaction = client.transaction().map_err(pg)?;
-    transaction
-        .execute("DELETE FROM domaid.sessions WHERE expires_at <= now()", &[])
-        .map_err(pg)?;
     transaction
         .execute(
             "INSERT INTO domaid.users (github_id, github_login) VALUES ($1, $2)

@@ -217,7 +217,7 @@ impl Login {
     pub(super) fn callback(&self, query: Option<&str>, cookies: &[&str]) -> io::Result<Response> {
         match self.sign_in(query.unwrap_or(""), cookies) {
             Ok(session) => self.signed_in(&session),
-            Err(failure) => failure_page(failure),
+            Err(failure) => failure_page(failure, self.secure()),
         }
     }
 
@@ -240,8 +240,11 @@ impl Login {
             }
         }
         // 1. state を Cookie と比べる。ここまでで止まるものは GitHub に送らない。
+        // 同じ名前の Cookie が2つ届いたら止める（別のサブドメインから差し込まれた値を選ばないため）。
+        // 値は No.039 が作った形（43文字の base64url を `.` でつないだもの）だけを受け付ける。
         let (expected, verifier) = cookie(cookies, LOGIN_COOKIE)
             .and_then(|value| value.split_once('.').map(|(s, v)| (s.to_owned(), v.to_owned())))
+            .filter(|(state, verifier)| is_random_value(state) && is_random_value(verifier))
             .ok_or_else(|| Failure::Again("ログインの途中の情報がありません（10分を過ぎたか、別のブラウザで開いた可能性があります）".into()))?;
         let state = state
             .ok_or_else(|| Failure::Again("GitHub から戻った情報に state がありません".into()))?;
@@ -299,7 +302,14 @@ impl Login {
             .map_err(|_| Failure::Github("GitHub に接続できませんでした".into()))?;
         let answer = read_json(response)?;
         if let Some(error) = answer["error"].as_str() {
-            // コードの期限切れや使い済み。もう一度ログインすれば直る。
+            // コードの期限切れや使い済み（bad_verification_code）だけは、もう一度ログインすれば直る。
+            // App の ID・秘密の値・戻り先の誤り（incorrect_client_credentials、redirect_uri_mismatch など）は
+            // サーバーの設定の誤りで、繰り返しても直らない。502 にして運用する人が気づけるようにする。
+            if error != "bad_verification_code" {
+                return Err(Failure::Github(format!(
+                    "GitHub がこのサーバーの設定を受け付けませんでした（{error}）。運用する人に連絡してください"
+                )));
+            }
             return Err(Failure::Again(format!(
                 "GitHub がログインのコードを受け付けませんでした（{error}）"
             )));
@@ -343,14 +353,19 @@ impl Login {
         );
         headers.append(
             "set-cookie",
-            format!(
-                "{LOGIN_COOKIE}=; HttpOnly; SameSite=Lax; Path=/auth/github; Max-Age=0{secure}"
-            )
-            .parse()
-            .map_err(io::Error::other)?,
+            clear_login_cookie(self.secure())
+                .parse()
+                .map_err(io::Error::other)?,
         );
         Ok(response)
     }
+}
+
+fn clear_login_cookie(secure: bool) -> String {
+    format!(
+        "{LOGIN_COOKIE}=; HttpOnly; SameSite=Lax; Path=/auth/github; Max-Age=0{}",
+        if secure { "; Secure" } else { "" }
+    )
 }
 
 fn github_agent() -> ureq::Agent {
@@ -385,7 +400,7 @@ fn read_json(mut response: ureq::http::Response<ureq::Body>) -> Result<Value, Fa
 }
 
 /// 失敗を、利用者が読む短い HTML のページにする（ログイン.md の No.040 の「エラー」）。
-fn failure_page(failure: Failure) -> io::Result<Response> {
+fn failure_page(failure: Failure, secure: bool) -> io::Result<Response> {
     let (status, message) = match failure {
         Failure::Again(message) => (400, message),
         Failure::NotAllowed(name) => (
@@ -410,17 +425,34 @@ fn failure_page(failure: Failure) -> io::Result<Response> {
         "text/html; charset=utf-8",
         html.as_bytes(),
     )?;
+    // 失敗しても途中の Cookie を消す。同じ Cookie で何度も戻り先を呼ばせない。
+    response.headers_mut().append(
+        "set-cookie",
+        clear_login_cookie(secure)
+            .parse()
+            .map_err(io::Error::other)?,
+    );
     Ok(response)
 }
 
 /// `Cookie` ヘッダーから名前の値を読む。
 fn cookie(headers: &[&str], name: &str) -> Option<String> {
-    headers
+    let mut found = headers
         .iter()
         .flat_map(|header| header.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(key, _)| *key == name)
-        .map(|(_, value)| value.to_owned())
+        .filter(|(key, _)| *key == name)
+        .map(|(_, value)| value.to_owned());
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// `random()` の32バイトを base64url にした値（43文字）の形か。
+fn is_random_value(value: &str) -> bool {
+    value.len() == 43
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// 長さと中身を、途中で止めずに比べる（比べる時間から中身を推測させない）。

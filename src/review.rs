@@ -259,6 +259,7 @@ fn handle_request(
             "understand",
             "observation-kinds",
             "link-changes",
+            "me",
         ];
         if app.is_some() {
             routes.extend([
@@ -289,6 +290,17 @@ fn handle_request(
                 "understanding": "作者の説明と静的解析。実行経路・業務上の意味は未確認",
             }),
         );
+    }
+    if request.method == "GET" && request.path.split('?').next() == Some("/api/v1/me") {
+        // No.042 自分の情報（ログインなし）。ログインありでは共通の検査の後で transport が返す。
+        if request.path.contains('?') {
+            return json(
+                stream,
+                400,
+                &serde_json::json!({"error": "自分の情報にクエリは指定できません"}),
+            );
+        }
+        return json(stream, 200, &serde_json::json!({"login": false}));
     }
     if let Some(app) = app {
         match (request.method.as_str(), request.path.as_str()) {

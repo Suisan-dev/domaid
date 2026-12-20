@@ -72,8 +72,19 @@ impl Raw {
     }
 }
 
-/// ログインあり（`login` が Some）かなしで、要求を1回送る。
+/// ログインあり（`login` が Some）かなしで、要求を1回送る。GET には本文を付けない。
 fn send(data: &Path, login: Option<login::Login>, method: &str, path: &str) -> Raw {
+    let body = if method == "GET" { "" } else { "{}" };
+    send_body(data, login, method, path, body)
+}
+
+fn send_body(
+    data: &Path,
+    login: Option<login::Login>,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Raw {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let data = data.to_owned();
@@ -85,8 +96,6 @@ fn send(data: &Path, login: Option<login::Login>, method: &str, path: &str) -> R
         }
         .unwrap();
     });
-    // GET には本文を付けない（付けると共通の検査で 400 になる）。
-    let body = if method == "GET" { "" } else { "{}" };
     let mut stream = TcpStream::connect(address).unwrap();
     write!(
         stream,
@@ -144,6 +153,24 @@ fn query(url: &str) -> HashMap<String, String> {
         .collect()
 }
 
+/// ディレクトリの下のすべてのパスと大きさ（名前の順）。
+fn tree(root: &Path) -> Vec<(PathBuf, u64)> {
+    let mut found = vec![];
+    let mut stack = vec![root.to_owned()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            if meta.is_dir() {
+                stack.push(entry.path());
+            }
+            found.push((entry.path(), meta.len()));
+        }
+    }
+    found.sort();
+    found
+}
+
 fn base64url(bytes: &[u8]) -> String {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
@@ -181,6 +208,13 @@ fn login_cookie(reply: &Raw) -> (String, String, Vec<String>) {
 // spec: 039-N01
 #[test]
 fn login_redirects_to_github_with_state_and_pkce() {
+    // 照合に使う base64url を、RFC 7636 の Appendix B の値で先に確かめる。
+    assert_eq!(
+        base64url(&Sha256::digest(
+            b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        )),
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    );
     let data = Data::new();
     let reply = send(
         &data.0,
@@ -278,10 +312,20 @@ fn public_urls_with_only_a_scheme_and_host_are_accepted() {
         "https://domaid.example.com",
         "https://domaid.example.com:8443",
         "https://domaid.example.com/",
+        "https://Domaid.Example.com",
         "http://127.0.0.1:8765",
         "http://localhost:8765",
     ] {
         assert!(configure(Some(url), Some("octocat")).is_ok(), "{url}");
+    }
+    let data = Data::new();
+    for url in ["https://domaid.example.com/", "https://Domaid.Example.com"] {
+        let reply = send(&data.0, Some(enabled(url)), "GET", "/auth/github");
+        let q = query(reply.header("location").unwrap());
+        assert_eq!(
+            q["redirect_uri"], "https://domaid.example.com/auth/github/callback",
+            "{url}"
+        );
     }
 }
 
@@ -297,6 +341,12 @@ fn other_public_urls_are_rejected() {
         "https://domaid.example.com?x=1",
         "https://user@domaid.example.com",
         "https://",
+        "https://-",
+        "https://a..b",
+        "https://a-.example.com",
+        "https://domaid.example.com:0",
+        "https://domaid.example.com:65536",
+        "https://[::1]",
     ] {
         assert!(configure(Some(url), Some("octocat")).is_err(), "{url}");
     }
@@ -313,6 +363,13 @@ fn github_user_names_are_accepted() {
         .unwrap()
         .is_some()
     );
+}
+
+// spec: 039-V04
+#[test]
+fn a_github_user_name_of_39_characters_is_accepted() {
+    let longest = "a".repeat(39);
+    assert!(configure(Some("https://domaid.example.com"), Some(&longest)).is_ok());
 }
 
 // spec: 039-V05
@@ -364,6 +421,48 @@ fn login_needs_the_github_app_id_and_secret() {
     }
 }
 
+// spec: 039-V08
+#[test]
+fn the_github_url_must_be_https_or_local() {
+    let with = |url: &str| {
+        login::configure(
+            Some("https://domaid.example.com"),
+            Some("octocat"),
+            &env(&[
+                ("DOMAID_GITHUB_CLIENT_ID", "client-1"),
+                ("DOMAID_GITHUB_CLIENT_SECRET", "secret-xyz"),
+                ("DOMAID_GITHUB_URL", url),
+            ]),
+        )
+    };
+    for url in [
+        "http://github.example.com",
+        "https://github.example.com/path",
+        "github.example.com",
+    ] {
+        assert!(with(url).is_err(), "{url}");
+    }
+    for url in ["http://127.0.0.1:9", "https://github.example.com/"] {
+        assert!(with(url).is_ok(), "{url}");
+    }
+}
+
+// spec: 039-V09
+#[test]
+fn an_app_with_login_does_not_start_yet() {
+    let data = std::env::temp_dir().join("domaid-login-not-started");
+    let _ = fs::remove_dir_all(&data);
+    let error = review::serve_app(
+        data.clone(),
+        0,
+        domaid::execution::ExecutionMode::Local,
+        Some(enabled("https://domaid.example.com")),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("作業中"), "{error}");
+    assert!(!data.exists());
+}
+
 // spec: 039-B01
 #[test]
 fn without_login_the_route_does_not_exist() {
@@ -382,6 +481,21 @@ fn only_get_starts_a_login() {
         "/auth/github",
     );
     assert_eq!(reply.status, 404);
+}
+
+// spec: 039-B03
+#[test]
+fn a_get_with_a_body_is_rejected() {
+    let data = Data::new();
+    let reply = send_body(
+        &data.0,
+        Some(enabled("https://domaid.example.com")),
+        "GET",
+        "/auth/github",
+        "{}",
+    );
+    assert_eq!(reply.status, 400);
+    assert!(reply.header("set-cookie").is_none());
 }
 
 // spec: 039-S01
@@ -406,10 +520,7 @@ fn starting_a_login_stores_nothing() {
     let data = Data::new();
     // サーバーが起動のときに作るもの（読取記録の置き場所など）は、ログインの開始と関係ないので先に作らせる。
     send(&data.0, None, "GET", "/nothing");
-    let before: Vec<_> = fs::read_dir(&data.0)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
+    let before = tree(&data.0);
     let reply = send(
         &data.0,
         Some(enabled("https://domaid.example.com")),
@@ -417,9 +528,6 @@ fn starting_a_login_stores_nothing() {
         "/auth/github",
     );
     assert_eq!(reply.status, 303);
-    let after: Vec<_> = fs::read_dir(&data.0)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
+    let after = tree(&data.0);
     assert_eq!(before, after);
 }

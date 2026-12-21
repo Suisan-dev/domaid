@@ -1,12 +1,12 @@
 //! 要求の地図（No.043、docs/詳細設計/API設計/要求の地図.md）を HTTP で確かめる。
 //!
-//! 試験のサーバーは AIエージェントを設定しないので、ここで確かめるのは、AIエージェントへ送る前に決まる応答だけ。
+//! 試験のサーバーは画面版（`call_app`）で、AIエージェントを設定しないので、ここで確かめるのは、AIエージェントへ送る前に決まる応答だけ。
 //! AIエージェントを使う場合は `src/requirement_map.rs` の単体の試験で、偽のAIエージェントを立てて確かめる。
 //! 事例を作る試験は、本物の PostgreSQL（`DOMAID_DATABASE_URL`）を使う。テストの ID は docs/テスト設計/要求の地図/ のもの。
 mod support;
 use serde_json::json;
 use std::{fs, path::PathBuf};
-use support::http::call;
+use support::http::{call, call_app};
 
 struct Data(PathBuf);
 impl Data {
@@ -52,7 +52,7 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
 #[test]
 fn the_document_id_is_required() {
     let data = Data::new();
-    let reply = call(&data.0, "GET", "/api/v1/requirement-map", None);
+    let reply = call_app(&data.0, "GET", "/api/v1/requirement-map", None);
     assert_eq!(reply.status, 400, "{}", reply.body);
 }
 
@@ -64,7 +64,7 @@ fn unknown_and_repeated_query_items_are_refused() {
         "/api/v1/requirement-map?document_id=abc&x=1",
         "/api/v1/requirement-map?document_id=abc&document_id=def",
     ] {
-        let reply = call(&data.0, "GET", path, None);
+        let reply = call_app(&data.0, "GET", path, None);
         assert_eq!(reply.status, 400, "{path}: {}", reply.body);
     }
 }
@@ -73,7 +73,7 @@ fn unknown_and_repeated_query_items_are_refused() {
 #[test]
 fn without_an_agent_the_map_is_refused() {
     let data = Data::new();
-    let reply = call(
+    let reply = call_app(
         &data.0,
         "GET",
         "/api/v1/requirement-map?document_id=ipa-websecurity-7",
@@ -103,12 +103,13 @@ fn reading_the_map_changes_nothing() {
     assert_eq!(created.status, 201, "{}", created.body);
     let id = created.body["case_id"].as_str().unwrap().to_owned();
     let before = data.files();
-    call(
+    let reply = call_app(
         &data.0,
         "GET",
         "/api/v1/requirement-map?document_id=ipa-websecurity-7",
         None,
     );
+    assert_eq!(reply.status, 400, "{}", reply.body);
     assert_eq!(data.files(), before);
     let read = call(&data.0, "GET", &format!("/api/v1/cases/{id}/case"), None);
     assert_eq!(read.body["workspace"]["revision"], 1);

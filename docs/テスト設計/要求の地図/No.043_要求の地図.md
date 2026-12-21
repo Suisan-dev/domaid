@@ -1,7 +1,7 @@
 # No.043 要求の地図
 
 - 詳細設計：`docs/詳細設計/API設計/要求の地図.md` の [No.043](../../詳細設計/API設計/要求の地図.md#no043-要求の地図)、方針は [要求の地図（設計の方針）](../../詳細設計/要求の地図.md)
-- テストコード（書く場所）：単体 `src/requirement_map.rs` の `#[cfg(test)]`（区分の決め方と、偽のAIエージェントを立てた読み出し）、結合 `tests/requirement_map.rs`（AIエージェントを設定しないサーバーを HTTP で呼ぶ）
+- テストコード（書く場所）：単体 `src/requirement_map.rs` の `#[cfg(test)]`（区分の決め方と、偽のAIエージェントを立てた読み出し）、結合 `tests/requirement_map.rs`（AIエージェントを設定しない画面版のサーバーを、`tests/support/http.rs` の `call_app` で HTTP で呼ぶ）
 
 ## 更新履歴
 

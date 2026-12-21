@@ -1,10 +1,15 @@
 //! 要求の地図（No.043）。AIエージェントが持つ文書の要求の一覧を読み、要求ごとの確かめ方の区分を、
 //! domaid の観測の種類と故障の一覧から決める。区分は AI の値ではなく、ここで決める。
 //! 設計：docs/詳細設計/API設計/要求の地図.md、方針は docs/詳細設計/要求の地図.md。
-use crate::{agent, error::invalid};
+use crate::{
+    agent,
+    coverage::{ObservationKind, Support},
+    error::invalid,
+    trial::TrialFault,
+};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::io;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, io};
 
 /// 確かめ方の区分（D-007）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -38,25 +43,234 @@ pub struct Classified {
     pub reason: Option<String>,
 }
 
-/// 区分を決める（要求の地図.md#区分の決め方）。
+/// 区分を決める（要求の地図.md#区分の決め方）。上から当てはまったものにする。
 pub fn classify(
-    _observation: Option<&str>,
-    _needed_fault: Option<&str>,
-    _confirm_by: Option<ConfirmBy>,
+    observation: Option<&str>,
+    needed_fault: Option<&str>,
+    confirm_by: Option<ConfirmBy>,
 ) -> Classified {
-    unimplemented!()
+    let outcome = |category, missing_observation: Option<&str>, missing_fault: Option<&str>| {
+        let mut reasons = vec![];
+        if let Some(kind) = missing_observation {
+            reasons.push(format!("domaid が判定に使えない観測の種類: {kind}"));
+        }
+        if let Some(fault) = missing_fault {
+            reasons.push(format!("domaid が起こせない故障: {fault}"));
+        }
+        Classified {
+            category,
+            missing_observation: missing_observation.map(str::to_owned),
+            missing_fault: missing_fault.map(str::to_owned),
+            reason: (!reasons.is_empty()).then(|| reasons.join("。")),
+        }
+    };
+    let Some(observation) = observation else {
+        return match confirm_by {
+            Some(ConfirmBy::Interview) => outcome(Category::Interview, None, None),
+            Some(ConfirmBy::Declaration) => Classified {
+                // D-010：#261 ができるまで、宣言との突き合わせは判定しない。
+                reason: Some("宣言との突き合わせは、#261 ができるまで domaid は判定しない".into()),
+                ..outcome(Category::Examine, None, None)
+            },
+            Some(ConfirmBy::Code) | None => outcome(Category::Examine, None, None),
+        };
+    };
+    let fault_missing = needed_fault.filter(|f| !injectable(f));
+    match kind_of(observation).map(ObservationKind::support) {
+        Some(Support::Judged) => match fault_missing {
+            None => outcome(Category::Test, None, None),
+            Some(fault) => outcome(Category::Outside, None, Some(fault)),
+        },
+        Some(Support::Inference) => outcome(Category::Examine, None, None),
+        // 記録だけ（RecordedOnly）・観測できない・知らない種類は基盤の外（【設計判断】要求の地図.md#区分の決め方）。
+        _ => outcome(Category::Outside, Some(observation), fault_missing),
+    }
 }
 
-/// クエリから `document_id` を読み、AIエージェントから要求の一覧を読んで地図を返す。
-pub fn read(_config: Option<&agent::Config>, _query: &str) -> io::Result<Value> {
-    Err(io::Error::other("未実装"))
+fn kind_of(name: &str) -> Option<ObservationKind> {
+    serde_json::from_value(Value::String(name.to_owned())).ok()
+}
+
+/// domaid が対象に起こせる故障。故障なし（`normal`）と、基盤の側の観測を止める `skip_state_read` は入れない。
+fn injectable_faults() -> Vec<TrialFault> {
+    TrialFault::ALL
+        .into_iter()
+        .filter(|f| !matches!(f, TrialFault::Normal | TrialFault::SkipStateRead))
+        .collect()
+}
+
+fn fault_name(fault: TrialFault) -> String {
+    serde_json::to_value(fault)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn injectable(name: &str) -> bool {
+    injectable_faults()
+        .into_iter()
+        .any(|f| fault_name(f) == name)
+}
+
+/// AIエージェントが返す、文書の要求の一覧（Suisan-dev/domaid-ai の `GET /v1/requirements/{document_id}`）。
+#[derive(Deserialize)]
+struct AgentList {
+    document_id: String,
+    source_id: String,
+    document: String,
+    sha256: String,
+    stale: bool,
+    requirements: Vec<AgentRequirement>,
+}
+
+#[derive(Deserialize)]
+struct AgentRequirement {
+    id: String,
+    text: String,
+    citation: Value,
+    observation: Option<String>,
+    needed_fault: Option<String>,
+    confirm_by: Option<ConfirmBy>,
+    reviewed: bool,
+}
+
+fn malformed() -> io::Error {
+    io::Error::other("AIエージェントの応答の形が不正です")
+}
+
+/// 文書の ID の形（AIエージェントと同じ。【設計判断】要求の地図.md#no043-要求の地図 の「リクエスト」）。
+fn valid_document_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+/// クエリ `document_id` を読む。知らない項目、同じ項目の繰り返し、形の不正は拒む。
+fn parse_query(query: &str) -> io::Result<String> {
+    let mut document_id = None;
+    for item in query.split('&').filter(|item| !item.is_empty()) {
+        let (key, value) = item.split_once('=').unwrap_or((item, ""));
+        if key != "document_id" {
+            return Err(invalid(format!("知らないクエリの項目です: {key}")));
+        }
+        if document_id.replace(value).is_some() {
+            return Err(invalid("クエリの項目が重なっています: document_id"));
+        }
+    }
+    let id = document_id.ok_or_else(|| invalid("document_id を指定してください"))?;
+    if !valid_document_id(id) {
+        return Err(invalid(
+            "document_id は英小文字・数字・ハイフンで、英小文字か数字で始まる64文字までにしてください",
+        ));
+    }
+    Ok(id.to_owned())
+}
+
+#[derive(Default)]
+struct Share {
+    test: usize,
+    denominator: usize,
+}
+impl Share {
+    fn add(&mut self, category: Category) {
+        match category {
+            Category::Test => {
+                self.test += 1;
+                self.denominator += 1;
+            }
+            Category::Outside => self.denominator += 1,
+            Category::Examine | Category::Interview => {}
+        }
+    }
+    fn to_json(&self) -> Value {
+        let ratio = (self.denominator > 0).then(|| self.test as f64 / self.denominator as f64);
+        json!({"test": self.test, "denominator": self.denominator, "ratio": ratio})
+    }
+}
+
+/// クエリから `document_id` を読み、AIエージェントから要求の一覧を読んで地図を返す。保存はしない。
+/// エラーの判定順は 要求の地図.md#no043-要求の地図 の「エラー」の【設計判断】。
+pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
+    let document_id = parse_query(query)?;
+    let config = config.ok_or_else(|| invalid("AIエージェントは設定されていません"))?;
+    let answer = config.get_or_not_found(&format!("/v1/requirements/{document_id}"))?;
+    let list: AgentList = serde_json::from_value(answer).map_err(|_| malformed())?;
+    let mut totals: BTreeMap<&str, usize> =
+        ["test", "examine", "interview", "outside", "unreviewed"]
+            .into_iter()
+            .map(|k| (k, 0))
+            .collect();
+    let mut all = Share::default();
+    let mut reviewed = Share::default();
+    let mut missing_observations: BTreeMap<String, usize> = BTreeMap::new();
+    let mut missing_faults: BTreeMap<String, usize> = BTreeMap::new();
+    let mut requirements = vec![];
+    for r in &list.requirements {
+        // AIエージェントの側でも確かめている組み合わせを、区分を決める前にもう一度確かめる（地図を一部だけ返さない）。
+        if r.observation.is_some() == r.confirm_by.is_some()
+            || (r.observation.is_none() && r.needed_fault.is_some())
+        {
+            return Err(malformed());
+        }
+        let c = classify(
+            r.observation.as_deref(),
+            r.needed_fault.as_deref(),
+            r.confirm_by,
+        );
+        let key = match c.category {
+            Category::Test => "test",
+            Category::Examine => "examine",
+            Category::Interview => "interview",
+            Category::Outside => "outside",
+        };
+        *totals.entry(key).or_default() += 1;
+        if !r.reviewed {
+            *totals.entry("unreviewed").or_default() += 1;
+        }
+        all.add(c.category);
+        if r.reviewed {
+            reviewed.add(c.category);
+        }
+        if let Some(kind) = &c.missing_observation {
+            *missing_observations.entry(kind.clone()).or_default() += 1;
+        }
+        if let Some(fault) = &c.missing_fault {
+            *missing_faults.entry(fault.clone()).or_default() += 1;
+        }
+        requirements.push(json!({
+            "id": r.id,
+            "text": r.text,
+            "citation": r.citation,
+            "observation": r.observation,
+            "needed_fault": r.needed_fault,
+            "confirm_by": r.confirm_by,
+            "category": c.category,
+            "reason": c.reason,
+            "reviewed": r.reviewed,
+        }));
+    }
+    Ok(json!({
+        "document_id": list.document_id,
+        "source_id": list.source_id,
+        "document": list.document,
+        "sha256": list.sha256,
+        "stale": list.stale,
+        "domaid_version": env!("CARGO_PKG_VERSION"),
+        "faults": injectable_faults().into_iter().map(fault_name).collect::<Vec<_>>(),
+        "totals": totals,
+        "share": {"all": all.to_json(), "reviewed": reviewed.to_json()},
+        "outside_reasons": {"observations": missing_observations, "faults": missing_faults},
+        "requirements": requirements,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trial::TrialFault;
-    use serde_json::json;
     use std::io::{Read, Write};
 
     const TOKEN: &str = "synthetic-agent-token-0123";

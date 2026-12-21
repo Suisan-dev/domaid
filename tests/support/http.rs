@@ -25,12 +25,34 @@ impl Reply {
 
 /// `data` をデータの保存先とする API サーバーに、要求を1回だけ送る。
 pub fn call(data: &Path, method: &str, path: &str, body: Option<&Value>) -> Reply {
+    send(data, method, path, body, review::handle_connection)
+}
+
+/// 画面版（AIエージェントは未設定）のサーバーに、要求を1回だけ送る。画面版にしかない経路の試験に使う。
+#[allow(dead_code)]
+pub fn call_app(data: &Path, method: &str, path: &str, body: Option<&Value>) -> Reply {
+    send(
+        data,
+        method,
+        path,
+        body,
+        review::handle_connection_plain_app,
+    )
+}
+
+fn send(
+    data: &Path,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    handle: fn(TcpStream, &Path, &str) -> std::io::Result<()>,
+) -> Reply {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let data = data.to_owned();
     let server = thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        review::handle_connection(stream, &data, "test-token").unwrap();
+        handle(stream, &data, "test-token").unwrap();
     });
     let body = body.map(Value::to_string).unwrap_or_default();
     let mut stream = TcpStream::connect(address).unwrap();

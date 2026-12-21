@@ -96,13 +96,21 @@ impl Config {
     }
     /// 送る前の確認で使う短い問い合わせ。応答が遅くても画面を長く止めない。
     fn get(&self, path: &str) -> io::Result<Value> {
+        self.get_with(path, false)
+    }
+    /// 短い問い合わせで、AIエージェントの 404 を「見つからない」（`io::ErrorKind::NotFound`）として返す。
+    /// 要求の地図（No.043）が、一覧の無い文書を 404 にするために使う（要求の地図.md#no043-要求の地図 の「エラー」）。
+    pub(crate) fn get_or_not_found(&self, path: &str) -> io::Result<Value> {
+        self.get_with(path, true)
+    }
+    fn get_with(&self, path: &str, not_found: bool) -> io::Result<Value> {
         let token = self.token()?;
         let response = http_agent(Duration::from_secs(5))
             .get(format!("{}{path}", self.base_url))
             .header(TOKEN_HEADER, &token)
             .call()
             .map_err(|e| io::Error::other(format!("AIエージェントに接続できません: {e}")))?;
-        read_answer(response, &token)
+        read_answer_with(response, &token, not_found)
     }
 }
 
@@ -120,7 +128,15 @@ fn http_agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
-fn read_answer(mut response: ureq::http::Response<ureq::Body>, token: &str) -> io::Result<Value> {
+fn read_answer(response: ureq::http::Response<ureq::Body>, token: &str) -> io::Result<Value> {
+    read_answer_with(response, token, false)
+}
+
+fn read_answer_with(
+    mut response: ureq::http::Response<ureq::Body>,
+    token: &str,
+    not_found: bool,
+) -> io::Result<Value> {
     let status = response.status().as_u16();
     let text = response
         .body_mut()
@@ -137,9 +153,12 @@ fn read_answer(mut response: ureq::http::Response<ureq::Body>, token: &str) -> i
             .chars()
             .take(500)
             .collect();
-        return Err(io::Error::other(format!(
-            "AIエージェントが処理できませんでした（HTTP {status}）{detail}"
-        )));
+        let message = format!("AIエージェントが処理できませんでした（HTTP {status}）{detail}");
+        return Err(if not_found && status == 404 {
+            io::Error::new(io::ErrorKind::NotFound, message)
+        } else {
+            io::Error::other(message)
+        });
     }
     serde_json::from_str(&text)
         .map_err(|_| io::Error::other("AIエージェントの応答がJSONではありません"))

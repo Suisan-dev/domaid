@@ -26,6 +26,7 @@ pub mod reader;
 pub mod recording;
 pub mod relay;
 pub mod reported;
+pub mod requirement_map;
 pub mod review;
 pub mod review_execution;
 pub mod review_report;

@@ -151,6 +151,19 @@ pub fn handle_connection_login_app(
     };
     transport::connection(stream, data, token, None, Some(&app), Some(login))
 }
+/// ログインなしの画面版のサーバーで1つの接続を受ける（試験用。実行の管理と AI の接続先は持たない）。
+/// 画面版にしかない経路（要求の地図 No.043 など）を、結合の試験で呼ぶために使う。
+pub fn handle_connection_plain_app(stream: TcpStream, data: &Path, token: &str) -> io::Result<()> {
+    let app = App {
+        store: crate::understanding::Store::new(data.join("snapshots"))?,
+        ai: None,
+        agent: None,
+        dify: None,
+        checkouts: data.join("checkouts"),
+        repositories: data.join("repositories"),
+    };
+    transport::connection(stream, data, token, None, Some(&app), None)
+}
 pub fn handle_connection_with_execution(
     stream: TcpStream,
     data: &Path,
@@ -347,6 +360,17 @@ fn handle_request(
             }
             ("GET", "/api/v1/ai") => {
                 return result_response(stream, Ok(crate::ai::status(app.ai.as_ref())));
+            }
+            ("GET", path)
+                if path == "/api/v1/requirement-map"
+                    || path.starts_with("/api/v1/requirement-map?") =>
+            {
+                // No.043 要求の地図。事例に属さず、事例の記録を読まず、何も保存しない。
+                let query = path.split_once('?').map_or("", |(_, query)| query);
+                return result_response(
+                    stream,
+                    crate::requirement_map::read(app.agent.as_ref(), query),
+                );
             }
             ("GET", "/api/v1/agent") => {
                 return result_response(stream, Ok(crate::agent::status(app.agent.as_ref())));

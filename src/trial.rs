@@ -35,6 +35,22 @@ pub enum TrialFault {
     RelayCut,
 }
 impl TrialFault {
+    /// すべての故障。要求の地図（`src/requirement_map.rs`）が、起こせる故障の一覧に使う。
+    /// 種類を足したら、`label` の `match` と同じくここにも足す（`all_faults_are_listed` の試験で確かめる）。
+    pub const ALL: [TrialFault; 12] = [
+        Self::Normal,
+        Self::StorageReadOnly,
+        Self::StorageIsDirectory,
+        Self::SkipStateRead,
+        Self::NetworkUnavailable,
+        Self::StorageDirectoryReadOnly,
+        Self::ServerNotStarted,
+        Self::DatabaseStopped,
+        Self::DatabaseUnreachable,
+        Self::VolumeReadOnly,
+        Self::HttpRejected,
+        Self::RelayCut,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::HttpRejected => "宣言したHTTP要求を試験用サーバーで拒否する",

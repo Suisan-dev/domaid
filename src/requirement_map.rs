@@ -855,9 +855,9 @@ mod tests {
             .take(3)
             .collect();
         let mut expected = vec![
-            format!("  aaa_new  2件"),
+            "  aaa_new  2件".to_owned(),
             format!("  {relay}  2件"),
-            format!("  zzz_new  2件"),
+            "  zzz_new  2件".to_owned(),
         ];
         expected.sort_by(|a, b| a.trim().cmp(b.trim()));
         assert_eq!(block, expected);

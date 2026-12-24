@@ -354,6 +354,7 @@ fn receiver_and_sender_run_with_a_pinned_dependency() {
     );
 }
 
+// spec: 007-B04
 #[test]
 fn a_failure_returned_only_to_the_sender_output_is_not_success() {
     let fixture = Fixture::new();
@@ -395,6 +396,7 @@ fn a_failure_returned_only_to_the_sender_output_is_not_success() {
     assert_eq!(observed("server-error"), Observed::Pass);
 }
 
+// spec: 007-B05
 #[test]
 fn a_sender_without_a_receiver_reports_the_failure() {
     let fixture = Fixture::new();

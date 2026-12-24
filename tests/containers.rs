@@ -407,6 +407,7 @@ fn nginx_http_is_satisfied() {
     assert!(!phase.services[0].running_after_stop);
 }
 
+// spec: 007-R01
 #[test]
 #[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
 fn stopping_the_database_container_is_effective() {
@@ -468,6 +469,7 @@ fn stopping_the_database_container_is_effective() {
     assert!(trial.containers.as_ref().unwrap().leftovers.is_empty());
 }
 
+// spec: 007-R02
 #[test]
 #[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
 fn disconnecting_the_database_is_effective() {
@@ -602,6 +604,7 @@ fn disconnected_database_is_reachable_again_after_recovery() {
     assert_recovered(&recovery_after(TrialFault::DatabaseUnreachable, false));
 }
 
+// spec: 007-R03
 #[test]
 #[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
 fn read_only_volume_is_writable_again_after_recovery() {
@@ -2067,6 +2070,7 @@ fn relay_records_what_the_target_sent_to_the_database() {
     assert_eq!(session.cleanup().unwrap(), Vec::<String>::new());
 }
 
+// spec: 007-R04
 #[test]
 #[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
 fn relay_cuts_at_the_chosen_point_and_the_database_state_depends_on_the_point() {
@@ -2675,4 +2679,53 @@ fn a_signal_while_containers_are_being_created_leaves_nothing() {
             }
         }
     }
+}
+
+fn absent_in_web_log() -> TrialCheck {
+    let mut absent = check(
+        "absent",
+        "ログの値",
+        CheckMethod::ContainerLog,
+        Expectation::NotContains,
+        "EEL-NEVER",
+    );
+    absent.target = Some("web".into());
+    absent
+}
+
+// spec: 007-V06
+#[test]
+fn a_cut_point_without_the_relay_cut_fault_is_rejected() {
+    let mut with_cut = recipe(
+        &"0".repeat(40),
+        vec![nginx("web", ServiceRole::App)],
+        TrialFault::Normal,
+        vec![absent_in_web_log()],
+    );
+    assert!(validate_recipe(&with_cut).is_ok());
+    with_cut.containers.as_mut().expect("コンテナ").relay = Some(RelaySetting {
+        service: "web".into(),
+        protocol: domaid::relay::Protocol::Mysql,
+        cut: Some(domaid::relay::CutPoint {
+            shape: domaid::relay::shape("INSERT INTO clinic.visit (note) VALUES ('x')"),
+            occurrence: 1,
+            phase: domaid::relay::CutPhase::BeforeForward,
+        }),
+    });
+    let error = validate_recipe(&with_cut).unwrap_err().to_string();
+    assert!(error.contains("それ以外の故障では指定しません"), "{error}");
+}
+
+// spec: 007-V03
+#[test]
+fn process_faults_are_rejected_for_http_trials() {
+    let mut over_http = recipe(
+        &"0".repeat(40),
+        vec![nginx("web", ServiceRole::App)],
+        TrialFault::ProcessKilled,
+        vec![absent_in_web_log()],
+    );
+    over_http.trial.as_mut().expect("試験").interrupt_after_ms = Some(100);
+    let error = validate_recipe(&over_http).unwrap_err().to_string();
+    assert!(error.contains("HTTP・ブラウザーでない試行"), "{error}");
 }

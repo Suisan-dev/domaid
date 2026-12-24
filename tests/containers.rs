@@ -113,6 +113,7 @@ fn recipe(
             schema_version: 1,
             recovery: None,
             fault,
+            interrupt_after_ms: None,
             storage: None,
             readback: None,
             checks,

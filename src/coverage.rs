@@ -1366,6 +1366,7 @@ mod tests {
             trial: Some(crate::trial::TrialSpec {
                 schema_version: 1,
                 fault: crate::trial::TrialFault::Normal,
+                interrupt_after_ms: None,
                 storage: None,
                 readback: None,
                 checks,

@@ -33,11 +33,15 @@ pub enum TrialFault {
     HttpRejected,
     /// 対象とDBの間の中継が、指定した文の決まった時点で接続を切る。
     RelayCut,
+    /// 操作の開始から `interrupt_after_ms` 後に、操作するプロセスのグループへ SIGTERM を送る（#357）。
+    ProcessTerminated,
+    /// 操作の開始から `interrupt_after_ms` 後に、操作するプロセスのグループへ SIGKILL を送る（#357）。
+    ProcessKilled,
 }
 impl TrialFault {
     /// すべての故障。要求の地図（`src/requirement_map.rs`）が、起こせる故障の一覧に使う。
     /// 種類を足したら、`label` の `match` と同じくここにも足す（`all_faults_are_listed` の試験で確かめる）。
-    pub const ALL: [TrialFault; 12] = [
+    pub const ALL: [TrialFault; 14] = [
         Self::Normal,
         Self::StorageReadOnly,
         Self::StorageIsDirectory,
@@ -50,11 +54,15 @@ impl TrialFault {
         Self::VolumeReadOnly,
         Self::HttpRejected,
         Self::RelayCut,
+        Self::ProcessTerminated,
+        Self::ProcessKilled,
     ];
     pub fn label(self) -> &'static str {
         match self {
             Self::HttpRejected => "宣言したHTTP要求を試験用サーバーで拒否する",
             Self::RelayCut => "対象とDBの間の接続を、指定した文の途中で切る",
+            Self::ProcessTerminated => "操作の途中で、対象のプロセスに終了の合図（SIGTERM）を送る",
+            Self::ProcessKilled => "操作の途中で、対象のプロセスを強制終了する（SIGKILL）",
             Self::Normal => "故障なし（通常時）",
             Self::StorageReadOnly => "保存先を書き込み不可にする",
             Self::StorageIsDirectory => "保存先に同名のディレクトリを置く",
@@ -178,6 +186,10 @@ pub struct TrialSpec {
     /// 故障を解除して、復旧後の状態を読み直す。DB・ボリューム・ネットワークの故障だけに使える。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<Recovery>,
+    /// プロセスを止める故障（`process_terminated`・`process_killed`）で、操作の開始から合図を送るまでの時間（ミリ秒）。
+    /// それ以外の故障では指定しない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupt_after_ms: Option<u64>,
 }
 
 /// 故障の解除と、復旧後の読み直し。判定（採用の可否）には使わず、故障中との違いを記録する。
@@ -483,6 +495,23 @@ pub fn validate(
             )));
         }
     }
+    let interrupts = matches!(
+        spec.fault,
+        TrialFault::ProcessTerminated | TrialFault::ProcessKilled
+    );
+    match (interrupts, spec.interrupt_after_ms) {
+        (true, None | Some(0)) => {
+            return Err(invalid(
+                "プロセスを止める故障には、合図を送るまでの時間（interrupt_after_ms、1ミリ秒以上）が必要です",
+            ));
+        }
+        (false, Some(_)) => {
+            return Err(invalid(
+                "interrupt_after_ms は、プロセスを止める故障だけに指定します",
+            ));
+        }
+        _ => {}
+    }
     if spec.fault == TrialFault::ServerNotStarted && !has_server {
         return Err(invalid("この故障には待つプロセスが必要です"));
     }
@@ -547,6 +576,11 @@ pub fn apply_fault(spec: &TrialSpec, work: &Path) -> io::Result<(String, bool)> 
         // 切ったかどうかは、試行の後に中継の記録で確かめる。記録がなければ、故障を適用できなかった試行になる。
         (TrialFault::RelayCut, _) => Ok((
             "対象とDBの間の中継に、指定した文の時点で接続を切るよう設定した".into(),
+            false,
+        )),
+        // 送ったかどうかは、操作の後に送った時点のプロセスの状態で確かめる（execution.rs の wait）。
+        (TrialFault::ProcessTerminated | TrialFault::ProcessKilled, _) => Ok((
+            "操作するプロセスのグループに、指定した時間の後で合図を送るよう設定した".into(),
             false,
         )),
         (TrialFault::SkipStateRead, _) => Ok((

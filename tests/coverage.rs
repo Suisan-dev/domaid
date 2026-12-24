@@ -187,6 +187,7 @@ fn storage_trial(fault: TrialFault) -> TrialSpec {
         schema_version: 1,
         recovery: None,
         fault,
+        interrupt_after_ms: None,
         storage: Some("notes".into()),
         readback: Some(Readback {
             launch: Default::default(),

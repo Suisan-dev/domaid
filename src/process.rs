@@ -49,6 +49,19 @@ pub(crate) fn kill_group(child: &mut Child) -> io::Result<()> {
     Ok(())
 }
 
+/// 試行の故障（#357）として、操作するプロセスのグループへ合図を送る。プロセスが既にいなければ何もしない。
+pub(crate) fn signal_group(child: &Child, signal: i32) -> io::Result<()> {
+    let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
+    // SAFETY: spawnで専用グループを作った、まだ回収していない子の正のPIDだけを使う。
+    if unsafe { libc::kill(-pid, signal) } == -1 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 /// Playwright等の管理プロセスに、分離した子の終了処理を行わせる。
 pub(crate) fn terminate(child: &mut Child) -> io::Result<()> {
     if child.try_wait()?.is_some() {

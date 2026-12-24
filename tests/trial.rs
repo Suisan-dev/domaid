@@ -263,6 +263,7 @@ fn outcome(result: &RunResult) -> TrialOutcome {
     trace.trial.expect("試験の結果")
 }
 
+// spec: 007-N01
 #[test]
 fn normal_run_is_confirmed_by_storage_and_separate_readback() {
     let fixture = Fixture::new();
@@ -310,6 +311,7 @@ fn exit_code_zero_and_success_message_are_not_enough() {
     assert_eq!(outcome.state.expect("読み出した").status, "missing");
 }
 
+// spec: 007-B03
 #[test]
 fn missing_observation_stays_unknown() {
     let fixture = Fixture::new();
@@ -329,6 +331,7 @@ fn missing_observation_stays_unknown() {
     assert!(!outcome.state.expect("読み出しの記録").performed);
 }
 
+// spec: 007-B01
 #[test]
 fn read_only_storage_distinguishes_silent_failure_from_reported_failure() {
     let fixture = Fixture::new();
@@ -362,6 +365,7 @@ fn read_only_storage_distinguishes_silent_failure_from_reported_failure() {
     assert!(before.directory.join("execution.json").is_file());
 }
 
+// spec: 007-B02
 #[test]
 fn directory_at_storage_path_is_a_real_fault() {
     let fixture = Fixture::new();
@@ -702,6 +706,7 @@ fn interrupted(fault: TrialFault, after_ms: u64) -> TrialSpec {
     spec
 }
 
+// spec: 007-B06
 #[test]
 fn killing_the_process_mid_write_leaves_the_value_unsaved() {
     let fixture = Fixture::new();
@@ -726,6 +731,7 @@ fn killing_the_process_mid_write_leaves_the_value_unsaved() {
     );
 }
 
+// spec: 007-B07
 #[test]
 fn terminating_the_process_mid_write_is_recorded_as_sigterm() {
     let fixture = Fixture::new();
@@ -750,6 +756,7 @@ fn terminating_the_process_mid_write_is_recorded_as_sigterm() {
     );
 }
 
+// spec: 007-B08
 #[test]
 fn a_process_that_finished_before_the_signal_is_not_a_fault() {
     let fixture = Fixture::new();
@@ -766,9 +773,16 @@ fn a_process_that_finished_before_the_signal_is_not_a_fault() {
         "{}",
         outcome.fault_applied
     );
-    assert_ne!(result.assessment.verdict, Verdict::Satisfied);
+    // 効いていない故障は、故障を与えた結果として判定しない（判定の順番2）。
+    assert_eq!(
+        result.assessment.verdict,
+        Verdict::Unknown,
+        "{:?}",
+        result.assessment
+    );
 }
 
+// spec: 007-V02
 #[test]
 fn process_faults_require_a_delay_and_only_they_accept_one() {
     let mut missing = saved(TrialFault::ProcessKilled, false);
@@ -792,6 +806,7 @@ fn process_faults_require_a_delay_and_only_they_accept_one() {
     );
 }
 
+// spec: 007-V04
 #[test]
 fn process_faults_are_refused_in_bubblewrap_mode() {
     let fixture = Fixture::new();
@@ -843,6 +858,150 @@ fn process_faults_are_refused_in_bubblewrap_mode() {
         error
             .to_string()
             .contains("bubblewrap方式では、プロセスを止める故障"),
+        "{error}"
+    );
+}
+
+/// 架空のメモの対象を、1つのプロセスで動かす試験設定。
+fn notes_recipe(commit: &str, spec: TrialSpec) -> Recipe {
+    Recipe {
+        schema_version: 1,
+        check_id: "notes".into(),
+        source: CodeReference {
+            repository: "example/notes".into(),
+            commit: commit.into(),
+            path: "notes.py".into(),
+            line: 1,
+            end_line: 1,
+        },
+        runtime: Runtime::Python3,
+        entrypoint: "notes.py".into(),
+        args: vec![".".into(), "add".into(), TEST_VALUE.into()],
+        input: serde_json::json!({}),
+        criterion: Criterion {
+            assertion: "eel.trial".into(),
+            subject: "notes".into(),
+        },
+        timeout_ms: 5000,
+        trial: Some(spec),
+        launch: Default::default(),
+        python: None,
+        server: None,
+        containers: None,
+        http: None,
+        browser: None,
+    }
+}
+
+// spec: 007-V01
+#[test]
+fn cutting_the_network_is_refused_in_local_mode() {
+    let fixture = Fixture::new();
+    let runs = fixture.directory.join("runs");
+    let error = execute(
+        &fixture.root,
+        &runs,
+        notes_recipe(
+            &fixture.commits[0],
+            saved(TrialFault::NetworkUnavailable, false),
+        ),
+        Condition {
+            id: "notes".into(),
+            version: 1,
+            text: "架空のメモを追加したとき、後から読み出せる".into(),
+            origin: "試験".into(),
+            kind: ConditionKind::Custom,
+        },
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("local方式では通信を遮断できません"),
+        "{error}"
+    );
+    // 受け付けなかった試行の記録は作らない。
+    let recorded = fs::read_dir(&runs).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(recorded, 0);
+}
+
+// spec: 007-V03
+#[test]
+fn the_signal_must_come_before_the_time_limit() {
+    let commit = "0".repeat(40);
+    let at_limit = notes_recipe(&commit, interrupted(TrialFault::ProcessKilled, 5000));
+    let error = validate_recipe(&at_limit).unwrap_err().to_string();
+    assert!(error.contains("待機上限（timeout_ms）より短く"), "{error}");
+    let before_limit = notes_recipe(&commit, interrupted(TrialFault::ProcessKilled, 4999));
+    assert!(validate_recipe(&before_limit).is_ok());
+}
+
+// spec: 007-V05
+#[test]
+fn a_fault_is_refused_when_the_setting_lacks_what_it_needs() {
+    let refused = |spec: &TrialSpec, has_server: bool, has_containers: bool| {
+        domaid::trial::validate(spec, has_server, true, has_containers, |_| Ok(()))
+            .map(|_| String::new())
+            .unwrap_or_else(|e| e.to_string())
+    };
+    // 保存先を使う故障には、保存先のパスが要る。
+    for fault in [
+        TrialFault::StorageReadOnly,
+        TrialFault::StorageIsDirectory,
+        TrialFault::SkipStateRead,
+    ] {
+        let mut spec = failure_reported(fault);
+        assert_eq!(refused(&spec, false, false), "", "{fault:?}");
+        // 保存先を読む条件が無くても、故障そのものが保存先のパスを要る。
+        spec.storage = None;
+        spec.checks[1] = check(
+            "reported",
+            "失敗の通知",
+            CheckMethod::Stderr,
+            Expectation::Contains,
+            Some("could not save"),
+        );
+        assert!(
+            refused(&spec, false, false).contains("この故障には保存先のパスが必要"),
+            "{fault:?}: {}",
+            refused(&spec, false, false)
+        );
+    }
+    // 保存先のディレクトリを書き込み不可にする故障には、ディレクトリを含むパスが要る。
+    let mut directory = failure_reported(TrialFault::StorageDirectoryReadOnly);
+    assert!(refused(&directory, true, false).contains("ディレクトリを含む保存先のパス"));
+    directory.storage = Some("received/file".into());
+    assert_eq!(refused(&directory, true, false), "");
+    // 待つプロセスを起動しない故障には、待つプロセスの設定が要る。
+    let server = failure_reported(TrialFault::ServerNotStarted);
+    assert!(refused(&server, false, false).contains("待つプロセスが必要"));
+    assert_eq!(refused(&server, true, false), "");
+    // データベースの故障には、コンテナの設定が要る。
+    for fault in [
+        TrialFault::DatabaseStopped,
+        TrialFault::DatabaseUnreachable,
+        TrialFault::VolumeReadOnly,
+    ] {
+        let spec = failure_reported(fault);
+        assert!(
+            refused(&spec, false, false).contains("この故障にはコンテナが必要"),
+            "{fault:?}"
+        );
+        assert_eq!(refused(&spec, false, true), "", "{fault:?}");
+    }
+}
+
+// spec: 007-V06 007-V07
+#[test]
+fn relay_cut_and_http_rejection_need_their_settings() {
+    let commit = "0".repeat(40);
+    let cut = notes_recipe(&commit, saved(TrialFault::RelayCut, false));
+    let error = validate_recipe(&cut).unwrap_err().to_string();
+    assert!(error.contains("relay.cut を指定してください"), "{error}");
+    let rejected = notes_recipe(&commit, saved(TrialFault::HttpRejected, false));
+    let error = validate_recipe(&rejected).unwrap_err().to_string();
+    assert!(
+        error.contains("HTTP拒否の故障にはブラウザーの観測先"),
         "{error}"
     );
 }

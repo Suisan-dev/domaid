@@ -22,6 +22,7 @@ const HELP: &str = "domaid
   case draft CASE_DIR --evidence EVIDENCE_ID
   repo prepare NEW_DIR RECIPE_JSON
   environment inspect|run|show|compare ...
+  requirement-map DOCUMENT_ID [--json]
 
 事例は DOMAID_DATABASE_URL の PostgreSQL に保存します。古い保存形式（SQLite・JSON）の事例は case migrate で移します。
 引数なしで現在のアプリを起動します。local方式はOSによる隔離を行いません。";
@@ -104,6 +105,22 @@ pub fn run(args: &[String]) -> io::Result<()> {
             domaid::relay::serve(serde_json::from_str(&config).map_err(io::Error::other)?)?
         }
         "environment" => environment::run(&args[1..])?,
+        // No.517 要求の地図を読む。AIエージェントの設定は画面版と同じ環境変数で受け取り、何も保存しない。
+        "requirement-map" if args.len() >= 2 && !args[1].starts_with("--") => {
+            let json = match &args[2..] {
+                [] => false,
+                [flag] if flag == "--json" => true,
+                _ => return Err(invalid("使い方: requirement-map DOCUMENT_ID [--json]")),
+            };
+            let agent = domaid::agent::Config::from_env()?;
+            let map =
+                domaid::requirement_map::read(agent.as_ref(), &format!("document_id={}", args[1]))?;
+            if json {
+                print_json(&map)?;
+            } else {
+                print!("{}", domaid::requirement_map::text(&map));
+            }
+        }
         "api" if args.len() >= 2 => {
             let opts = options(
                 &args[2..],

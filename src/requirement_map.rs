@@ -342,6 +342,82 @@ pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
     }))
 }
 
+/// 地図（`read` の結果）から、人が読む日本語の文を作る（No.517、要求の地図.md#no517-要求の地図を読むcli）。
+pub fn text(map: &Value) -> String {
+    let count = |key: &str| map["totals"][key].as_u64().unwrap_or(0);
+    let (test, examine, interview, outside) = (
+        count("test"),
+        count("examine"),
+        count("interview"),
+        count("outside"),
+    );
+    let total = test + examine + interview + outside;
+    let mut out = format!("{}\n", map["document"].as_str().unwrap_or_default());
+    if map["stale"] == Value::Bool(true) {
+        out.push_str("（要求の一覧は、今取り込んでいる文書より前の版から作ったものです）\n");
+    }
+    if total == 0 {
+        out.push_str("この文書の要求の一覧に、決まりがありません。\n");
+    } else {
+        out.push_str(&format!(
+            "決まり {total}件のうち、domaidで確かめられるのは {test}件（{}%）です。\n",
+            percent(test, total)
+        ));
+        let runnable = test + outside;
+        if runnable > 0 {
+            // 目標 90% は #360 の目標（本人、2026-12-21）。分母は D-013 の share.all と同じ。
+            out.push_str(&format!(
+                "動かせば確かめられるはずの決まり {runnable}件のうち、domaidで確かめられるのは {test}件（{}%、目標 90%）です。\n",
+                percent(test, runnable)
+            ));
+        }
+        out.push_str(&format!(
+            "\n確かめられない {}件の内訳\n  domaidに機能が足りないもの  {outside}件\n  アプリを動かしても分からないもの  {}件\n",
+            total - test,
+            examine + interview
+        ));
+        let missing = missing_features(map);
+        if !missing.is_empty() {
+            out.push_str("\n足りない機能（作れば確かめられるようになる件数）\n");
+            for (name, n) in missing {
+                out.push_str(&format!("  {name}  {n}件\n"));
+            }
+        }
+    }
+    let unreviewed = count("unreviewed");
+    out.push_str(&if unreviewed > 0 {
+        format!("\n※ 仕分けのうち {unreviewed}件は AI が行ったもので、人は確認していません。\n")
+    } else {
+        "\n※ 仕分けはすべて人が確認しています。\n".to_owned()
+    });
+    out
+}
+
+/// 小数点以下を四捨五入した整数の百分率（【設計判断】要求の地図.md#no517-要求の地図を読むcli）。
+fn percent(part: u64, whole: u64) -> u64 {
+    (part * 200 + whole) / (whole * 2)
+}
+
+/// 足りない観測の種類と故障を、件数の多い順、同じなら表示する名前の順に並べる。名前は domaid の日本語の名前で、
+/// domaid の知らない名前は ID のまま。
+fn missing_features(map: &Value) -> Vec<(String, u64)> {
+    let mut items: Vec<(String, u64)> = vec![];
+    let reasons = &map["outside_reasons"];
+    for (id, n) in reasons["observations"].as_object().into_iter().flatten() {
+        let name = kind_of(id).map_or_else(|| id.clone(), |k| k.label().to_owned());
+        items.push((name, n.as_u64().unwrap_or(0)));
+    }
+    for (id, n) in reasons["faults"].as_object().into_iter().flatten() {
+        let name = TrialFault::ALL
+            .into_iter()
+            .find(|f| fault_name(*f) == *id)
+            .map_or_else(|| id.clone(), |f| f.label().to_owned());
+        items.push((name, n.as_u64().unwrap_or(0)));
+    }
+    items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -749,6 +825,116 @@ mod tests {
         let error = read(Some(&config), query()).unwrap_err();
         server.join().unwrap();
         assert!(!error.to_string().contains(TOKEN));
+    }
+
+    fn map_of(totals: [u64; 4], unreviewed: u64, observations: Value, faults: Value) -> Value {
+        let [test, examine, interview, outside] = totals;
+        json!({
+            "document": "安全なウェブサイトの作り方 改訂第7版",
+            "stale": false,
+            "totals": {"test": test, "examine": examine, "interview": interview, "outside": outside, "unreviewed": unreviewed},
+            "share": {"all": {"test": test, "denominator": test + outside}},
+            "outside_reasons": {"observations": observations, "faults": faults},
+        })
+    }
+
+    // spec: 517-N01
+    #[test]
+    fn the_text_follows_the_designed_layout() {
+        let map = map_of(
+            [31, 22, 18, 13],
+            84,
+            json!({"network_payload": 7}),
+            json!({"process_kill": 4}),
+        );
+        let network = ObservationKind::NetworkPayload.label();
+        let expected = format!(
+            "安全なウェブサイトの作り方 改訂第7版\n\
+             決まり 84件のうち、domaidで確かめられるのは 31件（37%）です。\n\
+             動かせば確かめられるはずの決まり 44件のうち、domaidで確かめられるのは 31件（70%、目標 90%）です。\n\
+             \n\
+             確かめられない 53件の内訳\n\
+             \u{20}\u{20}domaidに機能が足りないもの  13件\n\
+             \u{20}\u{20}アプリを動かしても分からないもの  40件\n\
+             \n\
+             足りない機能（作れば確かめられるようになる件数）\n\
+             \u{20}\u{20}{network}  7件\n\
+             \u{20}\u{20}process_kill  4件\n\
+             \n\
+             ※ 仕分けのうち 84件は AI が行ったもので、人は確認していません。\n"
+        );
+        assert_eq!(text(&map), expected);
+    }
+
+    // spec: 517-N02
+    #[test]
+    fn a_stale_list_is_noted() {
+        let mut map = map_of([1, 0, 0, 0], 0, json!({}), json!({}));
+        map["stale"] = json!(true);
+        let lines: Vec<String> = text(&map).lines().map(str::to_owned).collect();
+        assert_eq!(
+            lines[1],
+            "（要求の一覧は、今取り込んでいる文書より前の版から作ったものです）"
+        );
+    }
+
+    // spec: 517-N03
+    #[test]
+    fn a_fully_reviewed_list_says_so() {
+        let map = map_of([1, 0, 0, 0], 0, json!({}), json!({}));
+        assert!(text(&map).ends_with("※ 仕分けはすべて人が確認しています。\n"));
+    }
+
+    // spec: 517-B01
+    #[test]
+    fn percentages_are_rounded_half_up() {
+        for (test, outside, percent) in [(1, 2, "33%"), (2, 1, "67%"), (1, 7, "13%")] {
+            let map = map_of([test, 0, 0, outside], 0, json!({}), json!({}));
+            let out = text(&map);
+            assert!(out.contains(&format!("（{percent}、目標 90%）")), "{out}");
+        }
+    }
+
+    // spec: 517-B02
+    #[test]
+    fn an_empty_list_says_there_are_no_requirements() {
+        let out = text(&map_of([0, 0, 0, 0], 0, json!({}), json!({})));
+        assert!(out.contains("この文書の要求の一覧に、決まりがありません。"));
+        assert!(!out.contains("決まり 0件") && !out.contains("内訳"));
+    }
+
+    // spec: 517-B03
+    #[test]
+    fn without_runnable_requirements_the_target_line_and_missing_features_are_omitted() {
+        let out = text(&map_of([0, 3, 2, 0], 0, json!({}), json!({})));
+        assert!(out.contains("決まり 5件のうち、domaidで確かめられるのは 0件（0%）です。"));
+        assert!(!out.contains("目標 90%") && !out.contains("足りない機能"));
+    }
+
+    // spec: 517-B04
+    #[test]
+    fn missing_features_are_sorted_and_named() {
+        let map = map_of(
+            [0, 0, 0, 6],
+            0,
+            json!({"zzz_new": 2, "aaa_new": 2}),
+            json!({"relay_cut": 2}),
+        );
+        let out = text(&map);
+        let relay = TrialFault::RelayCut.label();
+        let block: Vec<&str> = out
+            .lines()
+            .skip_while(|l| !l.starts_with("足りない機能"))
+            .skip(1)
+            .take(3)
+            .collect();
+        let mut expected = vec![
+            "  aaa_new  2件".to_owned(),
+            format!("  {relay}  2件"),
+            "  zzz_new  2件".to_owned(),
+        ];
+        expected.sort_by(|a, b| a.trim().cmp(b.trim()));
+        assert_eq!(block, expected);
     }
 
     // spec: 043-N06

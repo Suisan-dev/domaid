@@ -791,3 +791,58 @@ fn process_faults_require_a_delay_and_only_they_accept_one() {
         .is_ok()
     );
 }
+
+#[test]
+fn process_faults_are_refused_in_bubblewrap_mode() {
+    let fixture = Fixture::new();
+    let spec = interrupted(TrialFault::ProcessTerminated, 500);
+    let recipe = Recipe {
+        schema_version: 1,
+        check_id: "notes".into(),
+        source: CodeReference {
+            repository: "example/notes".into(),
+            commit: fixture.commits[0].clone(),
+            path: "notes.py".into(),
+            line: 1,
+            end_line: 1,
+        },
+        runtime: Runtime::Python3,
+        entrypoint: "notes.py".into(),
+        args: vec![".".into(), "slow".into(), TEST_VALUE.into()],
+        input: serde_json::json!({}),
+        criterion: Criterion {
+            assertion: "eel.trial".into(),
+            subject: "notes".into(),
+        },
+        timeout_ms: 5000,
+        trial: Some(spec),
+        launch: Default::default(),
+        python: None,
+        server: None,
+        containers: None,
+        http: None,
+        browser: None,
+    };
+    let error = execute_with_dependencies(
+        &fixture.root,
+        None,
+        &fixture.directory.join("runs"),
+        recipe,
+        Condition {
+            id: "notes".into(),
+            version: 1,
+            text: "架空のメモを追加したとき、後から読み出せる".into(),
+            origin: "試験".into(),
+            kind: ConditionKind::Custom,
+        },
+        None,
+        ExecutionMode::Bubblewrap,
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("bubblewrap方式では、プロセスを止める故障"),
+        "{error}"
+    );
+}

@@ -988,6 +988,21 @@ pub fn execute_with_dependencies(
             "local方式では通信を遮断できません。Linuxのbubblewrap方式で試してください",
         ));
     }
+    // bubblewrap 方式では対象が別のセッション（--new-session）で動き、グループへの合図は外側の bwrap に届く。
+    // SIGTERM は対象に届かず、--die-with-parent で対象には SIGKILL が届く。合図が意図どおり届くことを確かめるまで受け付けない（#374 の指摘）。
+    if mode == ExecutionMode::Bubblewrap
+        && recipe.trial.as_ref().is_some_and(|t| {
+            matches!(
+                t.fault,
+                crate::trial::TrialFault::ProcessTerminated
+                    | crate::trial::TrialFault::ProcessKilled
+            )
+        })
+    {
+        return Err(invalid(
+            "bubblewrap方式では、プロセスを止める故障の合図が対象へ意図どおり届くかを確かめていないため、受け付けません。local方式で試してください",
+        ));
+    }
     if mode == ExecutionMode::Bubblewrap && recipe.server.is_some() {
         return Err(invalid(
             "bubblewrap方式ではプロセスごとにネットワークを分けるため、待つプロセスとの通信を試せません。ローカルへは自動で切り替えません",

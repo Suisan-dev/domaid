@@ -132,6 +132,14 @@ struct AgentRequirement {
     needed_fault: Option<String>,
     confirm_by: Option<ConfirmBy>,
     reviewed: bool,
+    // RASIS の観点・共通フレームの工程・V字のテストの段階（#362・#367・#368）。
+    // domaid-ai#48 より前の一覧には無いので、無ければ空にする。
+    #[serde(default)]
+    rasis: Vec<String>,
+    #[serde(default)]
+    processes: Vec<String>,
+    #[serde(default)]
+    test_levels: Vec<String>,
 }
 
 fn malformed() -> io::Error {
@@ -168,6 +176,58 @@ fn parse_query(query: &str) -> io::Result<String> {
         ));
     }
     Ok(id.to_owned())
+}
+
+/// 軸の値1つぶんの区分の件数と割合（`by_axis`）。
+#[derive(Default)]
+struct AxisCell {
+    counts: BTreeMap<&'static str, usize>,
+    all: Share,
+    reviewed: Share,
+}
+impl AxisCell {
+    fn add(&mut self, key: &'static str, category: Category, reviewed: bool) {
+        *self.counts.entry(key).or_default() += 1;
+        self.all.add(category);
+        if reviewed {
+            self.reviewed.add(category);
+        }
+    }
+    fn to_json(&self) -> Value {
+        let count = |k: &str| self.counts.get(k).copied().unwrap_or(0);
+        json!({
+            "test": count("test"),
+            "examine": count("examine"),
+            "interview": count("interview"),
+            "outside": count("outside"),
+            "share": {"all": self.all.to_json(), "reviewed": self.reviewed.to_json()},
+        })
+    }
+}
+
+/// 1件の要求を軸の値ごとに数える。複数の値に当たれば各値に、どれにも当たらなければ `none` に数える
+/// （【設計判断】要求の地図.md#no043-要求の地図 の `by_axis`）。
+fn add_to_axis(
+    axis: &mut BTreeMap<String, AxisCell>,
+    values: &[String],
+    key: &'static str,
+    category: Category,
+    reviewed: bool,
+) {
+    if values.is_empty() {
+        axis.entry("none".into())
+            .or_default()
+            .add(key, category, reviewed);
+    }
+    for value in values {
+        axis.entry(value.clone())
+            .or_default()
+            .add(key, category, reviewed);
+    }
+}
+
+fn axis_json(axis: &BTreeMap<String, AxisCell>) -> Value {
+    Value::Object(axis.iter().map(|(k, v)| (k.clone(), v.to_json())).collect())
 }
 
 #[derive(Default)]
@@ -208,6 +268,9 @@ pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
     let mut reviewed = Share::default();
     let mut missing_observations: BTreeMap<String, usize> = BTreeMap::new();
     let mut missing_faults: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_rasis: BTreeMap<String, AxisCell> = BTreeMap::new();
+    let mut by_process: BTreeMap<String, AxisCell> = BTreeMap::new();
+    let mut by_level: BTreeMap<String, AxisCell> = BTreeMap::new();
     let mut requirements = vec![];
     for r in &list.requirements {
         // AIエージェントの側でも確かめている組み合わせを、区分を決める前にもう一度確かめる（地図を一部だけ返さない）。
@@ -235,6 +298,9 @@ pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
         if r.reviewed {
             reviewed.add(c.category);
         }
+        add_to_axis(&mut by_rasis, &r.rasis, key, c.category, r.reviewed);
+        add_to_axis(&mut by_process, &r.processes, key, c.category, r.reviewed);
+        add_to_axis(&mut by_level, &r.test_levels, key, c.category, r.reviewed);
         if let Some(kind) = &c.missing_observation {
             *missing_observations.entry(kind.clone()).or_default() += 1;
         }
@@ -251,6 +317,9 @@ pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
             "category": c.category,
             "reason": c.reason,
             "reviewed": r.reviewed,
+            "rasis": r.rasis,
+            "processes": r.processes,
+            "test_levels": r.test_levels,
         }));
     }
     Ok(json!({
@@ -264,6 +333,11 @@ pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
         "totals": totals,
         "share": {"all": all.to_json(), "reviewed": reviewed.to_json()},
         "outside_reasons": {"observations": missing_observations, "faults": missing_faults},
+        "by_axis": {
+            "rasis": axis_json(&by_rasis),
+            "processes": axis_json(&by_process),
+            "test_levels": axis_json(&by_level),
+        },
         "requirements": requirements,
     }))
 }

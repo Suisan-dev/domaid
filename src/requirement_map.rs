@@ -1003,7 +1003,9 @@ mod tests {
                 | TrialFault::DatabaseUnreachable
                 | TrialFault::VolumeReadOnly
                 | TrialFault::HttpRejected
-                | TrialFault::RelayCut => {}
+                | TrialFault::RelayCut
+                | TrialFault::ProcessTerminated
+                | TrialFault::ProcessKilled => {}
             }
         }
         let distinct: std::collections::BTreeSet<_> =

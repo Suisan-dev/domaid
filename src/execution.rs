@@ -304,6 +304,24 @@ pub fn validate_recipe(recipe: &Recipe) -> io::Result<()> {
                 "中継で接続を切る故障には、コンテナの設定の relay.cut を指定してください。それ以外の故障では指定しません",
             ));
         }
+        if matches!(
+            trial.fault,
+            crate::trial::TrialFault::ProcessTerminated | crate::trial::TrialFault::ProcessKilled
+        ) {
+            if matches!(recipe.runtime, Runtime::Http | Runtime::Browser) {
+                return Err(invalid(
+                    "プロセスを止める故障は、操作するプロセスを起動する試行（HTTP・ブラウザーでない試行）だけに使えます",
+                ));
+            }
+            if trial
+                .interrupt_after_ms
+                .is_some_and(|ms| ms >= recipe.timeout_ms)
+            {
+                return Err(invalid(
+                    "合図を送るまでの時間（interrupt_after_ms）は、待機上限（timeout_ms）より短くしてください",
+                ));
+            }
+        }
         if (trial.fault == crate::trial::TrialFault::HttpRejected)
             != recipe
                 .browser
@@ -970,6 +988,21 @@ pub fn execute_with_dependencies(
             "local方式では通信を遮断できません。Linuxのbubblewrap方式で試してください",
         ));
     }
+    // bubblewrap 方式では対象が別のセッション（--new-session）で動き、グループへの合図は外側の bwrap に届く。
+    // SIGTERM は対象に届かず、--die-with-parent で対象には SIGKILL が届く。合図が意図どおり届くことを確かめるまで受け付けない（#374 の指摘）。
+    if mode == ExecutionMode::Bubblewrap
+        && recipe.trial.as_ref().is_some_and(|t| {
+            matches!(
+                t.fault,
+                crate::trial::TrialFault::ProcessTerminated
+                    | crate::trial::TrialFault::ProcessKilled
+            )
+        })
+    {
+        return Err(invalid(
+            "bubblewrap方式では、プロセスを止める故障の合図が対象へ意図どおり届くかを確かめていないため、受け付けません。local方式で試してください",
+        ));
+    }
     if mode == ExecutionMode::Bubblewrap && recipe.server.is_some() {
         return Err(invalid(
             "bubblewrap方式ではプロセスごとにネットワークを分けるため、待つプロセスとの通信を試せません。ローカルへは自動で切り替えません",
@@ -1338,12 +1371,39 @@ pub fn execute_with_dependencies(
                     recipe.launch.label()
                 ),
             )?;
-            let (status, timed_out, output_limit) = wait(
+            let interrupt = recipe.trial.as_ref().and_then(|t| {
+                let signal = match t.fault {
+                    crate::trial::TrialFault::ProcessTerminated => libc::SIGTERM,
+                    crate::trial::TrialFault::ProcessKilled => libc::SIGKILL,
+                    _ => return None,
+                };
+                t.interrupt_after_ms.map(|ms| (signal, ms))
+            });
+            let (status, timed_out, output_limit, interrupted) = wait_interrupting(
                 child,
                 &directory,
                 ["stdout.txt", "stderr.txt"],
                 recipe.timeout_ms,
+                interrupt,
             )?;
+            if let (Some((signal, after)), Some((applied, effective))) = (interrupt, fault.as_mut())
+            {
+                let name = if signal == libc::SIGKILL {
+                    "SIGKILL"
+                } else {
+                    "SIGTERM"
+                };
+                *effective = interrupted;
+                *applied = if interrupted {
+                    format!(
+                        "操作の開始から{after}ミリ秒後に、操作するプロセスのグループへ{name}を送った（送った時点でプロセスは動いていた）。{status}"
+                    )
+                } else {
+                    format!(
+                        "操作するプロセスは、{after}ミリ秒が経つ前に終わっていたので、{name}を送っていない"
+                    )
+                };
+            }
             recorder.record(
                 Source::Process,
                 if timed_out {
@@ -1652,17 +1712,40 @@ fn excerpt(path: &Path, limit: usize) -> io::Result<String> {
 }
 
 fn wait(
-    mut child: ChildGuard,
+    child: ChildGuard,
     directory: &Path,
     outputs: [&str; 2],
     timeout_ms: u64,
 ) -> io::Result<(std::process::ExitStatus, bool, bool)> {
+    let (status, timed_out, output_limit, _) =
+        wait_interrupting(child, directory, outputs, timeout_ms, None)?;
+    Ok((status, timed_out, output_limit))
+}
+
+/// `wait` に加えて、プロセスを止める故障（#357）では、開始から決めた時間の後にプロセスのグループへ合図を送る。
+/// 4つ目の値は、合図を送った時点でプロセスがまだ動いていたか（故障が効いたか）。
+fn wait_interrupting(
+    mut child: ChildGuard,
+    directory: &Path,
+    outputs: [&str; 2],
+    timeout_ms: u64,
+    interrupt: Option<(i32, u64)>,
+) -> io::Result<(std::process::ExitStatus, bool, bool, bool)> {
     let started = Instant::now();
     let mut timed_out = false;
     let mut output_limit = false;
+    let mut interrupted = false;
+    let mut pending = interrupt;
     let status = loop {
         if let Some(status) = child.0.try_wait()? {
             break status;
+        }
+        if let Some((signal, after)) = pending
+            && started.elapsed() >= Duration::from_millis(after)
+        {
+            crate::process::signal_group(&child.0, signal)?;
+            interrupted = true;
+            pending = None;
         }
         output_limit = outputs
             .iter()
@@ -1677,7 +1760,7 @@ fn wait(
     output_limit |= outputs
         .iter()
         .any(|p| fs::metadata(directory.join(p)).is_ok_and(|m| m.len() > MAX_TRACE));
-    Ok((status, timed_out, output_limit))
+    Ok((status, timed_out, output_limit, interrupted))
 }
 
 /// Pythonの読み込み先。ホスト上の場所と、bubblewrapの中の場所を同じ順で持つ。

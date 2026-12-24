@@ -232,6 +232,7 @@ fn normal() -> TrialSpec {
         schema_version: 1,
         recovery: None,
         fault: TrialFault::Normal,
+        interrupt_after_ms: None,
         storage: Some("received/received.txt".into()),
         readback: Some(Readback {
             launch: Launch::Script,
@@ -275,6 +276,7 @@ fn failure_reported(fault: TrialFault) -> TrialSpec {
         schema_version: 1,
         recovery: None,
         fault,
+        interrupt_after_ms: None,
         storage: Some("received/received.txt".into()),
         readback: None,
         checks: vec![

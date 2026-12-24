@@ -21,6 +21,16 @@ def main(argv):
             return 0
         print("added")
         return 0
+    if command == "slow":
+        # 書き込みの途中で時間がかかる操作。前半だけを書いて待ち、後半を書く。
+        import time
+        with open(path, "a") as f:
+            f.write("partial-")
+            f.flush()
+            time.sleep(3)
+            f.write(argv[3] + "\n")
+        print("added")
+        return 0
     if command == "claim":
         print("saved " + argv[3])
         return 0
@@ -209,6 +219,7 @@ fn saved(fault: TrialFault, readback: bool) -> TrialSpec {
         schema_version: 1,
         recovery: None,
         fault,
+        interrupt_after_ms: None,
         storage: Some("notes".into()),
         readback: readback.then(|| Readback {
             launch: Default::default(),
@@ -223,6 +234,7 @@ fn failure_reported(fault: TrialFault) -> TrialSpec {
         schema_version: 1,
         recovery: None,
         fault,
+        interrupt_after_ms: None,
         storage: Some("notes".into()),
         readback: None,
         checks: vec![
@@ -418,6 +430,7 @@ fn invalid_specs_are_rejected_before_running() {
         schema_version: 1,
         recovery: None,
         fault: TrialFault::Normal,
+        interrupt_after_ms: None,
         storage: None,
         readback: None,
         checks: vec![check(
@@ -593,6 +606,7 @@ fn container_log_checks_use_the_whole_log_and_never_pass_absence_on_a_partial_re
     let spec = |expect: Expectation| TrialSpec {
         schema_version: 1,
         fault: TrialFault::Normal,
+        interrupt_after_ms: None,
         storage: None,
         readback: None,
         recovery: None,
@@ -679,5 +693,156 @@ fn container_log_checks_use_the_whole_log_and_never_pass_absence_on_a_partial_re
     assert_eq!(
         judge(&reloaded, Expectation::NotContains),
         Observed::NotObserved
+    );
+}
+
+fn interrupted(fault: TrialFault, after_ms: u64) -> TrialSpec {
+    let mut spec = saved(fault, false);
+    spec.interrupt_after_ms = Some(after_ms);
+    spec
+}
+
+#[test]
+fn killing_the_process_mid_write_leaves_the_value_unsaved() {
+    let fixture = Fixture::new();
+    let result = fixture.run(
+        0,
+        Runtime::Python3,
+        "slow",
+        interrupted(TrialFault::ProcessKilled, 500),
+    );
+    let outcome = outcome(&result);
+    assert!(outcome.fault_effective, "{}", outcome.fault_applied);
+    assert!(
+        outcome.fault_applied.contains("SIGKILL"),
+        "{}",
+        outcome.fault_applied
+    );
+    assert_eq!(
+        result.assessment.verdict,
+        Verdict::NotSatisfied,
+        "{:?}",
+        result.assessment
+    );
+}
+
+#[test]
+fn terminating_the_process_mid_write_is_recorded_as_sigterm() {
+    let fixture = Fixture::new();
+    let result = fixture.run(
+        0,
+        Runtime::Python3,
+        "slow",
+        interrupted(TrialFault::ProcessTerminated, 500),
+    );
+    let outcome = outcome(&result);
+    assert!(outcome.fault_effective, "{}", outcome.fault_applied);
+    assert!(
+        outcome.fault_applied.contains("SIGTERM"),
+        "{}",
+        outcome.fault_applied
+    );
+    assert_eq!(
+        result.assessment.verdict,
+        Verdict::NotSatisfied,
+        "{:?}",
+        result.assessment
+    );
+}
+
+#[test]
+fn a_process_that_finished_before_the_signal_is_not_a_fault() {
+    let fixture = Fixture::new();
+    let result = fixture.run(
+        0,
+        Runtime::Python3,
+        "add",
+        interrupted(TrialFault::ProcessKilled, 4000),
+    );
+    let outcome = outcome(&result);
+    assert!(!outcome.fault_effective, "{}", outcome.fault_applied);
+    assert!(
+        outcome.fault_applied.contains("送っていない"),
+        "{}",
+        outcome.fault_applied
+    );
+    assert_ne!(result.assessment.verdict, Verdict::Satisfied);
+}
+
+#[test]
+fn process_faults_require_a_delay_and_only_they_accept_one() {
+    let mut missing = saved(TrialFault::ProcessKilled, false);
+    missing.interrupt_after_ms = None;
+    assert!(domaid::trial::validate(&missing, false, false, false, |_| Ok(())).is_err());
+    let mut zero = saved(TrialFault::ProcessTerminated, false);
+    zero.interrupt_after_ms = Some(0);
+    assert!(domaid::trial::validate(&zero, false, false, false, |_| Ok(())).is_err());
+    let mut other = saved(TrialFault::Normal, false);
+    other.interrupt_after_ms = Some(100);
+    assert!(domaid::trial::validate(&other, false, false, false, |_| Ok(())).is_err());
+    assert!(
+        domaid::trial::validate(
+            &interrupted(TrialFault::ProcessKilled, 100),
+            false,
+            false,
+            false,
+            |_| Ok(())
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn process_faults_are_refused_in_bubblewrap_mode() {
+    let fixture = Fixture::new();
+    let spec = interrupted(TrialFault::ProcessTerminated, 500);
+    let recipe = Recipe {
+        schema_version: 1,
+        check_id: "notes".into(),
+        source: CodeReference {
+            repository: "example/notes".into(),
+            commit: fixture.commits[0].clone(),
+            path: "notes.py".into(),
+            line: 1,
+            end_line: 1,
+        },
+        runtime: Runtime::Python3,
+        entrypoint: "notes.py".into(),
+        args: vec![".".into(), "slow".into(), TEST_VALUE.into()],
+        input: serde_json::json!({}),
+        criterion: Criterion {
+            assertion: "eel.trial".into(),
+            subject: "notes".into(),
+        },
+        timeout_ms: 5000,
+        trial: Some(spec),
+        launch: Default::default(),
+        python: None,
+        server: None,
+        containers: None,
+        http: None,
+        browser: None,
+    };
+    let error = execute_with_dependencies(
+        &fixture.root,
+        None,
+        &fixture.directory.join("runs"),
+        recipe,
+        Condition {
+            id: "notes".into(),
+            version: 1,
+            text: "架空のメモを追加したとき、後から読み出せる".into(),
+            origin: "試験".into(),
+            kind: ConditionKind::Custom,
+        },
+        None,
+        ExecutionMode::Bubblewrap,
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("bubblewrap方式では、プロセスを止める故障"),
+        "{error}"
     );
 }

@@ -268,6 +268,11 @@ pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
     }))
 }
 
+/// 地図（`read` の結果）から、人が読む日本語の文を作る（No.517、要求の地図.md#no517-要求の地図を読むcli）。
+pub fn text(_map: &Value) -> String {
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,6 +680,116 @@ mod tests {
         let error = read(Some(&config), query()).unwrap_err();
         server.join().unwrap();
         assert!(!error.to_string().contains(TOKEN));
+    }
+
+    fn map_of(totals: [u64; 4], unreviewed: u64, observations: Value, faults: Value) -> Value {
+        let [test, examine, interview, outside] = totals;
+        json!({
+            "document": "安全なウェブサイトの作り方 改訂第7版",
+            "stale": false,
+            "totals": {"test": test, "examine": examine, "interview": interview, "outside": outside, "unreviewed": unreviewed},
+            "share": {"all": {"test": test, "denominator": test + outside}},
+            "outside_reasons": {"observations": observations, "faults": faults},
+        })
+    }
+
+    // spec: 517-N01
+    #[test]
+    fn the_text_follows_the_designed_layout() {
+        let map = map_of(
+            [31, 22, 18, 13],
+            84,
+            json!({"network_payload": 7}),
+            json!({"process_kill": 4}),
+        );
+        let network = ObservationKind::NetworkPayload.label();
+        let expected = format!(
+            "安全なウェブサイトの作り方 改訂第7版\n\
+             決まり 84件のうち、domaidで確かめられるのは 31件（37%）です。\n\
+             動かせば確かめられるはずの決まり 44件のうち、domaidで確かめられるのは 31件（70%、目標 90%）です。\n\
+             \n\
+             確かめられない 53件の内訳\n\
+             \u{20}\u{20}domaidに機能が足りないもの  13件\n\
+             \u{20}\u{20}アプリを動かしても分からないもの  40件\n\
+             \n\
+             足りない機能（作れば確かめられるようになる件数）\n\
+             \u{20}\u{20}{network}  7件\n\
+             \u{20}\u{20}process_kill  4件\n\
+             \n\
+             ※ 仕分けのうち 84件は AI が行ったもので、人は確認していません。\n"
+        );
+        assert_eq!(text(&map), expected);
+    }
+
+    // spec: 517-N02
+    #[test]
+    fn a_stale_list_is_noted() {
+        let mut map = map_of([1, 0, 0, 0], 0, json!({}), json!({}));
+        map["stale"] = json!(true);
+        let lines: Vec<String> = text(&map).lines().map(str::to_owned).collect();
+        assert_eq!(
+            lines[1],
+            "（要求の一覧は、今取り込んでいる文書より前の版から作ったものです）"
+        );
+    }
+
+    // spec: 517-N03
+    #[test]
+    fn a_fully_reviewed_list_says_so() {
+        let map = map_of([1, 0, 0, 0], 0, json!({}), json!({}));
+        assert!(text(&map).ends_with("※ 仕分けはすべて人が確認しています。\n"));
+    }
+
+    // spec: 517-B01
+    #[test]
+    fn percentages_are_rounded_half_up() {
+        for (test, outside, percent) in [(1, 2, "33%"), (2, 1, "67%"), (1, 7, "13%")] {
+            let map = map_of([test, 0, 0, outside], 0, json!({}), json!({}));
+            let out = text(&map);
+            assert!(out.contains(&format!("（{percent}、目標 90%）")), "{out}");
+        }
+    }
+
+    // spec: 517-B02
+    #[test]
+    fn an_empty_list_says_there_are_no_requirements() {
+        let out = text(&map_of([0, 0, 0, 0], 0, json!({}), json!({})));
+        assert!(out.contains("この文書の要求の一覧に、決まりがありません。"));
+        assert!(!out.contains("決まり 0件") && !out.contains("内訳"));
+    }
+
+    // spec: 517-B03
+    #[test]
+    fn without_runnable_requirements_the_target_line_and_missing_features_are_omitted() {
+        let out = text(&map_of([0, 3, 2, 0], 0, json!({}), json!({})));
+        assert!(out.contains("決まり 5件のうち、domaidで確かめられるのは 0件（0%）です。"));
+        assert!(!out.contains("目標 90%") && !out.contains("足りない機能"));
+    }
+
+    // spec: 517-B04
+    #[test]
+    fn missing_features_are_sorted_and_named() {
+        let map = map_of(
+            [0, 0, 0, 6],
+            0,
+            json!({"zzz_new": 2, "aaa_new": 2}),
+            json!({"relay_cut": 2}),
+        );
+        let out = text(&map);
+        let relay = TrialFault::RelayCut.label();
+        let block: Vec<&str> = out
+            .lines()
+            .skip_while(|l| !l.starts_with("足りない機能"))
+            .skip(1)
+            .take(3)
+            .collect();
+        let mut expected = vec![
+            format!("  aaa_new  2件"),
+            format!("  {relay}  2件"),
+            format!("  zzz_new  2件"),
+        ];
+        expected.sort_by(|a, b| a.trim().cmp(b.trim()));
+        assert_eq!(block, expected);
     }
 
     #[test]

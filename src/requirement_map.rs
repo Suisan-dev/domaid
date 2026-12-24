@@ -677,6 +677,56 @@ mod tests {
         assert!(!error.to_string().contains(TOKEN));
     }
 
+    // spec: 043-N06
+    #[test]
+    fn axes_count_each_value_and_unassigned_requirements() {
+        let n = Value::Null;
+        let mut list = nine(false);
+        let mut tested = requirement("a", json!("database_rows"), n.clone(), n.clone(), true);
+        tested["rasis"] = json!(["integrity", "security"]);
+        tested["processes"] = json!(["development"]);
+        tested["test_levels"] = json!(["system"]);
+        let mut outside = requirement("b", json!("network_payload"), n.clone(), n.clone(), true);
+        outside["rasis"] = json!(["integrity"]);
+        let asked = requirement("c", n.clone(), n.clone(), json!("interview"), true);
+        list["requirements"] = json!([tested, outside, asked]);
+        let (config, server) = fake_agent(200, list);
+        let map = read(Some(&config), query()).unwrap();
+        server.join().unwrap();
+        let integrity = &map["by_axis"]["rasis"]["integrity"];
+        assert_eq!(
+            (integrity["test"].as_u64(), integrity["outside"].as_u64()),
+            (Some(1), Some(1))
+        );
+        assert_eq!(integrity["share"]["all"]["ratio"], 0.5);
+        assert_eq!(map["by_axis"]["rasis"]["security"]["test"], 1);
+        assert_eq!(map["by_axis"]["rasis"]["none"]["interview"], 1);
+        assert_eq!(map["by_axis"]["processes"]["development"]["test"], 1);
+        assert_eq!(map["by_axis"]["test_levels"]["system"]["test"], 1);
+        assert_eq!(
+            map["requirements"][0]["rasis"],
+            json!(["integrity", "security"])
+        );
+        assert_eq!(map["requirements"][2]["test_levels"], json!([]));
+    }
+
+    // spec: 043-N07
+    #[test]
+    fn lists_without_axes_are_counted_as_unassigned() {
+        let (config, server) = fake_agent(200, nine(false));
+        let map = read(Some(&config), query()).unwrap();
+        server.join().unwrap();
+        for axis in ["rasis", "processes", "test_levels"] {
+            let none = &map["by_axis"][axis]["none"];
+            let sum: u64 = ["test", "examine", "interview", "outside"]
+                .iter()
+                .map(|k| none[*k].as_u64().unwrap())
+                .sum();
+            assert_eq!(sum, 9, "{axis}");
+        }
+        assert_eq!(map["requirements"][0]["processes"], json!([]));
+    }
+
     #[test]
     fn all_faults_are_listed() {
         // 種類を足したのに TrialFault::ALL に足し忘れると、この match がコンパイルできない。

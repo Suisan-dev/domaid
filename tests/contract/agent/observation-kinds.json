@@ -73,7 +73,7 @@
   },
   {
     "id": "screen_structure",
-    "support": "recorded_only"
+    "support": "judged"
   },
   {
     "id": "http_exchanges",

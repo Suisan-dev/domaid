@@ -134,6 +134,91 @@ pub struct ScreenRef {
     pub step: String,
     pub phase: String,
     pub sha256: String,
+    /// その画面の入力欄の種類と名前の組。判定条件（`screen_field`）に使う。値は持たない。
+    /// 変更前の記録には無い（`None`）。入力欄が無い画面は空の配列。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<FieldKey>>,
+    /// 直前と同じ内容の画面のとき、入力欄の組を持つ参照の `<段階>:<手順>`。同じ組を参照ごとに複製しない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields_same_as: Option<String>,
+    /// 画面の記録が上限で切れていて、`fields` が全部ではない。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fields_truncated: bool,
+}
+
+/// 入力欄の種類（小文字）と名前。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldKey {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// 検査を通った画面の記録から、試行の記録に残す参照を作る。
+pub fn references(file: &ScreenFile) -> Vec<ScreenRef> {
+    // 直前と同じ内容の画面（`same_as`）は、内容を持つ元の画面の参照を指す。入力欄の組は複製しない。
+    let mut owners: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    file.screens
+        .iter()
+        .map(|s| {
+            let key = format!("{}:{}", s.phase, s.step);
+            let (fields, fields_same_as, cut) = match (&s.content, &s.same_as) {
+                (Some(content), _) => {
+                    let fields = content
+                        .frames
+                        .iter()
+                        .flat_map(|f| &f.fields)
+                        .map(|f| FieldKey {
+                            input_type: f.input_type.as_ref().map(|t| t.to_ascii_lowercase()),
+                            name: f.name.clone(),
+                        })
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect::<Vec<_>>();
+                    owners.insert(key.clone(), (key, content.truncated));
+                    (Some(fields), None, content.truncated)
+                }
+                (None, Some(same)) => match owners.get(same).cloned() {
+                    Some((owner, cut)) => {
+                        owners.insert(key, (owner.clone(), cut));
+                        (None, Some(owner), cut)
+                    }
+                    None => (None, None, true),
+                },
+                (None, None) => (None, None, true),
+            };
+            ScreenRef {
+                step: s.step.clone(),
+                phase: s.phase.clone(),
+                sha256: s.sha256.clone(),
+                fields,
+                fields_same_as,
+                fields_truncated: file.truncated || cut,
+            }
+        })
+        .collect()
+}
+
+/// 画面の入力欄の判定条件の文（`type=<種類>`、`name=<名前>`、その両方）を分ける。
+pub fn field_condition(text: &str) -> Option<(Option<&str>, Option<&str>)> {
+    let (mut kind, mut name) = (None, None);
+    for part in text.split(' ') {
+        let (key, value) = part.split_once('=')?;
+        if value.is_empty() || value.len() > 128 || !value.bytes().all(|b| b.is_ascii_graphic()) {
+            return None;
+        }
+        let slot = match key {
+            "type" => &mut kind,
+            "name" => &mut name,
+            _ => return None,
+        };
+        if slot.replace(value).is_some() {
+            return None;
+        }
+    }
+    (kind.is_some() || name.is_some()).then_some((kind, name))
 }
 
 /// 操作中のHTTPのやり取り1件。本文とクエリ文字列は持たない。
@@ -386,15 +471,7 @@ pub fn adopt(
     let _ = fs::remove_file(&raw);
     match result {
         Ok(file) => {
-            let refs: Vec<_> = file
-                .screens
-                .iter()
-                .map(|s| ScreenRef {
-                    step: s.step.clone(),
-                    phase: s.phase.clone(),
-                    sha256: s.sha256.clone(),
-                })
-                .collect();
+            let refs = references(&file);
             let note = format!(
                 "手順が完了した時点の画面の構造を{}件記録した{}。入力欄の値は記録していない",
                 refs.len(),
@@ -505,6 +582,46 @@ mod tests {
             screens,
             truncated: false,
         }
+    }
+
+    // spec: 007-B21
+    #[test]
+    fn references_carry_the_kinds_and_names_of_fields() {
+        let mut login = content(2);
+        login.frames[0].fields[0].input_type = Some("HIDDEN".into());
+        login.frames[0].fields[0].name = Some("to".into());
+        login.frames[0].fields[1].name = None;
+        let mut cut = content(1);
+        cut.truncated = true;
+        let checked = validate(
+            file(vec![
+                record("open", Some(login), None),
+                record("again", None, Some("action:open")),
+                record("cut", Some(cut), None),
+                record("empty", Some(content(0)), None),
+            ]),
+            "run-1",
+            &steps(&["open", "again", "cut", "empty"]),
+        )
+        .unwrap();
+        let refs = references(&checked);
+        let key = |t: &str, n: Option<&str>| FieldKey {
+            input_type: Some(t.into()),
+            name: n.map(String::from),
+        };
+        let expected = vec![key("hidden", Some("to")), key("password", None)];
+        assert_eq!(refs[0].fields.as_deref(), Some(expected.as_slice()));
+        // 直前と同じ内容の画面は、組を複製せず、元の画面の参照を指す。
+        assert!(refs[1].fields.is_none());
+        assert_eq!(refs[1].fields_same_as.as_deref(), Some("action:open"));
+        assert!(refs[0].fields_same_as.is_none());
+        assert!(!refs[0].fields_truncated && !refs[1].fields_truncated);
+        assert!(refs[2].fields_truncated);
+        assert_eq!(refs[3].fields.as_deref(), Some([].as_slice()));
+        // 記録のファイル全体が切れているときは、どの参照も切れた扱いにする。
+        let mut whole = checked.clone();
+        whole.truncated = true;
+        assert!(references(&whole).iter().all(|r| r.fields_truncated));
     }
 
     #[test]

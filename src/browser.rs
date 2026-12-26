@@ -928,6 +928,59 @@ pub fn evaluate(
             }
         };
     }
+    if check.method == CheckMethod::ScreenField {
+        // 対象は試験操作の手順。その手順が完了した時点の画面の、入力欄の種類と名前の組から探す。
+        let (Some(browser), Some(step), Some((kind, name))) = (
+            &phase.browser,
+            check.target.as_deref(),
+            crate::screen::field_condition(text),
+        ) else {
+            return missing();
+        };
+        // 直前と同じ内容の画面は、入力欄の組を持つ元の画面の参照から読む。
+        let Some((fields, truncated)) = browser
+            .screens
+            .iter()
+            .find(|s| s.step == step && s.phase == "action")
+            .and_then(|s| {
+                let owner = match &s.fields_same_as {
+                    Some(key) => browser
+                        .screens
+                        .iter()
+                        .find(|o| &format!("{}:{}", o.phase, o.step) == key)?,
+                    None => s,
+                };
+                Some((owner.fields.as_ref()?, s.fields_truncated))
+            })
+        else {
+            return missing();
+        };
+        let found = fields.iter().any(|f| {
+            kind.is_none_or(|k| {
+                f.input_type
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case(k))
+            }) && name.is_none_or(|n| f.name.as_deref() == Some(n))
+        });
+        if !found && truncated {
+            return (
+                Observed::NotObserved,
+                "画面の記録が上限で切れていて、無いとは判定しない".into(),
+            );
+        }
+        return (
+            if found == (check.expect == Expectation::Contains) {
+                Observed::Pass
+            } else {
+                Observed::Fail
+            },
+            format!(
+                "手順 {step} の画面の入力欄{}件に、{text} に当たるものが{}",
+                fields.len(),
+                if found { "ある" } else { "ない" }
+            ),
+        );
+    }
     if check.method == CheckMethod::HttpExchange {
         let (Some(browser), Some((kind, name))) = (&phase.browser, url_condition(text)) else {
             return missing();
@@ -1066,7 +1119,7 @@ pub fn evaluate(
             )
         }
         // 対象（target）を持たないので、上で判定している。
-        CheckMethod::SentMail | CheckMethod::HttpExchange => missing(),
+        CheckMethod::SentMail | CheckMethod::HttpExchange | CheckMethod::ScreenField => missing(),
         CheckMethod::BrowserCookieChange => {
             // 対象が1つ目の手順、文が2つ目の手順。どちらも試験操作で完了し、Cookie があったときだけ比べる。
             let tag = |id: &str| {

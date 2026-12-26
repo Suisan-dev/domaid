@@ -136,6 +136,7 @@ impl ObservationKind {
             CheckMethod::BrowserCookieChange => Self::BrowserCookie,
             CheckMethod::SentMail => Self::SentMail,
             CheckMethod::HttpExchange => Self::HttpExchanges,
+            CheckMethod::ScreenField => Self::ScreenStructure,
         }
     }
     pub fn support(self) -> Support {
@@ -161,8 +162,9 @@ impl ObservationKind {
             | Self::ProgramObservation
             | Self::ReportedObservation => Support::Judged,
             // やり取りのURL（Cookie の値とパラメータの名前）は判定条件に使える。ヘッダーの全件は記録だけ。
-            Self::HttpExchanges => Support::Judged,
-            Self::TrafficSummary | Self::ScreenStructure => Support::RecordedOnly,
+            // 画面の入力欄の種類と名前も判定条件に使える。ボタン・リンク・見出しは記録だけ。
+            Self::HttpExchanges | Self::ScreenStructure => Support::Judged,
+            Self::TrafficSummary => Support::RecordedOnly,
             Self::CodeInspection => Support::Inference,
             Self::NetworkPayload
             | Self::DistributedTrace
@@ -211,7 +213,7 @@ impl ObservationKind {
     pub fn note(self) -> &'static str {
         match (self, self.support()) {
             (Self::ScreenStructure, _) => {
-                "試行の記録に残るが、判定条件にはできない。入力欄の値は含まない"
+                "入力欄の種類と名前は、判定条件にできる。ボタン・リンク・見出しは記録に残るだけで、入力欄の値は含まない"
             }
             (Self::HttpExchanges, _) => {
                 "URLに出た Cookie の値とパラメータの名前は、判定条件にできる。メソッド・状態・ヘッダーの全件は記録に残るだけで、本文とパラメータの値は含まない"

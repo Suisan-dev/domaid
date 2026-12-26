@@ -505,7 +505,7 @@ mod tests {
                 requirement("r1", json!("database_rows"), json!("relay_cut"), n.clone(), false),
                 requirement("r2", json!("database_rows"), json!("process_kill"), n.clone(), true),
                 requirement("r3", json!("code_inspection"), n.clone(), n.clone(), true),
-                requirement("r4", json!("screen_structure"), n.clone(), n.clone(), true),
+                requirement("r4", json!("traffic_summary"), n.clone(), n.clone(), true),
                 requirement("r5", json!("network_payload"), n.clone(), n.clone(), true),
                 requirement("r6", json!("brand_new_kind"), n.clone(), n.clone(), true),
                 requirement("r7", n.clone(), n.clone(), json!("code"), true),
@@ -704,7 +704,7 @@ mod tests {
     // spec: 043-B03
     #[test]
     fn observations_domaid_cannot_judge_put_the_requirement_outside() {
-        for kind in ["network_payload", "brand_new_kind", "screen_structure"] {
+        for kind in ["network_payload", "brand_new_kind", "traffic_summary"] {
             let c = classify(Some(kind), None, None);
             assert_eq!(c.category, Category::Outside, "{kind}");
             assert_eq!(c.missing_observation.as_deref(), Some(kind));

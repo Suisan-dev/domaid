@@ -50,7 +50,7 @@
 | 043-V04 | 偽のAIエージェントが、`observation` と `confirm_by` の両方を持つ要求、どちらも無い要求、`requirements` が配列でない応答、知らない `confirm_by`（`guess`）の要求を返す | 要求の地図を読む | どれも内部のエラー（HTTP では 500）で、「AIエージェントの応答の形が不正」。部分的な地図を返さない | 単体 | 高 |
 | 043-B01 | `observation` が `Judged` の種類で、`needed_fault` が `relay_cut` | 区分を決める | 試す | 単体 | 高 |
 | 043-B02 | `observation` が `Judged` の種類で、`needed_fault` が `process_kill`（`TrialFault` に無い） | 区分を決める | 基盤の外。理由に `process_kill` が足りない故障として入る | 単体 | 高 |
-| 043-B03 | `observation` が `network_payload`（`Unsupported`）と、`brand_new_kind`（知らない種類）と、`screen_structure`（`RecordedOnly`） | 区分を決める | どれも基盤の外。理由に足りない観測の種類が入る | 単体 | 高 |
+| 043-B03 | `observation` が `network_payload`（`Unsupported`）と、`brand_new_kind`（知らない種類）と、`traffic_summary`（`RecordedOnly`。2026-12-27 に、`screen_structure` が判定に使えるようになったので例を替えた） | 区分を決める | どれも基盤の外。理由に足りない観測の種類が入る | 単体 | 高 |
 | 043-B04 | `observation` が `code_inspection` | 区分を決める | 調べる | 単体 | 中 |
 | 043-B05 | `observation` が無く、`confirm_by` が `declaration` | 区分を決める | 調べる。#261 ができるまで判定しないことを示す値が付く | 単体 | 中 |
 | 043-B06 | 基盤の外の要求が、足りない故障 `process_kill` で2件、足りない観測 `network_payload` で1件ある | 要求の地図を読む | 足りないものごとの件数の集計（`outside_reasons`）が `process_kill` 2・`network_payload` 1 | 単体 | 中 |

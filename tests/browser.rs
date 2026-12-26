@@ -1335,3 +1335,219 @@ fn a_sent_mail_check_is_judged_from_the_recorded_read() {
         Observed::Pass
     );
 }
+
+fn exchange(step: &str, parameters: &[&str], cookies: &[&str]) -> serde_json::Value {
+    json!({"step":step,"method":"GET","path":"/next","status":200,"resource":"document",
+        "headers":{},"cookies":[],"url_parameters":parameters,"cookies_in_url":cookies})
+}
+
+fn with_exchanges(observed: bool, limit: bool, exchanges: serde_json::Value) -> ContainerPhase {
+    with_browser(|b| {
+        b["steps"] = json!([{"id":"go","phase":"action","completed":true,"text":null,
+            "screenshot":null,"detail":"合成"}]);
+        b["exchanges"] = exchanges;
+        b["exchange_limit"] = json!(limit);
+        b["url_observed"] = json!(observed);
+    })
+}
+
+fn url_check(p: Option<&ContainerPhase>, expect: Expectation, text: &str) -> Observed {
+    let mut c = check(CheckMethod::HttpExchange, expect, "");
+    c.target = None;
+    evaluate(&c, p, text).0
+}
+
+// spec: 007-B16
+#[test]
+fn a_cookie_value_in_a_url_is_found_among_the_exchanges() {
+    let leaked = with_exchanges(
+        true,
+        false,
+        json!([
+            exchange("go", &[], &[]),
+            exchange("go", &["next"], &["SESSION"])
+        ]),
+    );
+    let text = "cookie_in_url=SESSION";
+    assert_eq!(
+        url_check(Some(&leaked), Expectation::Contains, text),
+        Observed::Pass
+    );
+    assert_eq!(
+        url_check(Some(&leaked), Expectation::NotContains, text),
+        Observed::Fail
+    );
+    let clean = with_exchanges(true, false, json!([exchange("go", &["next"], &["theme"])]));
+    assert_eq!(
+        url_check(Some(&clean), Expectation::Contains, text),
+        Observed::Fail
+    );
+    assert_eq!(
+        url_check(Some(&clean), Expectation::NotContains, text),
+        Observed::Pass
+    );
+}
+
+// spec: 007-B17
+#[test]
+fn a_url_parameter_name_is_found_among_the_exchanges() {
+    let p = with_exchanges(true, false, json!([exchange("go", &["page", "sid"], &[])]));
+    assert_eq!(
+        url_check(Some(&p), Expectation::Contains, "url_parameter=sid"),
+        Observed::Pass
+    );
+    assert_eq!(
+        url_check(Some(&p), Expectation::NotContains, "url_parameter=sid"),
+        Observed::Fail
+    );
+    assert_eq!(
+        url_check(Some(&p), Expectation::NotContains, "url_parameter=token"),
+        Observed::Pass
+    );
+    // 名前は、大文字と小文字を区別して比べる。
+    assert_eq!(
+        url_check(Some(&p), Expectation::Contains, "url_parameter=SID"),
+        Observed::Fail
+    );
+}
+
+// spec: 007-B18
+#[test]
+fn urls_that_were_not_recorded_or_were_cut_off_are_not_observed() {
+    let text = "cookie_in_url=SESSION";
+    let unrecorded = with_exchanges(false, false, json!([exchange("go", &[], &[])]));
+    let none = with_exchanges(true, false, json!([]));
+    let cut = with_exchanges(true, true, json!([exchange("go", &[], &[])]));
+    for p in [Some(&unrecorded), Some(&none), Some(&cut), None] {
+        for expect in [Expectation::NotContains, Expectation::Contains] {
+            assert_eq!(url_check(p, expect, text), Observed::NotObserved);
+        }
+    }
+    // 1件のやり取りで、URL の名前の一部を記録に入れなかった。
+    let mut names_cut = exchange("go", &["page"], &[]);
+    names_cut["url_names_truncated"] = json!(true);
+    let names_cut = with_exchanges(true, false, json!([names_cut]));
+    for text in [text, "url_parameter=sid"] {
+        assert_eq!(
+            url_check(Some(&names_cut), Expectation::NotContains, text),
+            Observed::NotObserved
+        );
+    }
+    assert_eq!(
+        url_check(
+            Some(&names_cut),
+            Expectation::Contains,
+            "url_parameter=page"
+        ),
+        Observed::Pass
+    );
+    // 上限で切れていても、見つかったものは判定できる。
+    let cut_found = with_exchanges(true, true, json!([exchange("go", &[], &["SESSION"])]));
+    assert_eq!(
+        url_check(Some(&cut_found), Expectation::Contains, text),
+        Observed::Pass
+    );
+    assert_eq!(
+        url_check(Some(&cut_found), Expectation::NotContains, text),
+        Observed::Fail
+    );
+}
+
+// spec: 007-V12
+#[test]
+fn a_url_condition_must_have_a_known_form() {
+    let recipe = |with_browser: bool, check: serde_json::Value| {
+        let mut value = json!({
+            "schema_version":1,"check_id":"c",
+            "source":{"repository":"example/app","commit":"a".repeat(40),"path":"app.py","line":1,"end_line":1},
+            "runtime":"browser","entrypoint":"/","args":[],"input":{},
+            "criterion":{"assertion":"eel.trial","subject":"c"},"timeout_ms":5000,
+            "trial":{"schema_version":1,"fault":"normal","storage":null,"readback":null,"checks":[check]},
+            "containers":serde_json::to_value(containers()).unwrap(),
+            "browser":serde_json::to_value(spec()).unwrap()
+        });
+        if !with_browser {
+            value["browser"] = json!(null);
+            value["runtime"] = json!("http");
+            value["http"] = json!({"service":"web","method":"GET","path":"/"});
+        }
+        serde_json::from_value::<domaid::execution::Recipe>(value)
+            .map_err(std::io::Error::other)
+            .and_then(|r| domaid::execution::validate_recipe(&r))
+    };
+    let url = |expect: &str, text: serde_json::Value, target: serde_json::Value| json!({"id":"u","scope":"URL","method":"http_exchange","expect":expect,"text":text,"target":target});
+    recipe(
+        true,
+        url("not_contains", json!("cookie_in_url=SESSION"), json!(null)),
+    )
+    .unwrap();
+    recipe(
+        true,
+        url("contains", json!("url_parameter=sid"), json!(null)),
+    )
+    .unwrap();
+    recipe(
+        true,
+        url(
+            "not_contains",
+            json!("cookie_in_url=__Host-session"),
+            json!(null),
+        ),
+    )
+    .unwrap();
+    for (expect, text, target) in [
+        ("not_contains", json!("cookie=SESSION"), json!(null)),
+        ("not_contains", json!("cookie_in_url="), json!(null)),
+        ("not_contains", json!("cookie_in_url=a b"), json!(null)),
+        ("not_contains", json!("url_parameter=a=b"), json!(null)),
+        ("not_contains", json!("SESSION"), json!(null)),
+        ("not_contains", json!(null), json!(null)),
+        ("equal", json!("cookie_in_url=SESSION"), json!(null)),
+        ("zero", json!("cookie_in_url=SESSION"), json!(null)),
+        ("not_contains", json!("cookie_in_url=SESSION"), json!("go")),
+    ] {
+        assert!(
+            recipe(true, url(expect, text.clone(), target)).is_err(),
+            "{expect} {text}"
+        );
+    }
+    // ブラウザの設定が無い試行。
+    assert!(
+        recipe(
+            false,
+            url("not_contains", json!("cookie_in_url=SESSION"), json!(null))
+        )
+        .is_err()
+    );
+}
+
+// spec: 007-V13
+#[test]
+fn url_names_beyond_the_limits_are_rejected() {
+    let actions: std::collections::BTreeSet<&str> = ["go"].into();
+    let validate = |parameters: Vec<String>, cookies: Vec<String>| {
+        let record: domaid::screen::ExchangeRecord = serde_json::from_value(json!({
+            "step":"go","method":"GET","path":"/next","status":200,"resource":"document",
+            "headers":{},"cookies":[],"url_parameters":parameters,"cookies_in_url":cookies}))
+        .unwrap();
+        domaid::screen::validate_exchanges(&[record], &actions)
+    };
+    validate(vec!["sid".into(); 1], vec!["SESSION".into()]).unwrap();
+    assert!(validate((0..65).map(|i| format!("p{i}")).collect(), vec![]).is_err());
+    assert!(validate(vec!["x".repeat(129)], vec![]).is_err());
+    assert!(validate(vec![], (0..33).map(|i| format!("c{i}")).collect()).is_err());
+    assert!(validate(vec![], vec!["x".repeat(129)]).is_err());
+}
+
+// spec: 007-D02
+#[test]
+fn exchanges_recorded_before_url_names_keep_their_shape() {
+    let before = json!({"step":"go","method":"GET","path":"/next","status":200,
+        "resource":"document","headers":{},"cookies":[]});
+    let record: domaid::screen::ExchangeRecord = serde_json::from_value(before).unwrap();
+    assert!(record.url_parameters.is_empty() && record.cookies_in_url.is_empty());
+    let saved = serde_json::to_value(&record).unwrap();
+    assert!(saved.get("url_parameters").is_none() && saved.get("cookies_in_url").is_none());
+    let report = serde_json::to_value(phase().browser.unwrap()).unwrap();
+    assert!(report.get("url_observed").is_none());
+}

@@ -161,6 +161,7 @@ mod tests {
             detail: String::new(),
             exchanges: vec![],
             exchange_limit: false,
+            url_observed: false,
             screens: vec![],
             screens_note: String::new(),
         };
@@ -216,6 +217,7 @@ mod tests {
             detail: String::new(),
             exchanges: vec![],
             exchange_limit: false,
+            url_observed: false,
             screens,
             screens_note: String::new(),
         };

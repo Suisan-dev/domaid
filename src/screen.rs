@@ -159,6 +159,15 @@ pub struct ExchangeRecord {
     /// 値を追跡する試行で、応答の本文を読めなかった。`response_slots` の空は、値がないことを意味しない。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub response_unread: bool,
+    /// URL のパラメータの名前（クエリと、パスの `;名前=値`）。値は持たない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub url_parameters: Vec<String>,
+    /// その時点で対象へ送られる Cookie のうち、値が URL のパスかクエリに含まれていたものの名前。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cookies_in_url: Vec<String>,
+    /// 名前が上限を超え、`url_parameters` か `cookies_in_url` の一部を記録に入れなかった。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub url_names_truncated: bool,
 }
 
 fn short(value: &str, max: usize) -> io::Result<()> {
@@ -285,6 +294,18 @@ pub fn validate_exchanges(
             return Err(invalid(
                 "HTTPのやり取りの、値の出現の記録が上限を超えています",
             ));
+        }
+        if exchange.url_parameters.len() > 64 || exchange.cookies_in_url.len() > 32 {
+            return Err(invalid(
+                "HTTPのやり取りの、URLの名前の記録が上限を超えています",
+            ));
+        }
+        for name in exchange
+            .url_parameters
+            .iter()
+            .chain(&exchange.cookies_in_url)
+        {
+            short(name, 128)?;
         }
         for slot in exchange
             .request_slots
@@ -623,6 +644,9 @@ mod tests {
             request_slots: vec![],
             response_slots: vec![],
             response_unread: false,
+            url_parameters: vec![],
+            cookies_in_url: vec![],
+            url_names_truncated: false,
         };
         let actions: BTreeSet<&str> = ["save"].into();
         assert!(validate_exchanges(&[exchange("save", "content-type")], &actions).is_ok());

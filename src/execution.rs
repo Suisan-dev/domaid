@@ -397,6 +397,8 @@ pub fn validate_recipe(recipe: &Recipe) -> io::Result<()> {
                             && matches!(s.action, crate::browser::Action::ReadAttribute { .. })
                     })
                 }),
+                // URL の条件は、ブラウザの試験操作のやり取りからだけ観測できる。
+                CheckMethod::HttpExchange => recipe.browser.is_some(),
                 // 2つの手順は、別々の、同じ名前の Cookie を読む試験操作の手順に限る。
                 CheckMethod::BrowserCookieChange => recipe.browser.as_ref().is_some_and(|b| {
                     let name_of = |id: Option<&str>| {

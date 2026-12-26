@@ -108,6 +108,7 @@ pub enum CheckMethod {
     BrowserHeader,
     BrowserCookieChange,
     SentMail,
+    HttpExchange,
 }
 impl CheckMethod {
     /// 誰の観測かを示す。対象の報告と基盤の読み出しを同じ扱いにしない。
@@ -125,6 +126,9 @@ impl CheckMethod {
             Self::BrowserHeader => "試験操作中にブラウザが受け取ったHTTP応答のヘッダー",
             Self::BrowserCookieChange => "2つの手順の時点の Cookie の値が同じか（値は記録しない）",
             Self::SentMail => "対象が試験用の受け口へ送ったメール",
+            Self::HttpExchange => {
+                "試験操作中のHTTPのやり取りのURL（Cookie の値とパラメータの名前）"
+            }
             Self::ServerHttp => "基盤が試験用サーバーへ直接要求して読み出した応答",
             Self::BrowserText => "試験用ブラウザで読み出した表示の文字列",
             Self::BrowserResponse => "試験操作中にブラウザが受け取ったHTTP応答",
@@ -434,6 +438,17 @@ pub fn validate(
                 if text_ok && check.relation.is_none() => {}
             (CheckMethod::BrowserCookieChange, Expectation::Equal | Expectation::NotEqual)
                 if text_ok && check.target.is_some() && check.relation.is_none() => {}
+            (CheckMethod::HttpExchange, Expectation::Contains | Expectation::NotContains)
+                if text_ok
+                    && check.target.is_none()
+                    && check.relation.is_none()
+                    && crate::browser::url_condition(check.text.as_deref().unwrap_or(""))
+                        .is_some() => {}
+            (CheckMethod::HttpExchange, _) => {
+                return Err(invalid(
+                    "URLの条件は、cookie_in_url=・url_parameter= の形と、含む・含まないで指定してください",
+                ));
+            }
             (CheckMethod::SentMail, expect)
                 if text_ok
                     && check.target.is_none()
@@ -492,6 +507,7 @@ pub fn validate(
                 | CheckMethod::BrowserHeader
                 | CheckMethod::BrowserCookieChange
                 | CheckMethod::SentMail
+                | CheckMethod::HttpExchange
                 | CheckMethod::DatabaseRows
                 | CheckMethod::DatabaseRelation
         ) && !has_containers
@@ -904,7 +920,7 @@ pub fn evaluate(spec: &TrialSpec, test_value: &str, out: &Outputs) -> Vec<CheckR
                     }
                     None => (Observed::NotObserved, "コンテナの記録がない".into()),
                 },
-                CheckMethod::BrowserCanvas | CheckMethod::ServerHttp | CheckMethod::BrowserText | CheckMethod::BrowserResponse | CheckMethod::BrowserAttribute | CheckMethod::BrowserHeader | CheckMethod::BrowserCookieChange | CheckMethod::SentMail | CheckMethod::DatabaseRows | CheckMethod::DatabaseRelation =>
+                CheckMethod::BrowserCanvas | CheckMethod::ServerHttp | CheckMethod::BrowserText | CheckMethod::BrowserResponse | CheckMethod::BrowserAttribute | CheckMethod::BrowserHeader | CheckMethod::BrowserCookieChange | CheckMethod::SentMail | CheckMethod::HttpExchange | CheckMethod::DatabaseRows | CheckMethod::DatabaseRelation =>
                     crate::browser::evaluate(check, out.containers, &text),
                 CheckMethod::DatabaseQuery => {
                     match out.containers.and_then(|c| c.database_query.as_deref()) {
@@ -1139,6 +1155,9 @@ pub fn describe(check: &TrialCheck, spec: &TrialSpec) -> String {
         ),
         CheckMethod::BrowserHeader => {
             format!("ブラウザが受け取ったHTTP応答のヘッダーに{text}{has}")
+        }
+        CheckMethod::HttpExchange => {
+            format!("試験操作中のHTTPのやり取りのURLに、{text} に当たるもの{has}")
         }
         CheckMethod::SentMail => format!(
             "対象が受け口へ送ったメールが、条件 {text} に{}",

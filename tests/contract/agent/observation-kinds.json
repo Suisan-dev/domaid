@@ -77,7 +77,7 @@
   },
   {
     "id": "http_exchanges",
-    "support": "recorded_only"
+    "support": "judged"
   },
   {
     "id": "program_observation",

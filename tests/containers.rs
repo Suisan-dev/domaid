@@ -2769,7 +2769,7 @@ fn mail_recipe(text: &str, expect: Expectation, sink: Option<Service>, named: &s
 // spec: 007-V10
 #[test]
 fn a_sent_mail_condition_must_have_a_known_form() {
-    let sink = || Some(mail_sink(ServiceRole::Other, 8025));
+    let sink = || Some(mail_sink(ServiceRole::Other, 1025));
     for (text, expect) in [
         ("count=1", Expectation::Equal),
         ("count=0", Expectation::NotEqual),
@@ -2805,7 +2805,7 @@ fn a_sent_mail_condition_needs_a_mail_sink_that_can_be_read() {
     let ok = mail_recipe(
         "count=1",
         Expectation::Equal,
-        Some(mail_sink(ServiceRole::Other, 8025)),
+        Some(mail_sink(ServiceRole::Other, 1025)),
         "mail",
     );
     validate_recipe(&ok).unwrap();
@@ -2813,7 +2813,7 @@ fn a_sent_mail_condition_needs_a_mail_sink_that_can_be_read() {
     let none = mail_recipe(
         "count=1",
         Expectation::Equal,
-        Some(mail_sink(ServiceRole::Other, 8025)),
+        Some(mail_sink(ServiceRole::Other, 1025)),
         "",
     );
     let error = validate_recipe(&none).unwrap_err().to_string();
@@ -2826,7 +2826,7 @@ fn a_sent_mail_condition_needs_a_mail_sink_that_can_be_read() {
     let mut hidden = mail_recipe(
         "count=1",
         Expectation::Equal,
-        Some(mail_sink(ServiceRole::Other, 8025)),
+        Some(mail_sink(ServiceRole::Other, 1025)),
         "mail",
     );
     {
@@ -2835,4 +2835,171 @@ fn a_sent_mail_condition_needs_a_mail_sink_that_can_be_read() {
         sink.ready = ReadyCheck::Completed;
     }
     assert!(validate_recipe(&hidden).is_err());
+}
+
+const MAILPIT: &str =
+    "axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68";
+const PYTHON: &str =
+    "python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e";
+
+/// 架空の対象。POST を受けると、本文の名前を件名に入れた通知のメールを1通送る。
+/// `STRIP_NEWLINES=1` のときは名前から改行を除く。`SEND_MAIL=0` のときは送らない。
+const NOTIFY_APP: &str = r#"import os, smtplib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+STRIP = os.environ.get("STRIP_NEWLINES") == "1"
+SEND = os.environ.get("SEND_MAIL", "1") == "1"
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+
+    def do_POST(self):
+        name = self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode()
+        if STRIP:
+            name = name.replace("\r", "").replace("\n", "")
+        if SEND:
+            message = (
+                "From: notice@example.invalid\r\nTo: taro@example.invalid\r\n"
+                f"Subject: changed by {name}\r\n\r\nYour setting was changed. EEL-BODY-MARK\r\n"
+            )
+            with smtplib.SMTP("mail", 1025, timeout=10) as smtp:
+                smtp.sendmail("notice@example.invalid", ["taro@example.invalid"], message.encode())
+        self.send_response(200); self.end_headers(); self.wfile.write(b"done")
+
+HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+"#;
+
+fn notify_trial(env: &[(&str, &str)]) -> (RunResult, ContainerPhase) {
+    let (directory, root, _) = fixture();
+    fs::write(root.join("notify.py"), NOTIFY_APP).unwrap();
+    // 名前の後ろに、改行と Bcc のヘッダーを付けた入力。
+    fs::write(
+        root.join("input.txt"),
+        "EEL-NAME\r\nBcc: evil@example.invalid",
+    )
+    .unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "notify"]);
+    let commit = git(&root, &["rev-parse", "HEAD"]);
+    let mut mail = nginx("mail", ServiceRole::Other);
+    mail.image = MAILPIT.into();
+    mail.expose = 1025;
+    mail.ready = ReadyCheck::Tcp;
+    mail.ready_timeout_ms = 60000;
+    let mut app = nginx("app", ServiceRole::App);
+    app.image = PYTHON.into();
+    app.expose = 8080;
+    app.command = vec!["python".into(), "/app/notify.py".into()];
+    app.files = vec![FileMount {
+        from: "notify.py".into(),
+        to: "/app/notify.py".into(),
+    }];
+    app.env = env
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    app.start_after = vec!["mail".into()];
+    app.ready_timeout_ms = 60000;
+    let sent = |id: &str, expect, text: &str| {
+        // 範囲は条件ごとに分ける（同じ範囲の条件が食い違うと、試行は「判定できない」になる）。
+        let mut c = check(
+            id,
+            &format!("通知のメール（{id}）"),
+            CheckMethod::SentMail,
+            expect,
+            text,
+        );
+        c.target = None;
+        c
+    };
+    let mut recipe = recipe(
+        &commit,
+        vec![mail, app],
+        TrialFault::Normal,
+        vec![
+            sent("one", Expectation::Equal, "count=1"),
+            sent("to", Expectation::Contains, "to=taro@example.invalid"),
+            sent("no-bcc", Expectation::NotContains, "header=bcc"),
+            sent("body", Expectation::Contains, "body=EEL-BODY-MARK"),
+        ],
+    );
+    recipe.containers.as_mut().unwrap().mail = Some(domaid::mail_sink::MailSink {
+        service: "mail".into(),
+    });
+    recipe.http = Some(HttpOp {
+        service: "app".into(),
+        method: "POST".into(),
+        path: "/notify".into(),
+        body_file: Some("input.txt".into()),
+        content_type: Some("text/plain".into()),
+    });
+    recipe.entrypoint = "/notify".into();
+    recipe.timeout_ms = 60000;
+    let result = execute(
+        &root,
+        &directory.join("runs"),
+        recipe,
+        Condition {
+            id: "web".into(),
+            version: 1,
+            text: "設定を変えたとき、登録済みの宛先へ通知が1通届き、入力でヘッダーが増えない"
+                .into(),
+            origin: "試験".into(),
+            kind: ConditionKind::Custom,
+        },
+        None,
+    )
+    .unwrap();
+    let trace: ExecutionTrace =
+        serde_json::from_str(&fs::read_to_string(result.directory.join("execution.json")).unwrap())
+            .unwrap();
+    let phase = trace.containers.expect("containers");
+    assert!(phase.leftovers.is_empty(), "{:?}", phase.leftovers);
+    (result, phase)
+}
+
+// spec: 007-R10
+#[test]
+#[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
+fn sent_mail_is_read_from_the_mail_sink() {
+    if !docker_available() {
+        return;
+    }
+    // 改行を除く対象：通知が1通届き、ヘッダーは増えない。
+    let (safe, phase) = notify_trial(&[("STRIP_NEWLINES", "1")]);
+    let mail = phase.mail.expect("mail");
+    assert!(mail.performed, "{}", mail.detail);
+    assert_eq!(mail.count, Some(1));
+    assert_eq!(mail.messages[0].recipients, vec!["taro@example.invalid"]);
+    assert!(!mail.messages[0].header_names.contains(&"bcc".to_string()));
+    assert_eq!(
+        safe.assessment.verdict,
+        Verdict::Satisfied,
+        "{}",
+        safe.assessment.reason
+    );
+    // 記録に、本文と件名の値が無い。
+    let recorded = serde_json::to_string(&mail).unwrap();
+    assert!(!recorded.contains("Your setting") && !recorded.contains("EEL-NAME"));
+
+    // 改行を除かない対象：入力で Bcc のヘッダーが増える。
+    let (unsafe_run, phase) = notify_trial(&[]);
+    let mail = phase.mail.expect("mail");
+    assert_eq!(mail.count, Some(1));
+    assert!(mail.messages[0].header_names.contains(&"bcc".to_string()));
+    assert_eq!(
+        unsafe_run.assessment.verdict,
+        Verdict::NotSatisfied,
+        "{} {:?}",
+        unsafe_run.assessment.reason,
+        mail
+    );
+
+    // 送らない対象：受け口は読めて0通。件数の条件を満たさないので「満たさない」。
+    // 中身の条件は観測できなかった（満たしたことにはならない）。
+    let (silent, phase) = notify_trial(&[("SEND_MAIL", "0")]);
+    let mail = phase.mail.expect("mail");
+    assert!(mail.performed && mail.count == Some(0));
+    assert_eq!(silent.assessment.verdict, Verdict::NotSatisfied);
 }

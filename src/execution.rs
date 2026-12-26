@@ -349,6 +349,17 @@ pub fn validate_recipe(recipe: &Recipe) -> io::Result<()> {
                 "出所の記録が、レシピにない判定条件 {id} を指しています"
             )));
         }
+        // メールの判定条件は、受け口のコンテナを指定した試行でだけ観測できる。
+        if trial
+            .checks
+            .iter()
+            .any(|c| c.method == crate::trial::CheckMethod::SentMail)
+            && !recipe.containers.as_ref().is_some_and(|c| c.mail.is_some())
+        {
+            return Err(invalid(
+                "メールの判定条件には、コンテナの設定にメールの受け口（mail）が必要です",
+            ));
+        }
         for check in &trial.checks {
             use crate::trial::CheckMethod;
             let valid = match check.method {
@@ -1482,6 +1493,29 @@ pub fn execute_with_dependencies(
         }
         _ => vec![],
     };
+    // 操作（ブラウザの試験操作か、基盤のHTTP操作）をした試行だけ、受け口に届いたメールを読む。
+    let mail = match (
+        recipe.containers.as_ref().and_then(|c| c.mail.as_ref()),
+        session.as_ref(),
+    ) {
+        (Some(sink), Some(session))
+            if http_result.is_some()
+                || browser_report
+                    .as_ref()
+                    .is_some_and(|r| r.prepared && r.steps.iter().any(|s| s.phase == "action")) =>
+        {
+            let (headers, body) = crate::mail_sink::needles(
+                recipe.trial.as_ref().map_or(&[], |t| t.checks.as_slice()),
+                &test_value,
+            );
+            Some(crate::mail_sink::read(
+                |path| session.fetch_inside(&sink.service, crate::mail_sink::API_PORT, path),
+                &headers,
+                &body,
+            ))
+        }
+        _ => None,
+    };
     let database_query = session.as_ref().and_then(|s| s.query_database());
     // 操作した試行だけ、操作の後のDBを調べる。操作していない試行の探索は意味を持たない。
     let scan_after = match session.as_ref() {
@@ -1514,6 +1548,7 @@ pub fn execute_with_dependencies(
         phase.database_reads = database_reads;
         phase.database_reads_before = database_reads_before;
         phase.http_reads = http_reads;
+        phase.mail = mail;
         if !tracked.is_empty() {
             phase.value_trace = Some(crate::tracking::trace(
                 &tracked,

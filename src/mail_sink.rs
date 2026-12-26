@@ -4,7 +4,7 @@
 //! 本文とヘッダーの値は記録しない（docs/understand-and-test.md の「対象が送ったメールの観測」）。
 use crate::trial::{CheckMethod, Expectation, Observed, TrialCheck};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, io, time::Duration};
+use std::{collections::BTreeSet, io};
 
 /// 中身を読むメールの上限。これより多く届いた試行では、見つからなかったことを判定しない。
 pub const MAX_MESSAGES: usize = 20;
@@ -78,8 +78,11 @@ pub fn condition(text: &str) -> Option<Condition<'_>> {
 
 /// 文と期待の組み合わせが、判定できる形か。
 pub fn accepts(text: &str, expect: Expectation) -> bool {
-    let _ = (text, expect);
-    true
+    match condition(text) {
+        Some(Condition::Count(_)) => matches!(expect, Expectation::Equal | Expectation::NotEqual),
+        Some(_) => matches!(expect, Expectation::Contains | Expectation::NotContains),
+        None => false,
+    }
 }
 
 /// 判定条件が指定した、ヘッダーの値と本文から探す文字列。
@@ -100,23 +103,13 @@ pub fn needles(checks: &[TrialCheck], test_value: &str) -> (Vec<String>, Vec<Str
     (headers.into_iter().collect(), body.into_iter().collect())
 }
 
-fn get(agent: &ureq::Agent, port: u16, path: &str) -> io::Result<serde_json::Value> {
-    let mut response = agent
-        .get(&format!("http://127.0.0.1:{port}{path}"))
-        .call()
-        .map_err(io::Error::other)?;
-    if response.status().as_u16() != 200 {
-        return Err(io::Error::other(format!(
-            "受け口が状態 {} を返しました",
-            response.status().as_u16()
-        )));
+/// 受け口（Mailpit）がコンテナの中で API を待ち受けるポート。
+pub const API_PORT: u16 = 8025;
+
+fn json(bytes: Vec<u8>) -> io::Result<serde_json::Value> {
+    if bytes.len() as u64 > MAX_BODY {
+        return Err(io::Error::other("受け口の応答が上限を超えました"));
     }
-    let bytes = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_BODY)
-        .read_to_vec()
-        .map_err(io::Error::other)?;
     serde_json::from_slice(&bytes).map_err(io::Error::other)
 }
 
@@ -132,22 +125,140 @@ fn addresses(message: &serde_json::Value) -> Vec<String> {
     found.into_iter().take(100).collect()
 }
 
-/// 受け口の API（ホストの `port`）から、届いたメールを読む。
-pub fn read(port: u16, header_needles: &[String], body_needles: &[String]) -> MailRead {
-    let _ = (port, header_needles, body_needles);
-    MailRead::default()
+/// 受け口の API から、届いたメールを読む。`fetch` は、API のパスを受け取って応答の本文を返す。
+pub fn read(
+    fetch: impl Fn(&str) -> io::Result<Vec<u8>>,
+    header_needles: &[String],
+    body_needles: &[String],
+) -> MailRead {
+    let mut read = MailRead::default();
+    let result = (|| -> io::Result<()> {
+        let get = |path: &str| fetch(path).and_then(json);
+        let list = get(&format!("/api/v1/messages?limit={MAX_MESSAGES}"))?;
+        let invalid = || io::Error::other("受け口の応答の形が違います");
+        let total = list["total"].as_u64().ok_or_else(invalid)?;
+        let summaries = list["messages"].as_array().ok_or_else(invalid)?;
+        let mut messages = vec![];
+        for summary in summaries.iter().take(MAX_MESSAGES) {
+            let id = summary["ID"]
+                .as_str()
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 64
+                        && id.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+                .ok_or_else(invalid)?;
+            let headers = get(&format!("/api/v1/message/{id}/headers"))?;
+            let headers = headers.as_object().ok_or_else(invalid)?;
+            let detail = get(&format!("/api/v1/message/{id}"))?;
+            let values = headers
+                .values()
+                .flat_map(|v| v.as_array().into_iter().flatten())
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>();
+            let bodies = [detail["Text"].as_str(), detail["HTML"].as_str()];
+            messages.push(MailMessage {
+                recipients: addresses(&detail),
+                header_names: headers
+                    .keys()
+                    .filter(|k| k.len() <= 128)
+                    .map(|k| k.to_ascii_lowercase())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .take(200)
+                    .collect(),
+                header_hits: header_needles
+                    .iter()
+                    .filter(|n| values.iter().any(|v| v.contains(n.as_str())))
+                    .cloned()
+                    .collect(),
+                body_hits: body_needles
+                    .iter()
+                    .filter(|n| bodies.iter().flatten().any(|b| b.contains(n.as_str())))
+                    .cloned()
+                    .collect(),
+            });
+        }
+        read.truncated = total > messages.len() as u64;
+        read.count = Some(total);
+        read.messages = messages;
+        read.performed = true;
+        read.detail = "基盤が受け口の API から、届いたメールの件数・宛先・ヘッダーの名前を読んだ。本文とヘッダーの値は記録していない".into();
+        Ok(())
+    })();
+    if let Err(error) = result {
+        read = MailRead {
+            detail: format!("受け口のメールを読めなかった: {error}"),
+            ..MailRead::default()
+        };
+    }
+    read
 }
 
 /// 読んだ記録と判定条件を照合する。`text` は試験値を置き換えた後の文。
 pub fn judge(read: Option<&MailRead>, expect: Expectation, text: &str) -> (Observed, String) {
-    let _ = (read, expect, text);
-    (Observed::NotObserved, String::new())
+    let missing = |why: &str| (Observed::NotObserved, why.to_owned());
+    let Some(read) = read.filter(|r| r.performed) else {
+        return missing("受け口のメールを読めていない");
+    };
+    let (Some(condition), Some(count)) = (condition(text), read.count) else {
+        return missing("メールの判定条件の文を読めない");
+    };
+    let verdict = |pass: bool| if pass { Observed::Pass } else { Observed::Fail };
+    if let Condition::Count(wanted) = condition {
+        return (
+            verdict((count == wanted) == (expect == Expectation::Equal)),
+            format!("受け口に届いたメールは{count}通"),
+        );
+    }
+    if count == 0 {
+        return missing("メールが1通も届いていないので、中身の条件は判定しない");
+    }
+    let found = read.messages.iter().any(|m| match condition {
+        Condition::To(address) => m.recipients.iter().any(|r| r.eq_ignore_ascii_case(address)),
+        Condition::Header(name) => m.header_names.iter().any(|h| h.eq_ignore_ascii_case(name)),
+        Condition::Headers(value) => m.header_hits.iter().any(|h| h == value),
+        Condition::Body(value) => m.body_hits.iter().any(|h| h == value),
+        Condition::Count(_) => false,
+    });
+    if !found && read.truncated {
+        return missing("届いたメールの一部しか読んでいないので、無いとは判定しない");
+    }
+    (
+        verdict(found == (expect == Expectation::Contains)),
+        format!(
+            "届いたメール{count}通のうち、条件に合うものが{}",
+            if found { "ある" } else { "ない" }
+        ),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+    use std::time::Duration;
+
+    /// 架空の受け口へ HTTP で取りに行く。実際の試行では、基盤がコンテナの中から読む。
+    fn read(port: u16, header_needles: &[String], body_needles: &[String]) -> MailRead {
+        let fetch = |path: &str| -> io::Result<Vec<u8>> {
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .proxy(None)
+                .http_status_as_error(false)
+                .timeout_global(Some(Duration::from_secs(10)))
+                .build()
+                .into();
+            let mut response = agent
+                .get(&format!("http://127.0.0.1:{port}{path}"))
+                .call()
+                .map_err(io::Error::other)?;
+            if response.status().as_u16() != 200 {
+                return Err(io::Error::other("受け口がエラーの状態を返しました"));
+            }
+            response.body_mut().read_to_vec().map_err(io::Error::other)
+        };
+        super::read(fetch, header_needles, body_needles)
+    }
 
     /// 受け口の API の代わりに、決めた応答を返すサーバー。届いたパスごとに応答を返し、`requests` 回で終わる。
     fn fake_sink(

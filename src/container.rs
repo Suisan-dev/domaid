@@ -700,6 +700,18 @@ pub fn validate_spec(spec: &ContainerSpec) -> io::Result<()> {
     if databases > 1 {
         return Err(invalid("データベースの役割のコンテナは1件にしてください"));
     }
+    if let Some(mail) = &spec.mail
+        && !spec.services.iter().any(|s| {
+            s.name == mail.service
+                && s.role == ServiceRole::Other
+                && s.expose != 0
+                && s.ready != ReadyCheck::Completed
+        })
+    {
+        return Err(invalid(
+            "メールの受け口（mail）は、ポートを公開する「その他」の役割のコンテナを指定してください",
+        ));
+    }
     if let Some(relay) = &spec.relay {
         if spec.egress != Egress::Blocked
             || !spec
@@ -1717,6 +1729,35 @@ impl Session {
             .filter(|s| s.port != 0)
             .map(|s| (s.spec.name.clone(), s.port))
             .collect()
+    }
+
+    /// コンテナの中から、そのコンテナ自身の HTTP の待ち受けを読む。ホストへ公開していないポートに使う。
+    /// コンテナのイメージに `wget` が要る。
+    pub fn fetch_inside(&self, name: &str, port: u16, path: &str) -> io::Result<Vec<u8>> {
+        let service = self
+            .services
+            .iter()
+            .find(|s| s.spec.name == name)
+            .ok_or_else(|| invalid(format!("コンテナ {name} がありません")))?;
+        let url = format!("http://127.0.0.1:{port}{path}");
+        let output = docker(&[
+            "exec",
+            &service.container,
+            "wget",
+            "-q",
+            "-T",
+            "10",
+            "-O",
+            "-",
+            &url,
+        ])?;
+        if !output.status.success() {
+            return Err(io::Error::other(format!(
+                "コンテナ {name} の中からの読み出しに失敗しました: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(output.stdout)
     }
 
     pub fn port_of(&self, name: &str) -> io::Result<u16> {

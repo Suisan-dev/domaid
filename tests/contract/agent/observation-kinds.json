@@ -68,6 +68,10 @@
     "support": "judged"
   },
   {
+    "id": "sent_mail",
+    "support": "judged"
+  },
+  {
     "id": "screen_structure",
     "support": "recorded_only"
   },

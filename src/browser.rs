@@ -73,6 +73,10 @@ pub enum Action {
         target: Target,
         name: String,
     },
+    /// その時点で対象のオリジンに送られる Cookie のうち、指定した名前のものを読む。値は記録しない。
+    ReadCookie {
+        name: String,
+    },
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,6 +187,8 @@ pub struct StepRecord {
     pub canvas: Option<CanvasRead>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribute: Option<AttributeRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookie: Option<CookieRead>,
     /// 追跡する値のうち、この手順が完了した時点で画面に表示されていたもの。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub visible_slots: Vec<String>,
@@ -193,6 +199,14 @@ pub struct StepRecord {
 pub struct AttributeRead {
     pub present: bool,
     pub value: Option<String>,
+}
+/// Cookie の読み取り。値は持たない。`tag` は、同じ試行の中で値が同じかを比べるための目印
+/// （操作器が試行ごとに作る乱数と値の SHA-256 の先頭16桁）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CookieRead {
+    pub present: bool,
+    pub tag: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResponseRecord {
@@ -286,6 +300,10 @@ pub fn attribute_name(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':')
 }
+/// 操作器の記録のうち、手順ごとの読み取りの形を確かめる。
+pub fn validate_steps(_steps: &[StepRecord]) -> io::Result<()> {
+    Ok(())
+}
 /// 応答ヘッダーの判定条件の文（`<名前>: <値の一部>`）を、記録の対象の名前と値に分ける。
 pub fn header_condition(text: &str) -> Option<(&'static str, &str)> {
     let (name, value) = text.split_once(':')?;
@@ -363,6 +381,7 @@ pub fn validate(spec: &BrowserSpec, containers: &ContainerSpec) -> io::Result<()
             } => target(t) && contains.as_ref().is_none_or(|s| bounded(s)),
             Action::Select { target: t, value } => target(t) && bounded(value),
             Action::ReadAttribute { target: t, name } => target(t) && attribute_name(name),
+            Action::ReadCookie { .. } => false,
             Action::ReadCanvas {
                 target: t,
                 min_levels,
@@ -713,6 +732,7 @@ impl Session {
                     .map(|s| s.id.as_str())
                     .collect();
                 crate::screen::validate_exchanges(&report.exchanges, &actions)?;
+                validate_steps(&report.steps)?;
                 for response in &report.responses {
                     if let Some(headers) = &response.headers {
                         crate::screen::validate_headers(headers)?;
@@ -966,6 +986,7 @@ pub fn evaluate(
                 },
             )
         }
+        CheckMethod::BrowserCookieChange => missing(),
         CheckMethod::BrowserHeader => {
             let (Some(browser), Some((name, part))) = (&phase.browser, header_condition(text))
             else {

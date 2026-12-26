@@ -106,6 +106,7 @@ pub enum CheckMethod {
     DatabaseRelation,
     BrowserAttribute,
     BrowserHeader,
+    BrowserCookieChange,
 }
 impl CheckMethod {
     /// 誰の観測かを示す。対象の報告と基盤の読み出しを同じ扱いにしない。
@@ -121,6 +122,7 @@ impl CheckMethod {
             Self::BrowserCanvas => "canvasの画面写真から読み出した画素",
             Self::BrowserAttribute => "試験用ブラウザで読み出した要素の属性",
             Self::BrowserHeader => "試験操作中にブラウザが受け取ったHTTP応答のヘッダー",
+            Self::BrowserCookieChange => "2つの手順の時点の Cookie の値が同じか（値は記録しない）",
             Self::ServerHttp => "基盤が試験用サーバーへ直接要求して読み出した応答",
             Self::BrowserText => "試験用ブラウザで読み出した表示の文字列",
             Self::BrowserResponse => "試験操作中にブラウザが受け取ったHTTP応答",
@@ -469,6 +471,7 @@ pub fn validate(
                 | CheckMethod::BrowserResponse
                 | CheckMethod::BrowserAttribute
                 | CheckMethod::BrowserHeader
+                | CheckMethod::BrowserCookieChange
                 | CheckMethod::DatabaseRows
                 | CheckMethod::DatabaseRelation
         ) && !has_containers
@@ -881,7 +884,7 @@ pub fn evaluate(spec: &TrialSpec, test_value: &str, out: &Outputs) -> Vec<CheckR
                     }
                     None => (Observed::NotObserved, "コンテナの記録がない".into()),
                 },
-                CheckMethod::BrowserCanvas | CheckMethod::ServerHttp | CheckMethod::BrowserText | CheckMethod::BrowserResponse | CheckMethod::BrowserAttribute | CheckMethod::BrowserHeader | CheckMethod::DatabaseRows | CheckMethod::DatabaseRelation =>
+                CheckMethod::BrowserCanvas | CheckMethod::ServerHttp | CheckMethod::BrowserText | CheckMethod::BrowserResponse | CheckMethod::BrowserAttribute | CheckMethod::BrowserHeader | CheckMethod::BrowserCookieChange | CheckMethod::DatabaseRows | CheckMethod::DatabaseRelation =>
                     crate::browser::evaluate(check, out.containers, &text),
                 CheckMethod::DatabaseQuery => {
                     match out.containers.and_then(|c| c.database_query.as_deref()) {
@@ -1117,6 +1120,14 @@ pub fn describe(check: &TrialCheck, spec: &TrialSpec) -> String {
         CheckMethod::BrowserHeader => {
             format!("ブラウザが受け取ったHTTP応答のヘッダーに{text}{has}")
         }
+        CheckMethod::BrowserCookieChange => format!(
+            "2つの手順の時点で読んだ Cookie の値が{}",
+            if check.expect == Expectation::Equal {
+                "同じ"
+            } else {
+                "違う"
+            }
+        ),
         CheckMethod::DatabaseRows if check.expect == Expectation::Zero => {
             "DBから直接読み出した行が無い（0行）".into()
         }

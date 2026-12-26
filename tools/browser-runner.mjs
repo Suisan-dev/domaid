@@ -70,13 +70,16 @@ function collectFrame(limits){
   return by.length?cut(by.map(x=>x.innerText).join(' ')):null;
  };
  const pathOf=value=>{try{const u=new URL(value,location.href);return u.origin===location.origin?cut(u.pathname):null;}catch{return null;}};
- const take=(selector,max)=>{const all=[...document.querySelectorAll(selector)];return [all.slice(0,max),all.length>max];};
- const [fieldNodes,moreFields]=take('input,select,textarea',limits.fields),[controlNodes,moreControls]=take('button,input[type=submit],input[type=button],input[type=reset]',limits.controls);
+ // 入力欄は、開いた Shadow DOM の中も探す（閉じた Shadow DOM の中は読めない）。
+ const deep=(root,selector)=>{const found=[...root.querySelectorAll(selector)];for(const e of root.querySelectorAll('*'))if(e.shadowRoot)found.push(...deep(e.shadowRoot,selector));return found;};
+ let longName=false;const rawName=e=>{if(!e.hasAttribute('name'))return null;const v=e.getAttribute('name');if(v.length>limits.text)longName=true;return v.slice(0,limits.text);};
+ const take=(selector,max,all=[...document.querySelectorAll(selector)])=>[all.slice(0,max),all.length>max];
+ const [fieldNodes,moreFields]=take('input,select,textarea',limits.fields,deep(document,'input,select,textarea')),[controlNodes,moreControls]=take('button,input[type=submit],input[type=button],input[type=reset]',limits.controls);
  const [linkNodes,moreLinks]=take('a[href]',limits.links*4),[headingNodes,moreHeadings]=take('h1,h2,h3',limits.headings);
- const fields=fieldNodes.map(e=>({tag:e.tagName.toLowerCase(),input_type:e.tagName==='INPUT'?cut(e.type):null,name:attr(e,'name'),id:attr(e,'id'),label:labelOf(e),required:!!e.required,readonly:!!e.readOnly,disabled:!!e.disabled,autocomplete:attr(e,'autocomplete'),maxlength:e.hasAttribute('maxlength')&&/^\d{1,9}$/.test(e.getAttribute('maxlength'))?Number(e.getAttribute('maxlength')):null,form_action:e.form&&e.form.hasAttribute('action')?pathOf(e.form.getAttribute('action')):null,form_method:e.form?cut(e.form.method):null}));
+ const fields=fieldNodes.map(e=>({tag:e.tagName.toLowerCase(),input_type:e.tagName==='INPUT'?cut(e.type):null,name:rawName(e),id:attr(e,'id'),label:labelOf(e),required:!!e.required,readonly:!!e.readOnly,disabled:!!e.disabled,autocomplete:attr(e,'autocomplete'),maxlength:e.hasAttribute('maxlength')&&/^\d{1,9}$/.test(e.getAttribute('maxlength'))?Number(e.getAttribute('maxlength')):null,form_action:e.form&&e.form.hasAttribute('action')?pathOf(e.form.getAttribute('action')):null,form_method:e.form?cut(e.form.method):null}));
  const controls=controlNodes.map(e=>({tag:e.tagName.toLowerCase(),input_type:e.tagName==='INPUT'?cut(e.type):attr(e,'type'),text:cut(e.tagName==='INPUT'?e.getAttribute('value')||e.getAttribute('aria-label'):e.innerText||e.getAttribute('aria-label'))}));
  const links=[...new Set(linkNodes.map(e=>pathOf(e.getAttribute('href'))).filter(Boolean))];
- return {path:cut(location.pathname),title:cut(document.title),headings:headingNodes.map(e=>cut(e.innerText)).filter(Boolean),fields,controls,links:links.slice(0,limits.links),truncated:moreFields||moreControls||moreLinks||moreHeadings||links.length>limits.links};
+ return {path:cut(location.pathname),title:cut(document.title),headings:headingNodes.map(e=>cut(e.innerText)).filter(Boolean),fields,controls,links:links.slice(0,limits.links),truncated:moreFields||longName||moreControls||moreLinks||moreHeadings||links.length>limits.links};
 }
 async function frameChain(frame){
  const chain=[];

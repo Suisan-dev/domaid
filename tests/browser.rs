@@ -1613,6 +1613,35 @@ fn a_field_of_a_kind_and_name_is_found_on_the_screen() {
     }
 }
 
+// spec: 007-B19
+#[test]
+fn a_screen_with_the_same_content_reads_the_fields_of_the_earlier_screen() {
+    let first = screen(
+        "open",
+        "preparation",
+        json!([{"input_type":"hidden","name":"to"}]),
+        false,
+    );
+    let same = json!({"step":"form","phase":"action","sha256":"0".repeat(64),"fields_same_as":"preparation:open"});
+    let p = with_screens(json!([first, same]));
+    assert_eq!(
+        field_check(Some(&p), Expectation::Contains, "type=hidden name=to"),
+        Observed::Pass
+    );
+    assert_eq!(
+        field_check(Some(&p), Expectation::NotContains, "type=password"),
+        Observed::Pass
+    );
+    // 指す先の参照が無い記録は、観測できなかった。
+    let dangling = with_screens(
+        json!([{"step":"form","phase":"action","sha256":"0".repeat(64),"fields_same_as":"action:gone"}]),
+    );
+    assert_eq!(
+        field_check(Some(&dangling), Expectation::NotContains, "type=password"),
+        Observed::NotObserved
+    );
+}
+
 // spec: 007-B20
 #[test]
 fn a_screen_that_was_not_recorded_or_was_cut_off_is_not_observed() {

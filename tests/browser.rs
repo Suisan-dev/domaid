@@ -1762,3 +1762,63 @@ fn screen_references_recorded_before_fields_keep_their_shape() {
     assert!(reference.fields.is_none() && !reference.fields_truncated);
     assert_eq!(serde_json::to_value(&reference).unwrap(), before);
 }
+
+// spec: 007-V15
+#[test]
+fn waits_must_be_bounded_and_shorter_than_the_time_limit() {
+    let recipe = |preparation: serde_json::Value, actions: serde_json::Value| {
+        let mut browser = serde_json::to_value(spec()).unwrap();
+        browser["preparation"] = preparation;
+        browser["actions"] = actions;
+        let value = json!({
+            "schema_version":1,"check_id":"c",
+            "source":{"repository":"example/app","commit":"a".repeat(40),"path":"app.py","line":1,"end_line":1},
+            "runtime":"browser","entrypoint":"/","args":[],"input":{},
+            "criterion":{"assertion":"eel.trial","subject":"c"},"timeout_ms":5000,
+            "trial":{"schema_version":1,"fault":"normal","storage":null,"readback":null,
+                "checks":[{"id":"s","scope":"画面","method":"browser_text","expect":"contains","target":"again","text":"ログイン"}]},
+            "containers":serde_json::to_value(containers()).unwrap(),
+            "browser":browser
+        });
+        serde_json::from_value::<domaid::execution::Recipe>(value)
+            .map_err(std::io::Error::other)
+            .and_then(|r| domaid::execution::validate_recipe(&r))
+    };
+    let wait = |id: &str, ms: u64| json!({"id":id,"action":"wait","ms":ms});
+    let read = json!({"id":"again","action":"read_text","target":{"locator":{"by":"label","text":"暗証"}}});
+    let none = json!([]);
+    recipe(none.clone(), json!([wait("idle", 4999), read])).unwrap();
+    recipe(
+        json!([wait("first", 1000)]),
+        json!([wait("idle", 3999), read]),
+    )
+    .unwrap();
+    // 0、上限（2分）を超える時間。
+    assert!(recipe(none.clone(), json!([wait("idle", 0), read])).is_err());
+    assert!(recipe(none.clone(), json!([wait("idle", 120_001), read])).is_err());
+    // 合計が試行の待機上限と同じ・超える。準備の手順の分も数える。
+    let error = recipe(none.clone(), json!([wait("idle", 5000), read]))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("待つ時間の合計"), "{error}");
+    assert!(recipe(none, json!([wait("a", 3000), wait("b", 3000), read])).is_err());
+    assert!(
+        recipe(
+            json!([wait("first", 2500)]),
+            json!([wait("idle", 2500), read])
+        )
+        .is_err()
+    );
+}
+
+// spec: 007-D04
+#[test]
+fn recipes_without_waits_keep_their_shape() {
+    assert!(!serde_json::to_string(&spec()).unwrap().contains("wait\""));
+    let step: domaid::browser::Step =
+        serde_json::from_value(json!({"id":"idle","action":"wait","ms":5000})).unwrap();
+    assert_eq!(
+        serde_json::to_value(&step).unwrap(),
+        json!({"id":"idle","action":"wait","ms":5000})
+    );
+}

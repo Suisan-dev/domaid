@@ -169,6 +169,7 @@ async function steps(list,phase){
    else if(step.action==='select'){await target(step.target).selectOption(replace(step.value),options);}
    else if(step.action==='read_text'){const base=target(step.target);const locator=step.contains?base.filter({hasText:replace(step.contains)}):base;await locator.waitFor({...options,state:'visible'});const text=await locator.innerText(options);if(text.length>8192)throw Error('表示の文字列が上限を超えた');r.text=redact(text);}
    else if(step.action==='read_attribute'){const locator=target(step.target);await locator.waitFor({...options,state:'attached'});const value=await locator.getAttribute(step.name,options);if(value!==null&&value.length>8192)throw Error('属性の値が上限を超えた');r.attribute={present:value!==null,value:value===null?null:redact(value)};}
+   else if(step.action==='wait'){if(!Number.isInteger(step.ms)||step.ms<1||step.ms>120000)throw Error('待つ時間が不正');if(deadline-Date.now()<=step.ms)throw Error('待つ時間が、残りの待機上限を超える');await new Promise(resolve=>setTimeout(resolve,step.ms));r.detail='操作をせずに'+step.ms+'ミリ秒待った';}
    else if(step.action==='read_cookie'){const here=new URL(page.url());if(here.origin!==request.origin)throw Error('Cookie を読む時点のページが、対象のオリジンではない');const found=(await page.context().cookies(here.href)).find(c=>c.name===step.name);r.cookie=found?{present:true,tag:createHash('sha256').update(cookieSalt).update(found.value).digest('hex').slice(0,16)}:{present:false,tag:null};}
    else if(step.action==='read_canvas'){
     const {PNG}=await import(pathToFileURL(process.env.EEL_PNGJS_MODULE).href);

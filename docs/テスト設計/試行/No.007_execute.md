@@ -3,7 +3,7 @@
 - 詳細設計：[docs/understand-and-test.md](../../understand-and-test.md) の「故障の与え方」「故障を受け付ける条件」と、判定の順番。`relay_cut` は [browser-trials.md](../../browser-trials.md) の「途中での切断」、`http_rejected` は [ohif-browser.md](../../ohif-browser.md) の「画像要求を拒否する」
 - テストコード（書く場所）：結合 `tests/trial.rs`（1つのプロセスの試行）、`tests/multi_process.rs`（待つプロセスのある試行）、`tests/containers.rs`（コンテナの試行）。どれも HTTP を通さず、execute が呼ぶ実行の関数（`execute_with_dependencies`、`validate_recipe`、`trial::validate`）を直接呼ぶ
 
-**この版の範囲は、execute が受け取る故障の種類（`TrialFault`）と、Cookie の値の変化の判定条件（`browser_cookie_change`、#378）、対象が送ったメールの判定条件（`sent_mail`、#379）、URL に出た Cookie の値とパラメータの名前の判定条件（`http_exchange`、#380）、画面の入力欄の判定条件（`screen_field`、#380）だけである。** execute の HTTP の入口（ジョブ、事例の版、認証）と、判定条件・復旧後の読み直し・依存先の扱いは、まだテスト設計に入れていない。そこに手を入れるときに、このファイルへ足す。
+**この版の範囲は、execute が受け取る故障の種類（`TrialFault`）と、Cookie の値の変化の判定条件（`browser_cookie_change`、#378）、対象が送ったメールの判定条件（`sent_mail`、#379）、URL に出た Cookie の値とパラメータの名前の判定条件（`http_exchange`、#380）、画面の入力欄の判定条件（`screen_field`、#380）、待つ手順（`wait`、#385）だけである。** execute の HTTP の入口（ジョブ、事例の版、認証）と、判定条件・復旧後の読み直し・依存先の扱いは、まだテスト設計に入れていない。そこに手を入れるときに、このファイルへ足す。
 
 ## 更新履歴
 
@@ -14,6 +14,7 @@
 | 2026-12-27 | 対象が送ったメールの判定条件（#379）のパターン（B12〜B15、V10・V11、E01、S01）を足した。根拠は [understand-and-test.md](../../understand-and-test.md) の「対象が送ったメールの観測」 | Claude |
 | 2026-12-27 | URL に出た Cookie の値とパラメータの名前の判定条件（#380）のパターン（B16〜B18、V12・V13、D02）を足した。根拠は [browser-trials.md](../../browser-trials.md) | Claude |
 | 2026-12-27 | 画面の入力欄の判定条件（#380）のパターン（B19〜B21、V14、D03）を足した。根拠は [browser-trials.md](../../browser-trials.md) | Claude |
+| 2026-12-27 | 待つ手順（#385）のパターン（V15、D04）と R12 を足した。根拠は [browser-trials.md](../../browser-trials.md) | Claude |
 
 ## 1. 観点表
 
@@ -113,6 +114,15 @@
 | 007-V14 | 文が決まった形でない（知らない前置き、空の値、同じ前置きが2つ）。期待が `equal`。対象が無い・試験操作に無い手順。ブラウザの設定が無い | 試験の設定を検査する | どれも受け付けない | 結合 | 高 |
 | 007-D03 | 変更前の形の参照（段階・手順・ハッシュだけ） | 読んで保存する | 読める。新しい項目は保存の形に出ない | 結合 | 中 |
 
+### 待つ手順（#385）
+
+テストコードは `tests/browser.rs`。待つ動作そのものは実際のブラウザが要るので R12 で確かめる。
+
+| ID | 前提 | 操作 | 期待する結果 | レベル | 優先度 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 007-V15 | 待つ時間が0・120001ミリ秒。待つ時間の合計が試行の待機上限と同じ・超える。上限より短い合計 | 試験の設定を検査する | 0・120001・上限以上の合計は受け付けない。上限より短い合計は受け付ける。準備の手順の待つ時間も合計に入れる | 結合 | 高 |
+| 007-D04 | 待つ手順を使わないレシピ | 保存の形を見る | 新しい項目が出ない | 結合 | 低 |
+
 ## 3. 実環境で確かめること
 
 Docker・bubblewrap・管理者権限が要るものは、決定的なテストと分ける（`AGENTS.md` の「記録と検証」）。Docker の試験は `#[ignore]` を付けてあり、手動・週次の統合試験で動かす。
@@ -130,6 +140,7 @@ Docker・bubblewrap・管理者権限が要るものは、決定的なテスト�
 | 007-R09 | 実際のブラウザで、ログインの前後に Cookie を作り直す架空の対象と作り直さない対象の判定が分かれる。記録に Cookie の値と乱数が無い | `tools/screen-smoke.mjs`（CI の e2e） |
 | 007-R10 | 実際の Mailpit のコンテナで、操作でメールを送る架空の対象と送らない対象の判定が分かれる。改行を含む入力でヘッダーが増える対象と増えない対象の判定が分かれる | `tests/containers.rs` の `sent_mail_is_read_from_the_mail_sink`（Docker が要る） |
 | 007-R11 | 実際のブラウザで、URL に Cookie の値を付ける架空のやり取りと付けないやり取りが区別して記録される。記録のパスに Cookie の値と `;名前=値` の値が残らない | `tools/screen-smoke.mjs`（CI の e2e） |
+| 007-R12 | 実際のブラウザで、待つ手順が指定した時間だけ待ってから完了し、記録に待った時間が残る | `tools/screen-smoke.mjs`（CI の e2e） |
 
 ## 4. テストしないこと
 

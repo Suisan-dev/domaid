@@ -77,6 +77,10 @@ pub enum Action {
     ReadCookie {
         name: String,
     },
+    /// 決めた時間だけ、何も操作せずに待つ。無操作のタイムアウトを確かめるときに使う。
+    Wait {
+        ms: u32,
+    },
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -320,6 +324,19 @@ pub fn validate_steps(steps: &[StepRecord]) -> io::Result<()> {
     }
     Ok(())
 }
+/// 待つ手順の1回の上限（2分）。
+pub const MAX_WAIT_MS: u32 = 120_000;
+/// 試験の中の待つ手順の時間の合計（準備と試験操作）。
+pub fn total_wait_ms(spec: &BrowserSpec) -> u64 {
+    spec.preparation
+        .iter()
+        .chain(&spec.actions)
+        .map(|s| match s.action {
+            Action::Wait { ms } => u64::from(ms),
+            _ => 0,
+        })
+        .sum()
+}
 /// URL の判定条件の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UrlCondition {
@@ -421,6 +438,7 @@ pub fn validate(spec: &BrowserSpec, containers: &ContainerSpec) -> io::Result<()
             Action::Select { target: t, value } => target(t) && bounded(value),
             Action::ReadAttribute { target: t, name } => target(t) && attribute_name(name),
             Action::ReadCookie { name } => cookie_name(name),
+            Action::Wait { ms } => (1..=MAX_WAIT_MS).contains(ms),
             Action::ReadCanvas {
                 target: t,
                 min_levels,

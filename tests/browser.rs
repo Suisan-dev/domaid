@@ -1533,3 +1533,185 @@ fn exchanges_recorded_before_url_names_keep_their_shape() {
     let report = serde_json::to_value(phase().browser.unwrap()).unwrap();
     assert!(report.get("url_observed").is_none());
 }
+
+fn with_screens(screens: serde_json::Value) -> ContainerPhase {
+    with_browser(|b| {
+        b["steps"] = json!([{"id":"form","phase":"action","completed":true,"text":null,
+            "screenshot":null,"detail":"合成"}]);
+        b["screens"] = screens;
+    })
+}
+
+fn screen(
+    step: &str,
+    phase: &str,
+    fields: serde_json::Value,
+    truncated: bool,
+) -> serde_json::Value {
+    let mut value = json!({"step":step,"phase":phase,"sha256":"0".repeat(64),"fields":fields});
+    if truncated {
+        value["fields_truncated"] = json!(true);
+    }
+    value
+}
+
+fn field_check(p: Option<&ContainerPhase>, expect: Expectation, text: &str) -> Observed {
+    evaluate(&check(CheckMethod::ScreenField, expect, "form"), p, text).0
+}
+
+// spec: 007-B19
+#[test]
+fn a_field_of_a_kind_and_name_is_found_on_the_screen() {
+    let fields = json!([{"input_type":"hidden","name":"to"},{"input_type":"password","name":"pin"},{"name":"memo"}]);
+    let p = with_screens(json!([screen("form", "action", fields, false)]));
+    for (text, there) in [
+        ("type=hidden", true),
+        ("name=to", true),
+        ("type=hidden name=to", true),
+        ("name=to type=hidden", true),
+        ("type=HIDDEN", true),
+        ("name=memo", true),
+        ("type=email", false),
+        ("name=To", false),
+        // 種類と名前が、別々の入力欄にある。
+        ("type=password name=to", false),
+        ("type=hidden name=pin", false),
+    ] {
+        let (yes, no) = if there {
+            (Observed::Pass, Observed::Fail)
+        } else {
+            (Observed::Fail, Observed::Pass)
+        };
+        assert_eq!(
+            field_check(Some(&p), Expectation::Contains, text),
+            yes,
+            "{text}"
+        );
+        assert_eq!(
+            field_check(Some(&p), Expectation::NotContains, text),
+            no,
+            "{text}"
+        );
+    }
+}
+
+// spec: 007-B20
+#[test]
+fn a_screen_that_was_not_recorded_or_was_cut_off_is_not_observed() {
+    let hidden = json!([{"input_type":"hidden","name":"to"}]);
+    let other_step = with_screens(json!([screen("other", "action", hidden.clone(), false)]));
+    let before = with_screens(json!([{"step":"form","phase":"action","sha256":"0".repeat(64)}]));
+    let preparation = with_screens(json!([screen(
+        "form",
+        "preparation",
+        hidden.clone(),
+        false
+    )]));
+    let cut = with_screens(json!([screen("form", "action", hidden, true)]));
+    for (p, text) in [
+        (Some(&other_step), "type=hidden"),
+        (Some(&before), "type=hidden"),
+        (Some(&preparation), "type=hidden"),
+        (Some(&cut), "type=password"),
+        (None, "type=hidden"),
+    ] {
+        for expect in [Expectation::NotContains, Expectation::Contains] {
+            assert_eq!(
+                field_check(p, expect, text),
+                Observed::NotObserved,
+                "{text}"
+            );
+        }
+    }
+    // 上限で切れていても、見つかったものは判定できる。
+    assert_eq!(
+        field_check(Some(&cut), Expectation::Contains, "type=hidden"),
+        Observed::Pass
+    );
+    assert_eq!(
+        field_check(Some(&cut), Expectation::NotContains, "type=hidden"),
+        Observed::Fail
+    );
+}
+
+// spec: 007-V14
+#[test]
+fn a_field_condition_must_have_a_known_form_and_name_an_action_step() {
+    let recipe = |with_browser: bool, check: serde_json::Value| {
+        let mut browser = serde_json::to_value(spec()).unwrap();
+        browser["actions"] = json!([{"id":"form","action":"goto","path":"/form"}]);
+        let mut value = json!({
+            "schema_version":1,"check_id":"c",
+            "source":{"repository":"example/app","commit":"a".repeat(40),"path":"app.py","line":1,"end_line":1},
+            "runtime":"browser","entrypoint":"/","args":[],"input":{},
+            "criterion":{"assertion":"eel.trial","subject":"c"},"timeout_ms":5000,
+            "trial":{"schema_version":1,"fault":"normal","storage":null,"readback":null,"checks":[check]},
+            "containers":serde_json::to_value(containers()).unwrap(),
+            "browser":browser
+        });
+        if !with_browser {
+            value["browser"] = json!(null);
+            value["runtime"] = json!("http");
+            value["http"] = json!({"service":"web","method":"GET","path":"/"});
+        }
+        serde_json::from_value::<domaid::execution::Recipe>(value)
+            .map_err(std::io::Error::other)
+            .and_then(|r| domaid::execution::validate_recipe(&r))
+    };
+    let field = |expect: &str, text: serde_json::Value, target: serde_json::Value| json!({"id":"f","scope":"画面","method":"screen_field","expect":expect,"text":text,"target":target});
+    recipe(
+        true,
+        field("not_contains", json!("type=hidden name=to"), json!("form")),
+    )
+    .unwrap();
+    recipe(
+        true,
+        field("contains", json!("type=password"), json!("form")),
+    )
+    .unwrap();
+    recipe(
+        true,
+        field("not_contains", json!("name=user[email]"), json!("form")),
+    )
+    .unwrap();
+    for (expect, text, target) in [
+        ("not_contains", json!("hidden"), json!("form")),
+        ("not_contains", json!("kind=hidden"), json!("form")),
+        ("not_contains", json!("type="), json!("form")),
+        (
+            "not_contains",
+            json!("type=hidden type=text"),
+            json!("form"),
+        ),
+        (
+            "not_contains",
+            json!("type=hidden name=to extra=1"),
+            json!("form"),
+        ),
+        ("not_contains", json!(null), json!("form")),
+        ("equal", json!("type=hidden"), json!("form")),
+        ("not_contains", json!("type=hidden"), json!(null)),
+        ("not_contains", json!("type=hidden"), json!("other")),
+    ] {
+        assert!(
+            recipe(true, field(expect, text.clone(), target)).is_err(),
+            "{expect} {text}"
+        );
+    }
+    assert!(
+        recipe(
+            false,
+            field("not_contains", json!("type=hidden"), json!("form"))
+        )
+        .is_err()
+    );
+}
+
+// spec: 007-D03
+#[test]
+fn screen_references_recorded_before_fields_keep_their_shape() {
+    let before = json!({"step":"form","phase":"action","sha256":"0".repeat(64)});
+    let reference: domaid::screen::ScreenRef = serde_json::from_value(before.clone()).unwrap();
+    assert!(reference.fields.is_none() && !reference.fields_truncated);
+    assert_eq!(serde_json::to_value(&reference).unwrap(), before);
+}

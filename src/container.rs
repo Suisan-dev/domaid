@@ -136,6 +136,9 @@ pub struct ContainerSpec {
     /// 対象の手前の中継を、プロトコルを解釈する中継に置き換える指定。DBへ送った文の並びを記録する。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<RelaySetting>,
+    /// 対象が送ったメールの受け口にするコンテナ。操作の後に、基盤が受け口の API を読む。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<crate::mail_sink::MailSink>,
 }
 
 /// プロトコルを解釈する中継を置く対象と、その中継に行わせること。
@@ -268,6 +271,9 @@ pub struct ContainerPhase {
     pub database_reads_before: Vec<crate::browser::DatabaseRead>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub http_reads: Vec<crate::http_probe::HttpRead>,
+    /// 受け口から読んだ、対象が送ったメール。受け口を置いた試行だけにある。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<crate::mail_sink::MailRead>,
     pub detail: String,
     /// 追跡する値を、操作の前後にDBの文字列型の列から探した結果。記録のみで、判定には使わない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2182,6 +2188,7 @@ impl Session {
             database_reads: vec![],
             database_reads_before: vec![],
             http_reads: vec![],
+            mail: None,
             database_scan_before: None,
             database_scan: None,
             value_trace: None,
@@ -2959,6 +2966,7 @@ mod tests {
             }],
             egress: Egress::default(),
             relay: None,
+            mail: None,
         };
         assert!(validate_spec(&spec).is_err());
     }
@@ -3256,6 +3264,7 @@ mod tests {
             }],
             egress: Egress::default(),
             relay: None,
+            mail: None,
         };
         assert!(validate_spec(&spec).is_ok());
         assert!(

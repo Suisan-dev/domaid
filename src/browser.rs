@@ -1006,6 +1006,7 @@ pub fn evaluate(
                 },
             )
         }
+        CheckMethod::SentMail => crate::mail_sink::judge(phase.mail.as_ref(), check.expect, text),
         CheckMethod::BrowserCookieChange => {
             // 対象が1つ目の手順、文が2つ目の手順。どちらも試験操作で完了し、Cookie があったときだけ比べる。
             let tag = |id: &str| {

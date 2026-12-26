@@ -38,6 +38,8 @@ pub enum ObservationKind {
     BrowserHeader,
     /// 2つの手順の時点の Cookie の値が同じかどうか。値は記録しない。
     BrowserCookie,
+    /// 対象が試験用の受け口へ送ったメール（件数・宛先・ヘッダーの名前・指定した文字列の有無）。
+    SentMail,
     /// 手順ごとの画面の構造（入力欄の属性、ボタン、リンク、iframe）。記録は残るが、判定条件には使えない。
     ScreenStructure,
     /// 操作中のHTTPのやり取りの全件（メソッド、パス、状態、一部のヘッダー）。本文は含まない。
@@ -83,7 +85,7 @@ pub struct KindInfo {
 }
 
 impl ObservationKind {
-    pub const ALL: [ObservationKind; 27] = [
+    pub const ALL: [ObservationKind; 28] = [
         Self::ExitCode,
         Self::Stdout,
         Self::Stderr,
@@ -101,6 +103,7 @@ impl ObservationKind {
         Self::BrowserAttribute,
         Self::BrowserHeader,
         Self::BrowserCookie,
+        Self::SentMail,
         Self::ScreenStructure,
         Self::HttpExchanges,
         Self::ProgramObservation,
@@ -131,6 +134,7 @@ impl ObservationKind {
             CheckMethod::BrowserAttribute => Self::BrowserAttribute,
             CheckMethod::BrowserHeader => Self::BrowserHeader,
             CheckMethod::BrowserCookieChange => Self::BrowserCookie,
+            CheckMethod::SentMail => Self::SentMail,
         }
     }
     pub fn support(self) -> Support {
@@ -152,6 +156,7 @@ impl ObservationKind {
             | Self::BrowserAttribute
             | Self::BrowserHeader
             | Self::BrowserCookie
+            | Self::SentMail
             | Self::ProgramObservation
             | Self::ReportedObservation => Support::Judged,
             Self::TrafficSummary | Self::ScreenStructure | Self::HttpExchanges => {
@@ -184,6 +189,9 @@ impl ObservationKind {
             Self::BrowserHeader => "試験操作中にブラウザが受け取ったHTTP応答のヘッダー",
             Self::BrowserCookie => {
                 "試験操作の2つの時点で、Cookie の値が同じかどうか（値は記録しない）"
+            }
+            Self::SentMail => {
+                "対象が試験用の受け口へ送ったメール（本文とヘッダーの値は記録しない）"
             }
             Self::ScreenStructure => "手順ごとの画面の構造（入力欄の属性・ボタン・リンク・iframe）",
             Self::HttpExchanges => {

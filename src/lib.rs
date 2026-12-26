@@ -17,6 +17,7 @@ pub mod error;
 pub mod execution;
 pub mod http_probe;
 pub mod investigation;
+pub mod mail_sink;
 pub mod model;
 pub mod prepared_web;
 mod process;

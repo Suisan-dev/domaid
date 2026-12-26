@@ -125,6 +125,7 @@ fn recipe(
             services,
             egress: Default::default(),
             relay: None,
+            mail: None,
         }),
         browser: None,
         http: Some(HttpOp {
@@ -193,6 +194,7 @@ fn blocked_egress_keeps_the_target_from_reaching_outside() {
         services: vec![nginx("web", ServiceRole::App)],
         egress: Egress::Blocked,
         relay: None,
+        mail: None,
     };
     let mut session = Session::start("egress-blocked", &spec).unwrap();
     assert!(session.all_ready());
@@ -258,6 +260,7 @@ fn traffic_between_targets_and_failures_are_recorded() {
         ],
         egress: Egress::Blocked,
         relay: None,
+        mail: None,
     };
     let mut session = Session::start("traffic", &spec).unwrap();
     assert!(session.all_ready());
@@ -301,6 +304,7 @@ fn tag_without_digest_is_rejected() {
         services: vec![nginx("web", ServiceRole::App)],
         egress: Default::default(),
         relay: None,
+        mail: None,
     };
     spec.services[0].image = "nginx:1.27.4-alpine".into();
     assert!(validate_spec(&spec).is_err());
@@ -1236,6 +1240,7 @@ fn postgres(engine: domaid::database::DatabaseEngine) -> ContainerSpec {
         }],
         egress: Egress::Blocked,
         relay: None,
+        mail: None,
     }
 }
 
@@ -1545,6 +1550,7 @@ fn mariadb_scan_finds_where_a_value_went_without_being_told_the_schema() {
         }],
         egress: Egress::Blocked,
         relay: None,
+        mail: None,
     };
     let mut session = Session::start("maria-scan", &spec).unwrap();
     assert!(session.all_ready());
@@ -1637,6 +1643,7 @@ fn mariadb_alone() -> ContainerSpec {
         }],
         egress: Egress::Blocked,
         relay: None,
+        mail: None,
     }
 }
 
@@ -1910,6 +1917,7 @@ fn mariadb_with_relay(cut: Option<domaid::relay::CutPoint>) -> ContainerSpec {
             protocol: domaid::relay::Protocol::Mysql,
             cut,
         }),
+        mail: None,
     }
 }
 
@@ -2239,6 +2247,7 @@ fn a_service_that_never_becomes_ready_leaves_its_last_log_lines() {
             services: vec![never_ready(name, &script)],
             egress: Egress::Blocked,
             relay: None,
+            mail: None,
         };
         let mut session = Session::start("log-tail", &spec).unwrap();
         let phase = session.snapshot();
@@ -2291,6 +2300,7 @@ fn a_service_starts_after_the_one_it_waits_for() {
         services: vec![gateway(start_after), nginx("web", ServiceRole::App)],
         egress: Egress::Blocked,
         relay: None,
+        mail: None,
     };
     // 指定がなければ、役割の順で入口が先に起動し、準備の前に終了する。アプリは起動しない。
     let mut early = Session::start("order-early", &spec(&[])).unwrap();
@@ -2385,6 +2395,7 @@ fn files_aliases_and_a_completed_service_work_together() {
             services: vec![gateway.clone(), web.clone(), init.clone()],
             egress,
             relay: None,
+            mail: None,
         };
         let mut session =
             Session::start_tracking("files-aliases", &spec, vec![], Some(&source)).unwrap();
@@ -2453,6 +2464,7 @@ fn a_completed_service_that_fails_stops_the_start_and_leaves_its_log() {
         services: vec![web, init],
         egress: Egress::Blocked,
         relay: None,
+        mail: None,
     };
     let mut session = Session::start("completed-failed", &spec).unwrap();
     let ready = session.all_ready();
@@ -2728,4 +2740,99 @@ fn process_faults_are_rejected_for_http_trials() {
     over_http.trial.as_mut().expect("試験").interrupt_after_ms = Some(100);
     let error = validate_recipe(&over_http).unwrap_err().to_string();
     assert!(error.contains("HTTP・ブラウザーでない試行"), "{error}");
+}
+
+fn mail_sink(role: ServiceRole, expose: u16) -> Service {
+    let mut sink = nginx("mail", role);
+    sink.expose = expose;
+    sink
+}
+
+fn mail_recipe(text: &str, expect: Expectation, sink: Option<Service>, named: &str) -> Recipe {
+    let mut services = vec![nginx("web", ServiceRole::App)];
+    services.extend(sink);
+    let mut recipe = recipe(
+        &"0".repeat(40),
+        services,
+        TrialFault::Normal,
+        vec![check("mail", "通知", CheckMethod::SentMail, expect, text)],
+    );
+    recipe.trial.as_mut().expect("試験").checks[0].target = None;
+    if !named.is_empty() {
+        recipe.containers.as_mut().expect("コンテナ").mail = Some(domaid::mail_sink::MailSink {
+            service: named.into(),
+        });
+    }
+    recipe
+}
+
+// spec: 007-V10
+#[test]
+fn a_sent_mail_condition_must_have_a_known_form() {
+    let sink = || Some(mail_sink(ServiceRole::Other, 8025));
+    for (text, expect) in [
+        ("count=1", Expectation::Equal),
+        ("count=0", Expectation::NotEqual),
+        ("to=taro@example.invalid", Expectation::Contains),
+        ("header=Bcc", Expectation::NotContains),
+        ("headers={{test_value}}", Expectation::NotContains),
+        ("body={{test_value}}", Expectation::Contains),
+    ] {
+        validate_recipe(&mail_recipe(text, expect, sink(), "mail"))
+            .unwrap_or_else(|e| panic!("{text}: {e}"));
+    }
+    for (text, expect) in [
+        ("count=one", Expectation::Equal),
+        ("count=", Expectation::Equal),
+        ("count=1", Expectation::Contains),
+        ("to=taro@example.invalid", Expectation::Equal),
+        ("subject=x", Expectation::Contains),
+        ("taro@example.invalid", Expectation::Contains),
+        ("header=a b", Expectation::Contains),
+        ("body=", Expectation::Contains),
+        ("body=x", Expectation::Zero),
+    ] {
+        assert!(
+            validate_recipe(&mail_recipe(text, expect, sink(), "mail")).is_err(),
+            "{text} {expect:?}"
+        );
+    }
+}
+
+// spec: 007-V11
+#[test]
+fn a_sent_mail_condition_needs_a_mail_sink_that_can_be_read() {
+    let ok = mail_recipe(
+        "count=1",
+        Expectation::Equal,
+        Some(mail_sink(ServiceRole::Other, 8025)),
+        "mail",
+    );
+    validate_recipe(&ok).unwrap();
+    // mail の設定が無い。
+    let none = mail_recipe(
+        "count=1",
+        Expectation::Equal,
+        Some(mail_sink(ServiceRole::Other, 8025)),
+        "",
+    );
+    let error = validate_recipe(&none).unwrap_err().to_string();
+    assert!(error.contains("メールの受け口"), "{error}");
+    // 無いコンテナ、アプリの役割のコンテナ、ホストへ公開しないコンテナ。
+    let missing = mail_recipe("count=1", Expectation::Equal, None, "mail");
+    assert!(validate_recipe(&missing).is_err());
+    let app = mail_recipe("count=1", Expectation::Equal, None, "web");
+    assert!(validate_recipe(&app).is_err());
+    let mut hidden = mail_recipe(
+        "count=1",
+        Expectation::Equal,
+        Some(mail_sink(ServiceRole::Other, 8025)),
+        "mail",
+    );
+    {
+        let sink = &mut hidden.containers.as_mut().unwrap().services[1];
+        sink.expose = 0;
+        sink.ready = ReadyCheck::Completed;
+    }
+    assert!(validate_recipe(&hidden).is_err());
 }

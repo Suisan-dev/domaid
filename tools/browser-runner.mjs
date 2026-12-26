@@ -5,6 +5,11 @@ import {pathToFileURL} from 'node:url';
 import {createHash,randomBytes} from 'node:crypto';
 // Cookie の値の目印に混ぜる乱数。この試行の間、メモリの中だけに置く（記録しない）。
 const cookieSalt=randomBytes(32);
+// 記録するパスから、URL に出た Cookie の値と ;名前=値 の値を消す。値は、要求で送った Cookie と、画面を記録する時点の Cookie から集める。
+const seenCookieValues=new Set(),cookieHeaders=new WeakMap();
+const rememberCookies=list=>{for(const c of list)if(c.value.length>=8)seenCookieValues.add(c.value);return list;};
+const sentCookies=header=>(header||'').split(';').map(p=>p.trim()).filter(Boolean).map(p=>{const i=p.indexOf('=');return i<0?{name:p,value:''}:{name:p.slice(0,i),value:p.slice(i+1)};});
+const redactPath=text=>{if(typeof text!=='string')return text;let out=text.replace(/;([^=;\/?#]+)=[^;\/?#]*/g,';$1=[value]');for(const v of seenCookieValues)out=out.split(v).join('[cookie]').split(encodeURIComponent(v)).join('[cookie]');return out;};
 const request=JSON.parse(await fs.readFile(process.argv[2],'utf8'));
 const dir=path.dirname(process.argv[2]), spec=request.spec;
 const report={schema_version:1,run_id:request.run_id,version:'',prepared:false,completed:false,steps:[],responses:[],blocked_requests:0,response_limit:false,exchanges:[],exchange_limit:false,url_observed:true,detail:'',launch_args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']};
@@ -97,6 +102,8 @@ async function captureScreen(step,record,phase){
    }
   })(),within(Math.max(1,Math.min(3000,deadline-Date.now())))]);
  }catch(error){record.detail+='。画面の構造は未取得: '+redact(error.message);return;}
+ try{rememberCookies(await page.context().cookies());}catch{}
+ for(const f of frames){f.path=redactPath(f.path);f.links=f.links.map(redactPath);for(const field of f.fields)if(field.form_action)field.form_action=redactPath(field.form_action);}
  const content=redactAll({path:frames[0]?.path??'',title:frames[0]?.title??'',frames:frames.map(({title,...rest})=>rest),document:lastDocument,truncated:truncated||frames.some(f=>f.truncated)});
  for(const f of content.frames)delete f.truncated;
  const text=JSON.stringify(content);
@@ -211,7 +218,7 @@ try{
  await context.route('**/*',async route=>{let allowed=false;try{allowed=request.origins.includes(new URL(route.request().url()).origin);}catch{}if(allowed)await route.continue();else{report.blocked_requests++;await route.abort('blockedbyclient');}});
  await context.routeWebSocket('**/*',ws=>ws.close());
  page=await context.newPage();page.on('dialog',d=>d.accept());page.on('download',d=>d.cancel());
- page.on('request',r=>requests.set(r,active));
+ page.on('request',r=>{requests.set(r,active);cookieHeaders.set(r,r.headerValue('cookie').catch(()=>null));});
  page.on('requestfinished',r=>requests.delete(r));page.on('requestfailed',r=>requests.delete(r));
  page.on('response',r=>{
   const p=(async()=>{const request_step=requests.get(r.request());const u=new URL(r.url());if(!request.origins.includes(u.origin))return;
@@ -229,11 +236,14 @@ try{
     try{const body=await Promise.race([reading,new Promise((_,reject)=>setTimeout(()=>reject(Error('timeout')),1500))]);if(body.length<=1024*1024)response_slots=slotsIn([body.toString('utf8')]);else response_unread=true;}catch{response_unread=true;}
    }
    // URL のパラメータの名前（クエリと、パスの ;名前=値）と、値が URL に出ていた Cookie の名前。値は残さない。
-   const jar=(await page.context().cookies(u.href).catch(()=>[])).filter(c=>c.value.length>=8),inUrl=u.pathname+u.search,inUrlDecoded=decoded(inUrl);
-   const cookies_in_url=[...new Set(jar.filter(c=>inUrl.includes(c.value)||inUrlDecoded.includes(c.value)).map(c=>c.name.slice(0,128)))].slice(0,32);
-   const url_parameters=[...new Set([...u.searchParams.keys(),...[...u.pathname.matchAll(/;([^=;\/]+)=/g)].map(m=>m[1])].map(k=>k.slice(0,128)))].slice(0,64);
-   let recordedPath=u.pathname.replace(/;([^=;\/]+)=[^;\/]*/g,';$1=[value]');for(const c of jar)recordedPath=recordedPath.split(c.value).join('[cookie]').split(encodeURIComponent(c.value)).join('[cookie]');
-   const exchange={step:request_step,method:r.request().method(),path:recordedPath.slice(0,2048),status:r.status(),resource:r.request().resourceType().slice(0,32),headers:observed.headers,...(observed.truncated.length?{headers_truncated:observed.truncated}:{}),cookies:observed.cookies,request_slots,response_slots,response_unread,...(url_parameters.length?{url_parameters}:{}),...(cookies_in_url.length?{cookies_in_url}:{})},size=JSON.stringify(exchange).length;
+   // Cookie は、この要求で実際に送ったもの（要求の Cookie ヘッダー）と比べる。応答で Cookie が変わっても、送った値で判定する。
+   const sent=rememberCookies(sentCookies(await cookieHeaders.get(r.request()))).filter(c=>c.value.length>=8),inUrl=u.pathname+u.search,inUrlDecoded=decoded(inUrl);
+   const leaked=[...new Set(sent.filter(c=>inUrl.includes(c.value)||inUrlDecoded.includes(c.value)).map(c=>c.name))],names=[...new Set([...u.searchParams.keys(),...[...u.pathname.matchAll(/;([^=;\/]+)=/g)].map(m=>m[1])])];
+   // 名前が長い・多いときは、切ったことを残す（切った分に探している名前があるかもしれない）。
+   const url_names_truncated=leaked.length>32||names.length>64||[...leaked,...names].some(n=>n.length>128);
+   const cookies_in_url=leaked.filter(n=>n.length<=128).slice(0,32),url_parameters=names.filter(n=>n.length<=128).slice(0,64);
+   const recordedPath=redactPath(u.pathname);
+   const exchange={step:request_step,method:r.request().method(),path:recordedPath.slice(0,2048),status:r.status(),resource:r.request().resourceType().slice(0,32),headers:observed.headers,...(observed.truncated.length?{headers_truncated:observed.truncated}:{}),cookies:observed.cookies,request_slots,response_slots,response_unread,...(url_parameters.length?{url_parameters}:{}),...(cookies_in_url.length?{cookies_in_url}:{}),...(url_names_truncated?{url_names_truncated}:{})},size=JSON.stringify(exchange).length;
    if(report.exchanges.length>=LIMITS.exchanges||exchangeBytes+size>LIMITS.exchangeBytes)report.exchange_limit=true;
    else{exchangeBytes+=size;report.exchanges.push(exchange);}
 for(const w of spec.responses){if(w.path!==u.pathname||w.method!==r.request().method())continue;if(report.responses.length>=200){report.response_limit=true;continue;}const record={watch:w.id,method:r.request().method(),path:u.pathname,status:r.status(),body_match:null,request_step,payload_sha256:null,headers:observed.headers,...(observed.truncated.length?{headers_truncated:observed.truncated}:{})};report.responses.push(record);if(w.contains!=null||w.payload){try{const body=await r.body();if(body.length<=1024*1024){if(w.contains!=null)record.body_match=body.toString('utf8').includes(replace(w.contains));if(w.payload){const payload=w.payload==='dicom_frame'?singleFrame(r.headers()['content-type']||'',body):body;record.payload_sha256=createHash('sha256').update(payload).digest('hex');}}}catch{}}}

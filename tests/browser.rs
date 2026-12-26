@@ -1423,6 +1423,24 @@ fn urls_that_were_not_recorded_or_were_cut_off_are_not_observed() {
             assert_eq!(url_check(p, expect, text), Observed::NotObserved);
         }
     }
+    // 1件のやり取りで、URL の名前の一部を記録に入れなかった。
+    let mut names_cut = exchange("go", &["page"], &[]);
+    names_cut["url_names_truncated"] = json!(true);
+    let names_cut = with_exchanges(true, false, json!([names_cut]));
+    for text in [text, "url_parameter=sid"] {
+        assert_eq!(
+            url_check(Some(&names_cut), Expectation::NotContains, text),
+            Observed::NotObserved
+        );
+    }
+    assert_eq!(
+        url_check(
+            Some(&names_cut),
+            Expectation::Contains,
+            "url_parameter=page"
+        ),
+        Observed::Pass
+    );
     // 上限で切れていても、見つかったものは判定できる。
     let cut_found = with_exchanges(true, true, json!([exchange("go", &[], &["SESSION"])]));
     assert_eq!(

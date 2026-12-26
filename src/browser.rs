@@ -943,10 +943,12 @@ pub fn evaluate(
             };
             names.iter().any(|n| n == name)
         });
-        if !found && browser.exchange_limit {
+        if !found
+            && (browser.exchange_limit || browser.exchanges.iter().any(|e| e.url_names_truncated))
+        {
             return (
                 Observed::NotObserved,
-                "HTTPのやり取りの記録が上限で切れていて、無いとは判定しない".into(),
+                "HTTPのやり取りか、URLの名前の記録が上限で切れていて、無いとは判定しない".into(),
             );
         }
         return (

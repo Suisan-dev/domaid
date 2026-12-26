@@ -62,6 +62,8 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname === '/scoped/page') { res.setHeader('Set-Cookie', `scoped=${forbidden.rotated}; HttpOnly; Path=/scoped`); res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html('<h1>絞った Cookie</h1>')); return; }
+  // URL にセッションの値を付けた要求への応答で、セッションの Cookie を作り直す。
+  if (url.pathname === '/leak/rotate') res.setHeader('Set-Cookie', `session=${forbidden.rotated}; HttpOnly; SameSite=Strict; Path=/`);
   if (url.pathname.startsWith('/leak')) { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html('<h1>URL</h1>')); return; }
   // ログインに当たる操作。セッションの Cookie を作り直す。
   if (url.pathname === '/rotate') { res.setHeader('Set-Cookie', `session=${forbidden.rotated}; HttpOnly; SameSite=Strict; Path=/`); res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html('<h1>ログインした</h1>')); return; }
@@ -166,6 +168,7 @@ try {
       {id: 'clean', action: 'goto', path: '/leak/clean?page=2'},
       {id: 'query', action: 'goto', path: `/leak/query?sid=${forbidden.cookie}&page=3`},
       {id: 'matrix', action: 'goto', path: `/leak/matrix;jsessionid=${forbidden.cookie}`},
+      {id: 'rotating', action: 'goto', path: `/leak/rotate?sid=${forbidden.cookie}`},
     ]});
     assert.equal(urls.result.completed, true, urls.result.detail);
     assert.equal(urls.result.url_observed, true);
@@ -177,6 +180,10 @@ try {
     assert.deepEqual(of('matrix').url_parameters, ['jsessionid']);
     assert.ok(of('matrix').cookies_in_url.includes('session'));
     assert.equal(of('matrix').path, '/leak/matrix;jsessionid=[value]');
+    // 応答が Cookie を作り直しても、要求で送った値で判定する。
+    assert.ok(of('rotating').cookies_in_url.includes('session'));
+    // 画面の構造のパスにも、値を残さない。
+    assert.equal(urls.screens.screens.find(s => s.step === 'matrix').content.path, '/leak/matrix;jsessionid=[value]');
     assert.ok(!(JSON.stringify(urls.result) + JSON.stringify(urls.screens)).includes(forbidden.cookie), 'URL に出た Cookie の値が記録に残っている');
     checks.push('URL のパラメータの名前と、URL に出た Cookie の名前を記録し、値は残さない');
   }

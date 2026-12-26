@@ -165,6 +165,9 @@ pub struct ExchangeRecord {
     /// その時点で対象へ送られる Cookie のうち、値が URL のパスかクエリに含まれていたものの名前。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cookies_in_url: Vec<String>,
+    /// 名前が上限を超え、`url_parameters` か `cookies_in_url` の一部を記録に入れなかった。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub url_names_truncated: bool,
 }
 
 fn short(value: &str, max: usize) -> io::Result<()> {
@@ -643,6 +646,7 @@ mod tests {
             response_unread: false,
             url_parameters: vec![],
             cookies_in_url: vec![],
+            url_names_truncated: false,
         };
         let actions: BTreeSet<&str> = ["save"].into();
         assert!(validate_exchanges(&[exchange("save", "content-type")], &actions).is_ok());

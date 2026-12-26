@@ -1065,3 +1065,242 @@ fn row_count_checks_need_a_successful_read() {
     assert_eq!(evaluate(&zero, Some(&p), "").0, Observed::Fail);
     assert_eq!(evaluate(&nonzero, Some(&p), "").0, Observed::Pass);
 }
+
+fn cookie_steps(steps: serde_json::Value) -> ContainerPhase {
+    with_browser(|b| b["steps"] = steps)
+}
+
+fn cookie_step(
+    id: &str,
+    phase: &str,
+    completed: bool,
+    cookie: serde_json::Value,
+) -> serde_json::Value {
+    json!({"id":id,"phase":phase,"completed":completed,"text":null,"screenshot":null,
+        "detail":"合成","cookie":cookie})
+}
+
+fn cookie_change(p: &ContainerPhase, expect: Expectation) -> Observed {
+    evaluate(
+        &check(CheckMethod::BrowserCookieChange, expect, "before"),
+        Some(p),
+        "after",
+    )
+    .0
+}
+
+// spec: 007-B09
+#[test]
+fn a_cookie_that_changed_between_two_steps_is_not_equal() {
+    let changed = cookie_steps(json!([
+        cookie_step(
+            "before",
+            "action",
+            true,
+            json!({"present":true,"tag":"0123456789abcdef"})
+        ),
+        cookie_step(
+            "after",
+            "action",
+            true,
+            json!({"present":true,"tag":"fedcba9876543210"})
+        ),
+    ]));
+    assert_eq!(
+        cookie_change(&changed, Expectation::NotEqual),
+        Observed::Pass
+    );
+    assert_eq!(cookie_change(&changed, Expectation::Equal), Observed::Fail);
+}
+
+// spec: 007-B10
+#[test]
+fn a_cookie_that_stayed_the_same_between_two_steps_is_equal() {
+    let same = cookie_steps(json!([
+        cookie_step(
+            "before",
+            "action",
+            true,
+            json!({"present":true,"tag":"0123456789abcdef"})
+        ),
+        cookie_step(
+            "after",
+            "action",
+            true,
+            json!({"present":true,"tag":"0123456789abcdef"})
+        ),
+    ]));
+    assert_eq!(cookie_change(&same, Expectation::NotEqual), Observed::Fail);
+    assert_eq!(cookie_change(&same, Expectation::Equal), Observed::Pass);
+}
+
+// spec: 007-B11
+#[test]
+fn a_missing_cookie_or_an_unfinished_step_is_not_observed() {
+    let present = json!({"present":true,"tag":"0123456789abcdef"});
+    let other = json!({"present":true,"tag":"fedcba9876543210"});
+    let absent = json!({"present":false,"tag":null});
+    for steps in [
+        // どちらかの時点で Cookie が無い。
+        json!([
+            cookie_step("before", "action", true, absent.clone()),
+            cookie_step("after", "action", true, other.clone())
+        ]),
+        json!([
+            cookie_step("before", "action", true, present.clone()),
+            cookie_step("after", "action", true, absent)
+        ]),
+        // どちらかの手順が未完了。
+        json!([
+            cookie_step("before", "action", true, present.clone()),
+            cookie_step("after", "action", false, json!(null))
+        ]),
+        // 準備の段階の手順。
+        json!([
+            cookie_step("before", "preparation", true, present.clone()),
+            cookie_step("after", "action", true, other.clone())
+        ]),
+        // 手順の記録が無い。
+        json!([cookie_step("before", "action", true, present)]),
+    ] {
+        let p = cookie_steps(steps);
+        for expect in [Expectation::NotEqual, Expectation::Equal] {
+            assert_eq!(cookie_change(&p, expect), Observed::NotObserved);
+        }
+    }
+}
+
+// spec: 007-V08
+#[test]
+fn a_cookie_change_check_must_name_two_reads_of_the_same_cookie() {
+    let recipe = |actions: serde_json::Value, check: serde_json::Value| {
+        let mut browser = serde_json::to_value(spec()).unwrap();
+        browser["actions"] = actions;
+        let value = json!({
+            "schema_version":1,"check_id":"c",
+            "source":{"repository":"example/app","commit":"a".repeat(40),"path":"app.py","line":1,"end_line":1},
+            "runtime":"browser","entrypoint":"/","args":[],"input":{},
+            "criterion":{"assertion":"eel.trial","subject":"c"},"timeout_ms":5000,
+            "trial":{"schema_version":1,"fault":"normal","storage":null,"readback":null,"checks":[check]},
+            "containers":serde_json::to_value(containers()).unwrap(),
+            "browser":browser
+        });
+        serde_json::from_value::<domaid::execution::Recipe>(value)
+            .map_err(std::io::Error::other)
+            .and_then(|r| domaid::execution::validate_recipe(&r))
+    };
+    let read = |id: &str, name: &str| json!({"id":id,"action":"read_cookie","name":name});
+    let text =
+        json!({"id":"kind","action":"read_text","target":{"locator":{"by":"label","text":"暗証"}}});
+    let two = json!([read("before", "SESSION"), read("after", "SESSION"), text]);
+    let change = |expect: &str, target: serde_json::Value, text: serde_json::Value| json!({"id":"s","scope":"セッション","method":"browser_cookie_change","expect":expect,"target":target,"text":text});
+    recipe(
+        two.clone(),
+        change("not_equal", json!("before"), json!("after")),
+    )
+    .unwrap();
+    recipe(
+        two.clone(),
+        change("equal", json!("before"), json!("after")),
+    )
+    .unwrap();
+    // read_cookie でない手順、無い手順、同じ手順2つ、手順の指定なし。
+    assert!(
+        recipe(
+            two.clone(),
+            change("not_equal", json!("before"), json!("kind"))
+        )
+        .is_err()
+    );
+    assert!(
+        recipe(
+            two.clone(),
+            change("not_equal", json!("kind"), json!("after"))
+        )
+        .is_err()
+    );
+    assert!(
+        recipe(
+            two.clone(),
+            change("not_equal", json!("before"), json!("other"))
+        )
+        .is_err()
+    );
+    assert!(
+        recipe(
+            two.clone(),
+            change("not_equal", json!("before"), json!("before"))
+        )
+        .is_err()
+    );
+    assert!(
+        recipe(
+            two.clone(),
+            change("not_equal", json!(null), json!("after"))
+        )
+        .is_err()
+    );
+    assert!(
+        recipe(
+            two.clone(),
+            change("not_equal", json!("before"), json!(null))
+        )
+        .is_err()
+    );
+    // 比べる以外の期待。
+    assert!(
+        recipe(
+            two.clone(),
+            change("contains", json!("before"), json!("after"))
+        )
+        .is_err()
+    );
+    assert!(recipe(two, change("zero", json!("before"), json!("after"))).is_err());
+    // 名前の違う Cookie の2つ。
+    let mixed = json!([read("before", "SESSION"), read("after", "OTHER")]);
+    assert!(recipe(mixed, change("not_equal", json!("before"), json!("after"))).is_err());
+    // Cookie の名前に使えない文字、空の名前。
+    for name in ["a b", "a=b", "a;b", "", "名前"] {
+        let bad = json!([read("before", name), read("after", name)]);
+        assert!(
+            recipe(bad, change("not_equal", json!("before"), json!("after"))).is_err(),
+            "{name:?}"
+        );
+    }
+}
+
+// spec: 007-V09
+#[test]
+fn a_cookie_read_with_a_malformed_tag_is_rejected() {
+    let steps = |cookie: serde_json::Value| -> Vec<domaid::browser::StepRecord> {
+        serde_json::from_value(json!([cookie_step("before", "action", true, cookie)])).unwrap()
+    };
+    let validate = |cookie| domaid::browser::validate_steps(&steps(cookie));
+    validate(json!({"present":true,"tag":"0123456789abcdef"})).unwrap();
+    validate(json!({"present":false,"tag":null})).unwrap();
+    // 16桁の16進でない目印、Cookie が無いのに目印がある、あるのに目印が無い。
+    assert!(validate(json!({"present":true,"tag":"0123456789ABCDEF"})).is_err());
+    assert!(validate(json!({"present":true,"tag":"0123"})).is_err());
+    assert!(validate(json!({"present":true,"tag":"session-value-xyz"})).is_err());
+    assert!(validate(json!({"present":false,"tag":"0123456789abcdef"})).is_err());
+    assert!(validate(json!({"present":true,"tag":null})).is_err());
+}
+
+// spec: 007-D01
+#[test]
+fn recipes_and_records_without_cookie_reads_keep_their_shape() {
+    let before = json!({"id":"message","phase":"action","completed":true,"text":"完了",
+        "screenshot":null,"detail":"合成"});
+    let step: domaid::browser::StepRecord = serde_json::from_value(before).unwrap();
+    assert!(step.cookie.is_none());
+    assert!(serde_json::to_value(&step).unwrap().get("cookie").is_none());
+    assert!(
+        !serde_json::to_string(&spec())
+            .unwrap()
+            .contains("read_cookie")
+    );
+    // 値そのものを持つ項目は、記録の形に無い。
+    let with_value = json!({"id":"before","phase":"action","completed":true,"text":null,
+        "screenshot":null,"detail":"合成","cookie":{"present":true,"tag":"0123456789abcdef","value":"x"}});
+    assert!(serde_json::from_value::<domaid::browser::StepRecord>(with_value).is_err());
+}

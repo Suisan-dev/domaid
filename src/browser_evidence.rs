@@ -145,6 +145,7 @@ mod tests {
             completed: true,
             steps: vec![StepRecord {
                 canvas: None,
+                cookie: None,
                 attribute: None,
                 visible_slots: vec![],
                 id: "saved".into(),

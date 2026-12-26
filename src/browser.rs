@@ -73,6 +73,10 @@ pub enum Action {
         target: Target,
         name: String,
     },
+    /// その時点で対象のオリジンに送られる Cookie のうち、指定した名前のものを読む。値は記録しない。
+    ReadCookie {
+        name: String,
+    },
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,6 +187,8 @@ pub struct StepRecord {
     pub canvas: Option<CanvasRead>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribute: Option<AttributeRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookie: Option<CookieRead>,
     /// 追跡する値のうち、この手順が完了した時点で画面に表示されていたもの。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub visible_slots: Vec<String>,
@@ -193,6 +199,14 @@ pub struct StepRecord {
 pub struct AttributeRead {
     pub present: bool,
     pub value: Option<String>,
+}
+/// Cookie の読み取り。値は持たない。`tag` は、同じ試行の中で値が同じかを比べるための目印
+/// （操作器が試行ごとに作る乱数と値の SHA-256 の先頭16桁）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CookieRead {
+    pub present: bool,
+    pub tag: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResponseRecord {
@@ -286,6 +300,30 @@ pub fn attribute_name(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':')
 }
+/// 操作器の記録のうち、手順ごとの読み取りの形を確かめる。
+pub fn validate_steps(steps: &[StepRecord]) -> io::Result<()> {
+    for step in steps {
+        let Some(cookie) = &step.cookie else { continue };
+        let tag_ok = cookie.tag.as_deref().is_some_and(|tag| {
+            tag.len() == 16
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+        // 目印は、Cookie があるときだけ、決まった形で持つ。値そのものが紛れ込んだ記録を受け付けない。
+        if cookie.present != cookie.tag.is_some() || (cookie.present && !tag_ok) {
+            return Err(invalid("Cookie の読み取りの記録の形が不正です"));
+        }
+    }
+    Ok(())
+}
+/// Cookie の名前（RFC 6265 の token）。区切りの文字、空白、ASCII 以外を含まない。
+pub fn cookie_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?={}".contains(&b))
+}
 /// 応答ヘッダーの判定条件の文（`<名前>: <値の一部>`）を、記録の対象の名前と値に分ける。
 pub fn header_condition(text: &str) -> Option<(&'static str, &str)> {
     let (name, value) = text.split_once(':')?;
@@ -363,6 +401,7 @@ pub fn validate(spec: &BrowserSpec, containers: &ContainerSpec) -> io::Result<()
             } => target(t) && contains.as_ref().is_none_or(|s| bounded(s)),
             Action::Select { target: t, value } => target(t) && bounded(value),
             Action::ReadAttribute { target: t, name } => target(t) && attribute_name(name),
+            Action::ReadCookie { name } => cookie_name(name),
             Action::ReadCanvas {
                 target: t,
                 min_levels,
@@ -713,6 +752,7 @@ impl Session {
                     .map(|s| s.id.as_str())
                     .collect();
                 crate::screen::validate_exchanges(&report.exchanges, &actions)?;
+                validate_steps(&report.steps)?;
                 for response in &report.responses {
                     if let Some(headers) = &response.headers {
                         crate::screen::validate_headers(headers)?;
@@ -964,6 +1004,36 @@ pub fn evaluate(
                         format!("手順 {target} で読んだ属性の値は条件の文字列に合わない")
                     }
                 },
+            )
+        }
+        CheckMethod::BrowserCookieChange => {
+            // 対象が1つ目の手順、文が2つ目の手順。どちらも試験操作で完了し、Cookie があったときだけ比べる。
+            let tag = |id: &str| {
+                phase
+                    .browser
+                    .as_ref()?
+                    .steps
+                    .iter()
+                    .find(|s| s.id == id && s.phase == "action" && s.completed)?
+                    .cookie
+                    .as_ref()?
+                    .tag
+                    .clone()
+            };
+            let (Some(first), Some(second)) = (tag(target), tag(text)) else {
+                return missing();
+            };
+            let same = first == second;
+            (
+                if same == (check.expect == Expectation::Equal) {
+                    Observed::Pass
+                } else {
+                    Observed::Fail
+                },
+                format!(
+                    "手順 {target} と手順 {text} の時点で、Cookie の値は{}",
+                    if same { "同じ" } else { "違う" }
+                ),
             )
         }
         CheckMethod::BrowserHeader => {

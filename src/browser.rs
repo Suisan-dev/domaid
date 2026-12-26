@@ -77,6 +77,10 @@ pub enum Action {
     ReadCookie {
         name: String,
     },
+    /// 決めた時間だけ、何も操作せずに待つ。無操作のタイムアウトを確かめるときに使う。
+    Wait {
+        ms: u32,
+    },
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -421,6 +425,7 @@ pub fn validate(spec: &BrowserSpec, containers: &ContainerSpec) -> io::Result<()
             Action::Select { target: t, value } => target(t) && bounded(value),
             Action::ReadAttribute { target: t, name } => target(t) && attribute_name(name),
             Action::ReadCookie { name } => cookie_name(name),
+            Action::Wait { .. } => true,
             Action::ReadCanvas {
                 target: t,
                 min_levels,

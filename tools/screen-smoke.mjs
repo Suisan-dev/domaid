@@ -61,6 +61,7 @@ const server = createServer(async (req, res) => {
       };</script>`));
     return;
   }
+  if (url.pathname === '/scoped/page') { res.setHeader('Set-Cookie', `scoped=${forbidden.rotated}; HttpOnly; Path=/scoped`); res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html('<h1>絞った Cookie</h1>')); return; }
   // ログインに当たる操作。セッションの Cookie を作り直す。
   if (url.pathname === '/rotate') { res.setHeader('Set-Cookie', `session=${forbidden.rotated}; HttpOnly; SameSite=Strict; Path=/`); res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html('<h1>ログインした</h1>')); return; }
   if (url.pathname === '/echo') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({q: url.searchParams.get('q')})); return; }
@@ -139,6 +140,10 @@ try {
       {id: 'login', action: 'goto', path: '/rotate'},
       {id: 'after-login', action: 'read_cookie', name: 'session'},
       {id: 'no-such', action: 'read_cookie', name: 'absent'},
+      {id: 'scoped-page', action: 'goto', path: '/scoped/page'},
+      {id: 'scoped-here', action: 'read_cookie', name: 'scoped'},
+      {id: 'leave', action: 'goto', path: '/many'},
+      {id: 'scoped-elsewhere', action: 'read_cookie', name: 'scoped'},
     ]});
     assert.equal(cookies.result.completed, true, cookies.result.detail);
     const read = id => cookies.result.steps.find(s => s.id === id && s.phase === 'action').cookie;
@@ -147,6 +152,9 @@ try {
     assert.equal(read('after-login').present, true);
     assert.notEqual(read('after-login').tag, read('first').tag);
     assert.deepEqual(read('no-such'), {present: false, tag: null});
+    // Path を絞った Cookie は、そのパスのページを開いている手順でだけ読める。
+    assert.equal(read('scoped-here').present, true);
+    assert.deepEqual(read('scoped-elsewhere'), {present: false, tag: null});
     assert.equal(cookies.result.steps.find(s => s.id === 'login').cookie ?? null, null);
     const recorded = JSON.stringify(cookies.result) + JSON.stringify(cookies.screens);
     for (const value of [forbidden.cookie, forbidden.rotated]) assert.ok(!recorded.includes(value), 'Cookie の値が記録に残っている');

@@ -135,6 +135,7 @@ impl ObservationKind {
             CheckMethod::BrowserHeader => Self::BrowserHeader,
             CheckMethod::BrowserCookieChange => Self::BrowserCookie,
             CheckMethod::SentMail => Self::SentMail,
+            CheckMethod::HttpExchange => Self::HttpExchanges,
         }
     }
     pub fn support(self) -> Support {

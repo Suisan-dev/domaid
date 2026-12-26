@@ -246,6 +246,9 @@ pub struct BrowserReport {
     pub exchanges: Vec<crate::screen::ExchangeRecord>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub exchange_limit: bool,
+    /// やり取りごとに、URL のパラメータの名前と、URL に出た Cookie の名前を記録したか。変更前の記録では偽。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub url_observed: bool,
     /// 手順ごとの画面の構造の記録（`browser/screens.json`）への参照。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub screens: Vec<crate::screen::ScreenRef>,
@@ -606,6 +609,7 @@ fn unavailable(run_id: &str, detail: &str) -> BrowserReport {
         detail: detail.into(),
         exchanges: vec![],
         exchange_limit: false,
+        url_observed: false,
         screens: vec![],
         screens_note: String::new(),
     }
@@ -908,6 +912,9 @@ pub fn evaluate(
             }
         };
     }
+    if check.method == CheckMethod::HttpExchange {
+        return (Observed::NotObserved, String::new());
+    }
     if check.method == CheckMethod::SentMail {
         return crate::mail_sink::judge(phase.mail.as_ref(), check.expect, text);
     }
@@ -1010,7 +1017,7 @@ pub fn evaluate(
             )
         }
         // 対象（target）を持たないので、上で判定している。
-        CheckMethod::SentMail => missing(),
+        CheckMethod::SentMail | CheckMethod::HttpExchange => missing(),
         CheckMethod::BrowserCookieChange => {
             // 対象が1つ目の手順、文が2つ目の手順。どちらも試験操作で完了し、Cookie があったときだけ比べる。
             let tag = |id: &str| {

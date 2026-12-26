@@ -159,6 +159,12 @@ pub struct ExchangeRecord {
     /// 値を追跡する試行で、応答の本文を読めなかった。`response_slots` の空は、値がないことを意味しない。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub response_unread: bool,
+    /// URL のパラメータの名前（クエリと、パスの `;名前=値`）。値は持たない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub url_parameters: Vec<String>,
+    /// その時点で対象へ送られる Cookie のうち、値が URL のパスかクエリに含まれていたものの名前。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cookies_in_url: Vec<String>,
 }
 
 fn short(value: &str, max: usize) -> io::Result<()> {
@@ -623,6 +629,8 @@ mod tests {
             request_slots: vec![],
             response_slots: vec![],
             response_unread: false,
+            url_parameters: vec![],
+            cookies_in_url: vec![],
         };
         let actions: BTreeSet<&str> = ["save"].into();
         assert!(validate_exchanges(&[exchange("save", "content-type")], &actions).is_ok());

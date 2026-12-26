@@ -349,6 +349,17 @@ pub fn validate_recipe(recipe: &Recipe) -> io::Result<()> {
                 "出所の記録が、レシピにない判定条件 {id} を指しています"
             )));
         }
+        // メールの判定条件は、受け口のコンテナを指定した試行でだけ観測できる。
+        if trial
+            .checks
+            .iter()
+            .any(|c| c.method == crate::trial::CheckMethod::SentMail)
+            && !recipe.containers.as_ref().is_some_and(|c| c.mail.is_some())
+        {
+            return Err(invalid(
+                "メールの判定条件には、コンテナの設定にメールの受け口（mail）が必要です",
+            ));
+        }
         for check in &trial.checks {
             use crate::trial::CheckMethod;
             let valid = match check.method {
@@ -1325,6 +1336,8 @@ pub fn execute_with_dependencies(
     }) && session.as_ref().is_none_or(|s| s.all_ready())
         && (recipe.runtime != Runtime::Browser || browser.as_ref().is_some_and(|b| b.prepared()));
     let mut http_result = None;
+    // 基盤のHTTP操作を対象へ送ろうとしたか。応答を読めなくても、対象は操作を受け取っているかもしれない。
+    let mut http_attempted = false;
     let mut http_exit = None;
     if proceed && let Some(session) = session.as_ref() {
         session.mark_relay_phase("action")?;
@@ -1340,6 +1353,7 @@ pub fn execute_with_dependencies(
             )?;
             (None, false, false)
         } else if let (Some(op), Some(session)) = (&recipe.http, session.as_ref()) {
+            http_attempted = true;
             match session.request(op, &snapshot, recipe.timeout_ms) {
                 Ok(result) => {
                     let code = result.status.unwrap_or(0);
@@ -1482,6 +1496,30 @@ pub fn execute_with_dependencies(
         }
         _ => vec![],
     };
+    // 操作（ブラウザの試験操作か、基盤のHTTP操作）をした試行だけ、受け口に届いたメールを読む。
+    // HTTP操作は、応答を読めなかった場合も読む（対象がメールを送った後に応答しなかった試行を取りこぼさない）。
+    let mail = match (
+        recipe.containers.as_ref().and_then(|c| c.mail.as_ref()),
+        session.as_ref(),
+    ) {
+        (Some(sink), Some(session))
+            if http_attempted
+                || browser_report
+                    .as_ref()
+                    .is_some_and(|r| r.prepared && r.steps.iter().any(|s| s.phase == "action")) =>
+        {
+            let (headers, body) = crate::mail_sink::needles(
+                recipe.trial.as_ref().map_or(&[], |t| t.checks.as_slice()),
+                &test_value,
+            );
+            Some(crate::mail_sink::read(
+                |path| session.fetch_inside(&sink.service, crate::mail_sink::API_PORT, path),
+                &headers,
+                &body,
+            ))
+        }
+        _ => None,
+    };
     let database_query = session.as_ref().and_then(|s| s.query_database());
     // 操作した試行だけ、操作の後のDBを調べる。操作していない試行の探索は意味を持たない。
     let scan_after = match session.as_ref() {
@@ -1514,6 +1552,7 @@ pub fn execute_with_dependencies(
         phase.database_reads = database_reads;
         phase.database_reads_before = database_reads_before;
         phase.http_reads = http_reads;
+        phase.mail = mail;
         if !tracked.is_empty() {
             phase.value_trace = Some(crate::tracking::trace(
                 &tracked,

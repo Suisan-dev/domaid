@@ -136,6 +136,9 @@ pub struct ContainerSpec {
     /// 対象の手前の中継を、プロトコルを解釈する中継に置き換える指定。DBへ送った文の並びを記録する。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<RelaySetting>,
+    /// 対象が送ったメールの受け口にするコンテナ。操作の後に、基盤が受け口の API を読む。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<crate::mail_sink::MailSink>,
 }
 
 /// プロトコルを解釈する中継を置く対象と、その中継に行わせること。
@@ -268,6 +271,9 @@ pub struct ContainerPhase {
     pub database_reads_before: Vec<crate::browser::DatabaseRead>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub http_reads: Vec<crate::http_probe::HttpRead>,
+    /// 受け口から読んだ、対象が送ったメール。受け口を置いた試行だけにある。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<crate::mail_sink::MailRead>,
     pub detail: String,
     /// 追跡する値を、操作の前後にDBの文字列型の列から探した結果。記録のみで、判定には使わない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -693,6 +699,21 @@ pub fn validate_spec(spec: &ContainerSpec) -> io::Result<()> {
     }
     if databases > 1 {
         return Err(invalid("データベースの役割のコンテナは1件にしてください"));
+    }
+    if let Some(mail) = &spec.mail
+        && !spec.services.iter().any(|s| {
+            s.name == mail.service
+                && s.role == ServiceRole::Other
+                && s.expose != 0
+                && s.ready != ReadyCheck::Completed
+                // 受け口の API は、受け口のコンテナの中からだけ読めるようにする（対象から読み書きさせない）。
+                && s.env.get("MP_UI_BIND_ADDR").map(String::as_str)
+                    == Some(crate::mail_sink::API_BIND)
+        })
+    {
+        return Err(invalid(
+            "メールの受け口（mail）は、ポートを公開する「その他」の役割のコンテナで、環境変数 MP_UI_BIND_ADDR を 127.0.0.1:8025 にしたものを指定してください",
+        ));
     }
     if let Some(relay) = &spec.relay {
         if spec.egress != Egress::Blocked
@@ -1713,6 +1734,36 @@ impl Session {
             .collect()
     }
 
+    /// コンテナの中から、そのコンテナ自身の HTTP の待ち受けを読む。ホストへ公開していないポートに使う。
+    /// コンテナのイメージに `wget` が要る。
+    pub fn fetch_inside(&self, name: &str, port: u16, path: &str) -> io::Result<Vec<u8>> {
+        let service = self
+            .services
+            .iter()
+            .find(|s| s.spec.name == name)
+            .ok_or_else(|| invalid(format!("コンテナ {name} がありません")))?;
+        let url = format!("http://127.0.0.1:{port}{path}");
+        // 応答は上限の1バイト先までしか受け取らない（大きな応答で基盤のメモリを使い切らない）。
+        let limit = (crate::mail_sink::MAX_BODY + 1).to_string();
+        let output = docker(&[
+            "exec",
+            &service.container,
+            "sh",
+            "-c",
+            "wget -q -T 10 -O - \"$1\" | head -c \"$2\"",
+            "sh",
+            &url,
+            &limit,
+        ])?;
+        if !output.status.success() {
+            return Err(io::Error::other(format!(
+                "コンテナ {name} の中からの読み出しに失敗しました: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(output.stdout)
+    }
+
     pub fn port_of(&self, name: &str) -> io::Result<u16> {
         self.services
             .iter()
@@ -2182,6 +2233,7 @@ impl Session {
             database_reads: vec![],
             database_reads_before: vec![],
             http_reads: vec![],
+            mail: None,
             database_scan_before: None,
             database_scan: None,
             value_trace: None,
@@ -2959,6 +3011,7 @@ mod tests {
             }],
             egress: Egress::default(),
             relay: None,
+            mail: None,
         };
         assert!(validate_spec(&spec).is_err());
     }
@@ -3256,6 +3309,7 @@ mod tests {
             }],
             egress: Egress::default(),
             relay: None,
+            mail: None,
         };
         assert!(validate_spec(&spec).is_ok());
         assert!(

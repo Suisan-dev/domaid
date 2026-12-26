@@ -1304,3 +1304,34 @@ fn recipes_and_records_without_cookie_reads_keep_their_shape() {
         "screenshot":null,"detail":"合成","cookie":{"present":true,"tag":"0123456789abcdef","value":"x"}});
     assert!(serde_json::from_value::<domaid::browser::StepRecord>(with_value).is_err());
 }
+
+// spec: 007-B12
+#[test]
+fn a_sent_mail_check_is_judged_from_the_recorded_read() {
+    let mut p = phase();
+    let mut count = check(CheckMethod::SentMail, Expectation::Equal, "");
+    count.target = None;
+    // 受け口を読んでいない試行。
+    assert_eq!(
+        evaluate(&count, Some(&p), "count=1").0,
+        Observed::NotObserved
+    );
+    p.mail = Some(domaid::mail_sink::MailRead {
+        performed: true,
+        count: Some(1),
+        truncated: false,
+        messages: vec![domaid::mail_sink::MailMessage {
+            recipients: vec!["taro@example.invalid".into()],
+            ..Default::default()
+        }],
+        detail: "合成".into(),
+    });
+    assert_eq!(evaluate(&count, Some(&p), "count=1").0, Observed::Pass);
+    assert_eq!(evaluate(&count, Some(&p), "count=2").0, Observed::Fail);
+    let mut to = check(CheckMethod::SentMail, Expectation::Contains, "");
+    to.target = None;
+    assert_eq!(
+        evaluate(&to, Some(&p), "to=taro@example.invalid").0,
+        Observed::Pass
+    );
+}

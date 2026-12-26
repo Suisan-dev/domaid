@@ -8,7 +8,9 @@ use std::{collections::BTreeSet, io};
 
 /// 中身を読むメールの上限。これより多く届いた試行では、見つからなかったことを判定しない。
 pub const MAX_MESSAGES: usize = 20;
-const MAX_BODY: u64 = 1024 * 1024;
+pub const MAX_BODY: u64 = 1024 * 1024;
+const MAX_RECIPIENTS: usize = 100;
+const MAX_HEADER_NAMES: usize = 200;
 
 /// メールの受け口にするコンテナの指定。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +40,7 @@ pub struct MailRead {
     pub performed: bool,
     /// 受け口に届いていたメールの件数。
     pub count: Option<u64>,
-    /// 中身を読んだのが一部だけ（`MAX_MESSAGES` 通を超えて届いた）。
+    /// 中身を読んだのが一部だけ（`MAX_MESSAGES` 通を超えて届いた、または宛先・ヘッダーの名前が記録の上限を超えた）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     pub messages: Vec<MailMessage>,
@@ -105,6 +107,8 @@ pub fn needles(checks: &[TrialCheck], test_value: &str) -> (Vec<String>, Vec<Str
 
 /// 受け口（Mailpit）がコンテナの中で API を待ち受けるポート。
 pub const API_PORT: u16 = 8025;
+/// 受け口の API の待ち受け。受け口のコンテナの中からだけ届くようにする（Mailpit の `MP_UI_BIND_ADDR`）。
+pub const API_BIND: &str = "127.0.0.1:8025";
 
 fn json(bytes: Vec<u8>) -> io::Result<serde_json::Value> {
     if bytes.len() as u64 > MAX_BODY {
@@ -113,16 +117,21 @@ fn json(bytes: Vec<u8>) -> io::Result<serde_json::Value> {
     serde_json::from_slice(&bytes).map_err(io::Error::other)
 }
 
-fn addresses(message: &serde_json::Value) -> Vec<String> {
-    let mut found = BTreeSet::new();
+/// 宛先のアドレスと、記録に入れなかったものがあったか。
+fn addresses(message: &serde_json::Value) -> (Vec<String>, bool) {
+    let (mut found, mut cut) = (BTreeSet::new(), false);
     for field in ["To", "Cc", "Bcc"] {
         for address in message[field].as_array().into_iter().flatten() {
-            if let Some(a) = address["Address"].as_str().filter(|a| a.len() <= 320) {
-                found.insert(a.to_ascii_lowercase());
+            match address["Address"].as_str().filter(|a| a.len() <= 320) {
+                Some(a) => {
+                    found.insert(a.to_ascii_lowercase());
+                }
+                None => cut = true,
             }
         }
     }
-    found.into_iter().take(100).collect()
+    cut |= found.len() > MAX_RECIPIENTS;
+    (found.into_iter().take(MAX_RECIPIENTS).collect(), cut)
 }
 
 /// 受け口の API から、届いたメールを読む。`fetch` は、API のパスを受け取って応答の本文を返す。
@@ -139,6 +148,8 @@ pub fn read(
         let total = list["total"].as_u64().ok_or_else(invalid)?;
         let summaries = list["messages"].as_array().ok_or_else(invalid)?;
         let mut messages = vec![];
+        // 宛先やヘッダーの名前の一部を記録に入れなかったメールがあるか。あるときは、無いことを判定しない。
+        let mut cut = false;
         for summary in summaries.iter().take(MAX_MESSAGES) {
             let id = summary["ID"]
                 .as_str()
@@ -157,16 +168,18 @@ pub fn read(
                 .filter_map(|v| v.as_str())
                 .collect::<Vec<_>>();
             let bodies = [detail["Text"].as_str(), detail["HTML"].as_str()];
+            let (recipients, recipients_cut) = addresses(&detail);
+            let names = headers
+                .keys()
+                .filter(|k| k.len() <= 128)
+                .map(|k| k.to_ascii_lowercase())
+                .collect::<BTreeSet<_>>();
+            cut |= recipients_cut
+                || headers.keys().any(|k| k.len() > 128)
+                || names.len() > MAX_HEADER_NAMES;
             messages.push(MailMessage {
-                recipients: addresses(&detail),
-                header_names: headers
-                    .keys()
-                    .filter(|k| k.len() <= 128)
-                    .map(|k| k.to_ascii_lowercase())
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .take(200)
-                    .collect(),
+                recipients,
+                header_names: names.into_iter().take(MAX_HEADER_NAMES).collect(),
                 header_hits: header_needles
                     .iter()
                     .filter(|n| values.iter().any(|v| v.contains(n.as_str())))
@@ -179,7 +192,7 @@ pub fn read(
                     .collect(),
             });
         }
-        read.truncated = total > messages.len() as u64;
+        read.truncated = cut || total > messages.len() as u64;
         read.count = Some(total);
         read.messages = messages;
         read.performed = true;
@@ -441,6 +454,42 @@ mod tests {
                 Observed::NotObserved
             );
         }
+    }
+
+    // spec: 007-B15
+    #[test]
+    fn recipients_beyond_the_record_limit_leave_absence_undetermined() {
+        let many = (0..=MAX_RECIPIENTS)
+            .map(|i| serde_json::json!({"Address": format!("user{i:03}@example.invalid")}))
+            .collect::<Vec<_>>();
+        let (port, server) = fake_sink(
+            vec![
+                ("/api/v1/messages", 200, summary(&["a1"], 1)),
+                ("/api/v1/message/a1/headers", 200, "{}".into()),
+                (
+                    "/api/v1/message/a1",
+                    200,
+                    serde_json::json!({"To": many}).to_string(),
+                ),
+            ],
+            3,
+        );
+        let read = read(port, &[], &[]);
+        server.join().unwrap();
+        assert!(read.performed && read.truncated, "{}", read.detail);
+        // 記録に入った宛先は判定できる。記録に入らなかった宛先（最後の1件）は、無いとは判定しない。
+        assert_eq!(
+            observed(&read, Expectation::Contains, "to=user000@example.invalid"),
+            Observed::Pass
+        );
+        assert_eq!(
+            observed(
+                &read,
+                Expectation::NotContains,
+                "to=user100@example.invalid"
+            ),
+            Observed::NotObserved
+        );
     }
 
     // spec: 007-E01

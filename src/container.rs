@@ -706,10 +706,13 @@ pub fn validate_spec(spec: &ContainerSpec) -> io::Result<()> {
                 && s.role == ServiceRole::Other
                 && s.expose != 0
                 && s.ready != ReadyCheck::Completed
+                // 受け口の API は、受け口のコンテナの中からだけ読めるようにする（対象から読み書きさせない）。
+                && s.env.get("MP_UI_BIND_ADDR").map(String::as_str)
+                    == Some(crate::mail_sink::API_BIND)
         })
     {
         return Err(invalid(
-            "メールの受け口（mail）は、ポートを公開する「その他」の役割のコンテナを指定してください",
+            "メールの受け口（mail）は、ポートを公開する「その他」の役割のコンテナで、環境変数 MP_UI_BIND_ADDR を 127.0.0.1:8025 にしたものを指定してください",
         ));
     }
     if let Some(relay) = &spec.relay {
@@ -1740,16 +1743,17 @@ impl Session {
             .find(|s| s.spec.name == name)
             .ok_or_else(|| invalid(format!("コンテナ {name} がありません")))?;
         let url = format!("http://127.0.0.1:{port}{path}");
+        // 応答は上限の1バイト先までしか受け取らない（大きな応答で基盤のメモリを使い切らない）。
+        let limit = (crate::mail_sink::MAX_BODY + 1).to_string();
         let output = docker(&[
             "exec",
             &service.container,
-            "wget",
-            "-q",
-            "-T",
-            "10",
-            "-O",
-            "-",
+            "sh",
+            "-c",
+            "wget -q -T 10 -O - \"$1\" | head -c \"$2\"",
+            "sh",
             &url,
+            &limit,
         ])?;
         if !output.status.success() {
             return Err(io::Error::other(format!(

@@ -237,7 +237,7 @@ try {
   // HTTPのやり取り。宣言していない通信も、操作の段階のものは残る。準備の段階のものは混ぜない。
   const exchange = path => result.exchanges.filter(e => e.path === path);
   assert.equal(exchange('/api/undeclared').length, 1);
-  assert.deepEqual({...exchange('/api/undeclared')[0], headers: undefined}, {step: 'save', method: 'GET', path: '/api/undeclared', status: 200, resource: 'fetch', headers: undefined, cookies: [], request_slots: [], response_slots: [], response_unread: false});
+  assert.deepEqual({...exchange('/api/undeclared')[0], headers: undefined}, {step: 'save', method: 'GET', path: '/api/undeclared', status: 200, resource: 'fetch', headers: undefined, cookies: [], request_slots: [], response_slots: [], response_unread: false, url_parameters: ['token']});
   // 追跡する値を渡していない試行では、値の出現の記録は空になる。
   assert.ok(result.steps.every(s => Array.isArray(s.visible_slots) && s.visible_slots.length === 0));
   assert.deepEqual(Object.keys(exchange('/api/undeclared')[0].headers).sort(), ['cache-control', 'content-type']);

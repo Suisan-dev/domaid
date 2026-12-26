@@ -138,6 +138,9 @@ pub struct ScreenRef {
     /// 変更前の記録には無い（`None`）。入力欄が無い画面は空の配列。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<Vec<FieldKey>>,
+    /// 直前と同じ内容の画面のとき、入力欄の組を持つ参照の `<段階>:<手順>`。同じ組を参照ごとに複製しない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields_same_as: Option<String>,
     /// 画面の記録が上限で切れていて、`fields` が全部ではない。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fields_truncated: bool,
@@ -155,37 +158,44 @@ pub struct FieldKey {
 
 /// 検査を通った画面の記録から、試行の記録に残す参照を作る。
 pub fn references(file: &ScreenFile) -> Vec<ScreenRef> {
-    // 直前と同じ内容の画面（`same_as`）は、元の画面の内容を使う。
-    let mut contents: BTreeMap<String, &ScreenContent> = BTreeMap::new();
+    // 直前と同じ内容の画面（`same_as`）は、内容を持つ元の画面の参照を指す。入力欄の組は複製しない。
+    let mut owners: BTreeMap<String, (String, bool)> = BTreeMap::new();
     file.screens
         .iter()
         .map(|s| {
-            let content = match (&s.content, &s.same_as) {
-                (Some(content), _) => Some(content),
-                (None, Some(key)) => contents.get(key).copied(),
-                (None, None) => None,
+            let key = format!("{}:{}", s.phase, s.step);
+            let (fields, fields_same_as, cut) = match (&s.content, &s.same_as) {
+                (Some(content), _) => {
+                    let fields = content
+                        .frames
+                        .iter()
+                        .flat_map(|f| &f.fields)
+                        .map(|f| FieldKey {
+                            input_type: f.input_type.as_ref().map(|t| t.to_ascii_lowercase()),
+                            name: f.name.clone(),
+                        })
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect::<Vec<_>>();
+                    owners.insert(key.clone(), (key, content.truncated));
+                    (Some(fields), None, content.truncated)
+                }
+                (None, Some(same)) => match owners.get(same).cloned() {
+                    Some((owner, cut)) => {
+                        owners.insert(key, (owner.clone(), cut));
+                        (None, Some(owner), cut)
+                    }
+                    None => (None, None, true),
+                },
+                (None, None) => (None, None, true),
             };
-            if let Some(content) = content {
-                contents.insert(format!("{}:{}", s.phase, s.step), content);
-            }
-            let fields = content.map(|c| {
-                c.frames
-                    .iter()
-                    .flat_map(|f| &f.fields)
-                    .map(|f| FieldKey {
-                        input_type: f.input_type.as_ref().map(|t| t.to_ascii_lowercase()),
-                        name: f.name.clone(),
-                    })
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect::<Vec<_>>()
-            });
             ScreenRef {
                 step: s.step.clone(),
                 phase: s.phase.clone(),
                 sha256: s.sha256.clone(),
-                fields_truncated: file.truncated || content.is_none_or(|c| c.truncated),
                 fields,
+                fields_same_as,
+                fields_truncated: file.truncated || cut,
             }
         })
         .collect()
@@ -601,8 +611,10 @@ mod tests {
         };
         let expected = vec![key("hidden", Some("to")), key("password", None)];
         assert_eq!(refs[0].fields.as_deref(), Some(expected.as_slice()));
-        // 直前と同じ内容の画面にも、元の画面の組が入る。
-        assert_eq!(refs[1].fields, refs[0].fields);
+        // 直前と同じ内容の画面は、組を複製せず、元の画面の参照を指す。
+        assert!(refs[1].fields.is_none());
+        assert_eq!(refs[1].fields_same_as.as_deref(), Some("action:open"));
+        assert!(refs[0].fields_same_as.is_none());
         assert!(!refs[0].fields_truncated && !refs[1].fields_truncated);
         assert!(refs[2].fields_truncated);
         assert_eq!(refs[3].fields.as_deref(), Some([].as_slice()));

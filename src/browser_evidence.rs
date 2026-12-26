@@ -226,6 +226,7 @@ mod tests {
             phase: "action".into(),
             sha256: sha256.into(),
             fields: None,
+            fields_same_as: None,
             fields_truncated: false,
         };
         let ok = read_screens(&dir, &run_id, &report(vec![reference(&sha)])).unwrap();

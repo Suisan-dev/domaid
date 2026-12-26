@@ -955,11 +955,21 @@ pub fn evaluate(
         ) else {
             return missing();
         };
+        // 直前と同じ内容の画面は、入力欄の組を持つ元の画面の参照から読む。
         let Some((fields, truncated)) = browser
             .screens
             .iter()
             .find(|s| s.step == step && s.phase == "action")
-            .and_then(|s| Some((s.fields.as_ref()?, s.fields_truncated)))
+            .and_then(|s| {
+                let owner = match &s.fields_same_as {
+                    Some(key) => browser
+                        .screens
+                        .iter()
+                        .find(|o| &format!("{}:{}", o.phase, o.step) == key)?,
+                    None => s,
+                };
+                Some((owner.fields.as_ref()?, s.fields_truncated))
+            })
         else {
             return missing();
         };

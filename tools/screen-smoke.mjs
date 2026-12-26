@@ -14,7 +14,7 @@ const launched = await chromium.launch({channel: 'chromium', headless: true, chr
 const version = launched.version(); await launched.close();
 
 // 記録に残ってはいけない値。入力欄の値、Cookieの値、クエリ文字列、対象外のヘッダー、本文。
-const forbidden = {hidden: 'HIDDEN-FIELD-VALUE-7731', cookie: 'COOKIE-VALUE-5520', query: 'QUERY-VALUE-9914', header: 'UNLISTED-HEADER-VALUE-3308', body: 'RESPONSE-BODY-VALUE-6642', prefilled: 'PREFILLED-VALUE-1187'};
+const forbidden = {hidden: 'HIDDEN-FIELD-VALUE-7731', cookie: 'COOKIE-VALUE-5520', rotated: 'ROTATED-COOKIE-VALUE-2296', query: 'QUERY-VALUE-9914', header: 'UNLISTED-HEADER-VALUE-3308', body: 'RESPONSE-BODY-VALUE-6642', prefilled: 'PREFILLED-VALUE-1187'};
 const stored = [];
 const html = body => `<!doctype html><html lang="ja"><head><title>架空の受診記録</title></head><body>${body}</body></html>`;
 const server = createServer(async (req, res) => {
@@ -61,6 +61,8 @@ const server = createServer(async (req, res) => {
       };</script>`));
     return;
   }
+  // ログインに当たる操作。セッションの Cookie を作り直す。
+  if (url.pathname === '/rotate') { res.setHeader('Set-Cookie', `session=${forbidden.rotated}; HttpOnly; SameSite=Strict; Path=/`); res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html('<h1>ログインした</h1>')); return; }
   if (url.pathname === '/echo') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({q: url.searchParams.get('q')})); return; }
   if (url.pathname === '/store') { stored.push(posted); res.setHeader('Content-Type', 'text/plain'); res.end('ok'); return; }
   // 記録の上限（512文字）を超えるヘッダー。確かめたい文字は、切り捨てられる後半にある。
@@ -127,6 +129,29 @@ try {
   assert.deepEqual(step('user-autocomplete').attribute, {present: false, value: null});
   assert.equal(step('type').attribute, null);
   checks.push('属性の値と、属性がないことを区別して読む');
+
+  // Cookie の値の変化（007-R09）。値は記録せず、同じ試行の中で比べられる目印だけを残す。
+  {
+    const cookies = await run('cookie', {...spec, actions: [
+      {id: 'first', action: 'read_cookie', name: 'session'},
+      {id: 'again', action: 'goto', path: '/many'},
+      {id: 'unchanged', action: 'read_cookie', name: 'session'},
+      {id: 'login', action: 'goto', path: '/rotate'},
+      {id: 'after-login', action: 'read_cookie', name: 'session'},
+      {id: 'no-such', action: 'read_cookie', name: 'absent'},
+    ]});
+    assert.equal(cookies.result.completed, true, cookies.result.detail);
+    const read = id => cookies.result.steps.find(s => s.id === id && s.phase === 'action').cookie;
+    assert.match(read('first').tag, /^[0-9a-f]{16}$/);
+    assert.deepEqual(read('unchanged'), read('first'));
+    assert.equal(read('after-login').present, true);
+    assert.notEqual(read('after-login').tag, read('first').tag);
+    assert.deepEqual(read('no-such'), {present: false, tag: null});
+    assert.equal(cookies.result.steps.find(s => s.id === 'login').cookie ?? null, null);
+    const recorded = JSON.stringify(cookies.result) + JSON.stringify(cookies.screens);
+    for (const value of [forbidden.cookie, forbidden.rotated]) assert.ok(!recorded.includes(value), 'Cookie の値が記録に残っている');
+    checks.push('Cookie の値を記録せず、値が変わったか・同じかを目印で比べられる');
+  }
 
   // 画面の構造。入れ子のiframeと、欄の属性。
   assert.equal(screens.schema_version, 1); assert.equal(screens.run_id, 'synthetic-record');

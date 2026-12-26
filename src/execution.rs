@@ -386,6 +386,21 @@ pub fn validate_recipe(recipe: &Recipe) -> io::Result<()> {
                             && matches!(s.action, crate::browser::Action::ReadAttribute { .. })
                     })
                 }),
+                // 2つの手順は、別々の、同じ名前の Cookie を読む試験操作の手順に限る。
+                CheckMethod::BrowserCookieChange => recipe.browser.as_ref().is_some_and(|b| {
+                    let name_of = |id: Option<&str>| {
+                        b.actions.iter().find_map(|s| match &s.action {
+                            crate::browser::Action::ReadCookie { name }
+                                if Some(s.id.as_str()) == id =>
+                            {
+                                Some(name.as_str())
+                            }
+                            _ => None,
+                        })
+                    };
+                    let (first, second) = (check.target.as_deref(), check.text.as_deref());
+                    first != second && name_of(first).is_some() && name_of(first) == name_of(second)
+                }),
                 // 記録の対象にしていない名前のヘッダーは観測できないので、条件として受け付けない。
                 CheckMethod::BrowserHeader => recipe.browser.as_ref().is_some_and(|b| {
                     crate::browser::header_condition(check.text.as_deref().unwrap_or("")).is_some()

@@ -2,7 +2,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
+// Cookie の値の目印に混ぜる乱数。この試行の間、メモリの中だけに置く（記録しない）。
+const cookieSalt=randomBytes(32);
 const request=JSON.parse(await fs.readFile(process.argv[2],'utf8'));
 const dir=path.dirname(process.argv[2]), spec=request.spec;
 const report={schema_version:1,run_id:request.run_id,version:'',prepared:false,completed:false,steps:[],responses:[],blocked_requests:0,response_limit:false,exchanges:[],exchange_limit:false,detail:'',launch_args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']};
@@ -157,6 +159,7 @@ async function steps(list,phase){
    else if(step.action==='select'){await target(step.target).selectOption(replace(step.value),options);}
    else if(step.action==='read_text'){const base=target(step.target);const locator=step.contains?base.filter({hasText:replace(step.contains)}):base;await locator.waitFor({...options,state:'visible'});const text=await locator.innerText(options);if(text.length>8192)throw Error('表示の文字列が上限を超えた');r.text=redact(text);}
    else if(step.action==='read_attribute'){const locator=target(step.target);await locator.waitFor({...options,state:'attached'});const value=await locator.getAttribute(step.name,options);if(value!==null&&value.length>8192)throw Error('属性の値が上限を超えた');r.attribute={present:value!==null,value:value===null?null:redact(value)};}
+   else if(step.action==='read_cookie'){const found=(await page.context().cookies(request.origin)).find(c=>c.name===step.name);r.cookie=found?{present:true,tag:createHash('sha256').update(cookieSalt).update(found.value).digest('hex').slice(0,16)}:{present:false,tag:null};}
    else if(step.action==='read_canvas'){
     const {PNG}=await import(pathToFileURL(process.env.EEL_PNGJS_MODULE).href);
     const locator=target(step.target);await locator.waitFor({...options,state:'visible'});

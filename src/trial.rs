@@ -430,6 +430,13 @@ pub fn validate(
                 if check.text.is_none() && check.target.is_none() && check.relation.is_some() => {}
             (CheckMethod::BrowserAttribute, Expectation::Equal | Expectation::NotEqual)
                 if text_ok && check.relation.is_none() => {}
+            (CheckMethod::BrowserCookieChange, Expectation::Equal | Expectation::NotEqual)
+                if text_ok && check.target.is_some() && check.relation.is_none() => {}
+            (CheckMethod::BrowserCookieChange, _) => {
+                return Err(invalid(
+                    "Cookie の値の変化の条件は、2つの手順と、等しい・等しくないを指定してください",
+                ));
+            }
             (CheckMethod::ExitCode, Expectation::Zero | Expectation::Nonzero)
                 if check.text.is_none() => {}
             // DBの行の条件は、読み出した行が無い（0行）か、ある（1行以上）かも選べる。

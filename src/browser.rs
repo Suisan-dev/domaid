@@ -301,8 +301,28 @@ pub fn attribute_name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':')
 }
 /// 操作器の記録のうち、手順ごとの読み取りの形を確かめる。
-pub fn validate_steps(_steps: &[StepRecord]) -> io::Result<()> {
+pub fn validate_steps(steps: &[StepRecord]) -> io::Result<()> {
+    for step in steps {
+        let Some(cookie) = &step.cookie else { continue };
+        let tag_ok = cookie.tag.as_deref().is_some_and(|tag| {
+            tag.len() == 16
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+        // 目印は、Cookie があるときだけ、決まった形で持つ。値そのものが紛れ込んだ記録を受け付けない。
+        if cookie.present != cookie.tag.is_some() || (cookie.present && !tag_ok) {
+            return Err(invalid("Cookie の読み取りの記録の形が不正です"));
+        }
+    }
     Ok(())
+}
+/// Cookie の名前（RFC 6265 の token）。区切りの文字、空白、ASCII 以外を含まない。
+pub fn cookie_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?={}".contains(&b))
 }
 /// 応答ヘッダーの判定条件の文（`<名前>: <値の一部>`）を、記録の対象の名前と値に分ける。
 pub fn header_condition(text: &str) -> Option<(&'static str, &str)> {
@@ -381,7 +401,7 @@ pub fn validate(spec: &BrowserSpec, containers: &ContainerSpec) -> io::Result<()
             } => target(t) && contains.as_ref().is_none_or(|s| bounded(s)),
             Action::Select { target: t, value } => target(t) && bounded(value),
             Action::ReadAttribute { target: t, name } => target(t) && attribute_name(name),
-            Action::ReadCookie { .. } => false,
+            Action::ReadCookie { name } => cookie_name(name),
             Action::ReadCanvas {
                 target: t,
                 min_levels,
@@ -986,7 +1006,36 @@ pub fn evaluate(
                 },
             )
         }
-        CheckMethod::BrowserCookieChange => missing(),
+        CheckMethod::BrowserCookieChange => {
+            // 対象が1つ目の手順、文が2つ目の手順。どちらも試験操作で完了し、Cookie があったときだけ比べる。
+            let tag = |id: &str| {
+                phase
+                    .browser
+                    .as_ref()?
+                    .steps
+                    .iter()
+                    .find(|s| s.id == id && s.phase == "action" && s.completed)?
+                    .cookie
+                    .as_ref()?
+                    .tag
+                    .clone()
+            };
+            let (Some(first), Some(second)) = (tag(target), tag(text)) else {
+                return missing();
+            };
+            let same = first == second;
+            (
+                if same == (check.expect == Expectation::Equal) {
+                    Observed::Pass
+                } else {
+                    Observed::Fail
+                },
+                format!(
+                    "手順 {target} と手順 {text} の時点で、Cookie の値は{}",
+                    if same { "同じ" } else { "違う" }
+                ),
+            )
+        }
         CheckMethod::BrowserHeader => {
             let (Some(browser), Some((name, part))) = (&phase.browser, header_condition(text))
             else {

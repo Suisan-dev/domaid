@@ -440,6 +440,17 @@ pub fn validate(
                 if text_ok && check.relation.is_none() => {}
             (CheckMethod::BrowserCookieChange, Expectation::Equal | Expectation::NotEqual)
                 if text_ok && check.target.is_some() && check.relation.is_none() => {}
+            (CheckMethod::ScreenField, Expectation::Contains | Expectation::NotContains)
+                if text_ok
+                    && check.target.is_some()
+                    && check.relation.is_none()
+                    && crate::screen::field_condition(check.text.as_deref().unwrap_or(""))
+                        .is_some() => {}
+            (CheckMethod::ScreenField, _) => {
+                return Err(invalid(
+                    "画面の入力欄の条件は、手順と、type=・name= の形と、含む・含まないで指定してください",
+                ));
+            }
             (CheckMethod::HttpExchange, Expectation::Contains | Expectation::NotContains)
                 if text_ok
                     && check.target.is_none()

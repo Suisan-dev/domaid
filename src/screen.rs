@@ -155,21 +155,60 @@ pub struct FieldKey {
 
 /// 検査を通った画面の記録から、試行の記録に残す参照を作る。
 pub fn references(file: &ScreenFile) -> Vec<ScreenRef> {
+    // 直前と同じ内容の画面（`same_as`）は、元の画面の内容を使う。
+    let mut contents: BTreeMap<String, &ScreenContent> = BTreeMap::new();
     file.screens
         .iter()
-        .map(|s| ScreenRef {
-            step: s.step.clone(),
-            phase: s.phase.clone(),
-            sha256: s.sha256.clone(),
-            fields: None,
-            fields_truncated: false,
+        .map(|s| {
+            let content = match (&s.content, &s.same_as) {
+                (Some(content), _) => Some(content),
+                (None, Some(key)) => contents.get(key).copied(),
+                (None, None) => None,
+            };
+            if let Some(content) = content {
+                contents.insert(format!("{}:{}", s.phase, s.step), content);
+            }
+            let fields = content.map(|c| {
+                c.frames
+                    .iter()
+                    .flat_map(|f| &f.fields)
+                    .map(|f| FieldKey {
+                        input_type: f.input_type.as_ref().map(|t| t.to_ascii_lowercase()),
+                        name: f.name.clone(),
+                    })
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            });
+            ScreenRef {
+                step: s.step.clone(),
+                phase: s.phase.clone(),
+                sha256: s.sha256.clone(),
+                fields_truncated: file.truncated || content.is_none_or(|c| c.truncated),
+                fields,
+            }
         })
         .collect()
 }
 
 /// 画面の入力欄の判定条件の文（`type=<種類>`、`name=<名前>`、その両方）を分ける。
-pub fn field_condition(_text: &str) -> Option<(Option<&str>, Option<&str>)> {
-    None
+pub fn field_condition(text: &str) -> Option<(Option<&str>, Option<&str>)> {
+    let (mut kind, mut name) = (None, None);
+    for part in text.split(' ') {
+        let (key, value) = part.split_once('=')?;
+        if value.is_empty() || value.len() > 128 || !value.bytes().all(|b| b.is_ascii_graphic()) {
+            return None;
+        }
+        let slot = match key {
+            "type" => &mut kind,
+            "name" => &mut name,
+            _ => return None,
+        };
+        if slot.replace(value).is_some() {
+            return None;
+        }
+    }
+    (kind.is_some() || name.is_some()).then_some((kind, name))
 }
 
 /// 操作中のHTTPのやり取り1件。本文とクエリ文字列は持たない。

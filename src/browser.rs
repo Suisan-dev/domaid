@@ -929,7 +929,47 @@ pub fn evaluate(
         };
     }
     if check.method == CheckMethod::ScreenField {
-        return missing();
+        // 対象は試験操作の手順。その手順が完了した時点の画面の、入力欄の種類と名前の組から探す。
+        let (Some(browser), Some(step), Some((kind, name))) = (
+            &phase.browser,
+            check.target.as_deref(),
+            crate::screen::field_condition(text),
+        ) else {
+            return missing();
+        };
+        let Some((fields, truncated)) = browser
+            .screens
+            .iter()
+            .find(|s| s.step == step && s.phase == "action")
+            .and_then(|s| Some((s.fields.as_ref()?, s.fields_truncated)))
+        else {
+            return missing();
+        };
+        let found = fields.iter().any(|f| {
+            kind.is_none_or(|k| {
+                f.input_type
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case(k))
+            }) && name.is_none_or(|n| f.name.as_deref() == Some(n))
+        });
+        if !found && truncated {
+            return (
+                Observed::NotObserved,
+                "画面の記録が上限で切れていて、無いとは判定しない".into(),
+            );
+        }
+        return (
+            if found == (check.expect == Expectation::Contains) {
+                Observed::Pass
+            } else {
+                Observed::Fail
+            },
+            format!(
+                "手順 {step} の画面の入力欄{}件に、{text} に当たるものが{}",
+                fields.len(),
+                if found { "ある" } else { "ない" }
+            ),
+        );
     }
     if check.method == CheckMethod::HttpExchange {
         let (Some(browser), Some((kind, name))) = (&phase.browser, url_condition(text)) else {

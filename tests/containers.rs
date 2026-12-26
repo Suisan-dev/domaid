@@ -3019,3 +3019,124 @@ fn sent_mail_is_read_from_the_mail_sink() {
     assert!(mail.performed && mail.count == Some(0));
     assert_eq!(silent.assessment.verdict, Verdict::NotSatisfied);
 }
+
+const TESTSSL: &str = "ghcr.io/testssl/testssl.sh:3.2@sha256:58f2a1aeca252dbc41b2cac0b04ddda1819ffcadbc60bc873f27b29eb61692dd";
+
+/// 既存の TLS の検査の道具（testssl.sh）を、試験用ネットワークの中で1回動かし、その出力を判定条件にする。
+/// `protocols` は、架空の対象（nginx）が受け付ける TLS の版。
+fn tls_trial(protocols: &str) -> Option<(RunResult, ContainerPhase)> {
+    let (directory, root, _) = fixture();
+    // 試験の間だけ使う自己署名の証明書を、その場で作る（リポジトリには置かない）。
+    let made = Command::new("openssl")
+        .args([
+            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=web",
+            "-keyout",
+        ])
+        .arg(root.join("key.pem"))
+        .arg("-out")
+        .arg(root.join("cert.pem"))
+        .output();
+    if !made.is_ok_and(|o| o.status.success()) {
+        eprintln!("openssl が無いため、TLS の検査の試験を省略");
+        return None;
+    }
+    fs::write(
+        root.join("tls.conf"),
+        format!(
+            "server {{ listen 8443 ssl; ssl_certificate /tls/cert.pem; ssl_certificate_key /tls/key.pem; ssl_protocols {protocols}; location / {{ return 200 \"ok\"; }} }}\n"
+        ),
+    )
+    .unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "tls"]);
+    let commit = git(&root, &["rev-parse", "HEAD"]);
+    let mount = |from: &str, to: &str| FileMount {
+        from: from.into(),
+        to: to.into(),
+    };
+    let mut secure = nginx("secure", ServiceRole::Other);
+    secure.expose = 8443;
+    secure.ready = ReadyCheck::Tcp;
+    secure.files = vec![
+        mount("cert.pem", "/tls/cert.pem"),
+        mount("key.pem", "/tls/key.pem"),
+        mount("tls.conf", "/etc/nginx/conf.d/tls.conf"),
+    ];
+    // 検査の道具。対象の準備ができてから1回動いて終わる。外部へは接続しない。
+    let mut probe = nginx("tlsprobe", ServiceRole::Other);
+    probe.image = TESTSSL.into();
+    probe.expose = 0;
+    probe.ready = ReadyCheck::Completed;
+    probe.ready_timeout_ms = 180000;
+    probe.start_after = vec!["secure".into()];
+    probe.command = ["-p", "--quiet", "--color", "0", "secure:8443"]
+        .map(String::from)
+        .to_vec();
+    let log = |id: &str, expect, text: &str| {
+        let mut c = check(
+            id,
+            &format!("TLS の版（{id}）"),
+            CheckMethod::ContainerLog,
+            expect,
+            text,
+        );
+        c.target = Some("tlsprobe".into());
+        c
+    };
+    let mut recipe = recipe(
+        &commit,
+        vec![nginx("web", ServiceRole::App), secure, probe],
+        TrialFault::Normal,
+        vec![
+            // 道具が動いて TLS1.3 を確かめたことと、TLS1.2 を受け付けないこと。
+            log("tls13", Expectation::Contains, "TLS 1.3    offered"),
+            log("no-tls12", Expectation::NotContains, "TLS 1.2    offered"),
+        ],
+    );
+    recipe.timeout_ms = 60000;
+    let result = execute(
+        &root,
+        &directory.join("runs"),
+        recipe,
+        Condition {
+            id: "web".into(),
+            version: 1,
+            text: "TLS のプロトコルバージョンを TLS1.3 以上に限定する".into(),
+            origin: "試験".into(),
+            kind: ConditionKind::Custom,
+        },
+        None,
+    )
+    .unwrap();
+    let trace: ExecutionTrace =
+        serde_json::from_str(&fs::read_to_string(result.directory.join("execution.json")).unwrap())
+            .unwrap();
+    let phase = trace.containers.expect("containers");
+    assert!(phase.leftovers.is_empty(), "{:?}", phase.leftovers);
+    Some((result, phase))
+}
+
+// spec: 007-R13
+#[test]
+#[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
+fn an_existing_tls_tool_runs_inside_the_trial_network_and_its_output_is_judged() {
+    if !docker_available() {
+        return;
+    }
+    let Some((only13, _)) = tls_trial("TLSv1.3") else {
+        return;
+    };
+    assert_eq!(
+        only13.assessment.verdict,
+        Verdict::Satisfied,
+        "{}",
+        only13.assessment.reason
+    );
+    let (with12, _) = tls_trial("TLSv1.2 TLSv1.3").expect("openssl");
+    assert_eq!(
+        with12.assessment.verdict,
+        Verdict::NotSatisfied,
+        "{}",
+        with12.assessment.reason
+    );
+}

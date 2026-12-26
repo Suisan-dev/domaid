@@ -141,6 +141,7 @@ Docker・bubblewrap・管理者権限が要るものは、決定的なテスト�
 | 007-R10 | 実際の Mailpit のコンテナで、操作でメールを送る架空の対象と送らない対象の判定が分かれる。改行を含む入力でヘッダーが増える対象と増えない対象の判定が分かれる | `tests/containers.rs` の `sent_mail_is_read_from_the_mail_sink`（Docker が要る） |
 | 007-R11 | 実際のブラウザで、URL に Cookie の値を付ける架空のやり取りと付けないやり取りが区別して記録される。記録のパスに Cookie の値と `;名前=値` の値が残らない | `tools/screen-smoke.mjs`（CI の e2e） |
 | 007-R12 | 実際のブラウザで、待つ手順が指定した時間だけ待ってから完了し、記録に待った時間が残る | `tools/screen-smoke.mjs`（CI の e2e） |
+| 007-R13 | 既存の TLS の検査の道具（testssl.sh）を試験用ネットワークの中で1回動かし、TLS1.3 だけを受け付ける架空の対象と、TLS1.2 も受け付ける対象の判定が分かれる | `tests/containers.rs` の `an_existing_tls_tool_runs_inside_the_trial_network_and_its_output_is_judged`（Docker と openssl が要る） |
 
 ## 4. テストしないこと
 

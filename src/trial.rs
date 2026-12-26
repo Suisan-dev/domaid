@@ -438,6 +438,17 @@ pub fn validate(
                 if text_ok && check.relation.is_none() => {}
             (CheckMethod::BrowserCookieChange, Expectation::Equal | Expectation::NotEqual)
                 if text_ok && check.target.is_some() && check.relation.is_none() => {}
+            (CheckMethod::HttpExchange, Expectation::Contains | Expectation::NotContains)
+                if text_ok
+                    && check.target.is_none()
+                    && check.relation.is_none()
+                    && crate::browser::url_condition(check.text.as_deref().unwrap_or(""))
+                        .is_some() => {}
+            (CheckMethod::HttpExchange, _) => {
+                return Err(invalid(
+                    "URLの条件は、cookie_in_url=・url_parameter= の形と、含む・含まないで指定してください",
+                ));
+            }
             (CheckMethod::SentMail, expect)
                 if text_ok
                     && check.target.is_none()

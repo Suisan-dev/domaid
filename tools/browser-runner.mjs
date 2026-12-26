@@ -7,7 +7,7 @@ import {createHash,randomBytes} from 'node:crypto';
 const cookieSalt=randomBytes(32);
 const request=JSON.parse(await fs.readFile(process.argv[2],'utf8'));
 const dir=path.dirname(process.argv[2]), spec=request.spec;
-const report={schema_version:1,run_id:request.run_id,version:'',prepared:false,completed:false,steps:[],responses:[],blocked_requests:0,response_limit:false,exchanges:[],exchange_limit:false,detail:'',launch_args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']};
+const report={schema_version:1,run_id:request.run_id,version:'',prepared:false,completed:false,steps:[],responses:[],blocked_requests:0,response_limit:false,exchanges:[],exchange_limit:false,url_observed:true,detail:'',launch_args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']};
 if(process.env.EEL_BROWSER_EXTRA_ARGS){const args=JSON.parse(process.env.EEL_BROWSER_EXTRA_ARGS);if(!Array.isArray(args)||args.length>16||args.some(s=>typeof s!=='string'||s.includes('\0')||['--no-sandbox','--disable-setuid-sandbox','--disable-web-security'].includes(s.split('=')[0])))throw Error('ブラウザーの追加引数が不正');report.launch_args.push(...args);}
 let browser, page, secrets={}, masks=[], requests=new Map(), active=null, pending=new Set(), deadline=Date.now()+request.timeout_ms;
 // 停止要求は操作待ちの間にもブラウザを閉じ、Playwrightが起動した子を回収する。
@@ -228,7 +228,12 @@ try{
     const reading=r.body();reading.catch(()=>{});
     try{const body=await Promise.race([reading,new Promise((_,reject)=>setTimeout(()=>reject(Error('timeout')),1500))]);if(body.length<=1024*1024)response_slots=slotsIn([body.toString('utf8')]);else response_unread=true;}catch{response_unread=true;}
    }
-   const exchange={step:request_step,method:r.request().method(),path:u.pathname.slice(0,2048),status:r.status(),resource:r.request().resourceType().slice(0,32),headers:observed.headers,...(observed.truncated.length?{headers_truncated:observed.truncated}:{}),cookies:observed.cookies,request_slots,response_slots,response_unread},size=JSON.stringify(exchange).length;
+   // URL のパラメータの名前（クエリと、パスの ;名前=値）と、値が URL に出ていた Cookie の名前。値は残さない。
+   const jar=(await page.context().cookies(u.href).catch(()=>[])).filter(c=>c.value.length>=8),inUrl=u.pathname+u.search,inUrlDecoded=decoded(inUrl);
+   const cookies_in_url=[...new Set(jar.filter(c=>inUrl.includes(c.value)||inUrlDecoded.includes(c.value)).map(c=>c.name.slice(0,128)))].slice(0,32);
+   const url_parameters=[...new Set([...u.searchParams.keys(),...[...u.pathname.matchAll(/;([^=;\/]+)=/g)].map(m=>m[1])].map(k=>k.slice(0,128)))].slice(0,64);
+   let recordedPath=u.pathname.replace(/;([^=;\/]+)=[^;\/]*/g,';$1=[value]');for(const c of jar)recordedPath=recordedPath.split(c.value).join('[cookie]').split(encodeURIComponent(c.value)).join('[cookie]');
+   const exchange={step:request_step,method:r.request().method(),path:recordedPath.slice(0,2048),status:r.status(),resource:r.request().resourceType().slice(0,32),headers:observed.headers,...(observed.truncated.length?{headers_truncated:observed.truncated}:{}),cookies:observed.cookies,request_slots,response_slots,response_unread,...(url_parameters.length?{url_parameters}:{}),...(cookies_in_url.length?{cookies_in_url}:{})},size=JSON.stringify(exchange).length;
    if(report.exchanges.length>=LIMITS.exchanges||exchangeBytes+size>LIMITS.exchangeBytes)report.exchange_limit=true;
    else{exchangeBytes+=size;report.exchanges.push(exchange);}
 for(const w of spec.responses){if(w.path!==u.pathname||w.method!==r.request().method())continue;if(report.responses.length>=200){report.response_limit=true;continue;}const record={watch:w.id,method:r.request().method(),path:u.pathname,status:r.status(),body_match:null,request_step,payload_sha256:null,headers:observed.headers,...(observed.truncated.length?{headers_truncated:observed.truncated}:{})};report.responses.push(record);if(w.contains!=null||w.payload){try{const body=await r.body();if(body.length<=1024*1024){if(w.contains!=null)record.body_match=body.toString('utf8').includes(replace(w.contains));if(w.payload){const payload=w.payload==='dicom_frame'?singleFrame(r.headers()['content-type']||'',body):body;record.payload_sha256=createHash('sha256').update(payload).digest('hex');}}}catch{}}}

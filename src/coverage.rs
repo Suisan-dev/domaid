@@ -160,9 +160,9 @@ impl ObservationKind {
             | Self::SentMail
             | Self::ProgramObservation
             | Self::ReportedObservation => Support::Judged,
-            Self::TrafficSummary | Self::ScreenStructure | Self::HttpExchanges => {
-                Support::RecordedOnly
-            }
+            // やり取りのURL（Cookie の値とパラメータの名前）は判定条件に使える。ヘッダーの全件は記録だけ。
+            Self::HttpExchanges => Support::Judged,
+            Self::TrafficSummary | Self::ScreenStructure => Support::RecordedOnly,
             Self::CodeInspection => Support::Inference,
             Self::NetworkPayload
             | Self::DistributedTrace
@@ -196,7 +196,7 @@ impl ObservationKind {
             }
             Self::ScreenStructure => "手順ごとの画面の構造（入力欄の属性・ボタン・リンク・iframe）",
             Self::HttpExchanges => {
-                "操作中のHTTPのやり取りの全件（メソッド・パス・状態・一部のヘッダー）"
+                "操作中のHTTPのやり取りの全件（メソッド・パス・状態・一部のヘッダー・URLのパラメータの名前）"
             }
             Self::ProgramObservation => "対象プログラムが出力した観測記録",
             Self::ReportedObservation => "外部の報告元から取り込んだ観測",
@@ -212,6 +212,9 @@ impl ObservationKind {
         match (self, self.support()) {
             (Self::ScreenStructure, _) => {
                 "試行の記録に残るが、判定条件にはできない。入力欄の値は含まない"
+            }
+            (Self::HttpExchanges, _) => {
+                "URLに出た Cookie の値とパラメータの名前は、判定条件にできる。メソッド・状態・ヘッダーの全件は記録に残るだけで、本文とパラメータの値は含まない"
             }
             (_, support) => Self::support_note(support),
         }

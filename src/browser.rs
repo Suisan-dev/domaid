@@ -320,6 +320,22 @@ pub fn validate_steps(steps: &[StepRecord]) -> io::Result<()> {
     }
     Ok(())
 }
+/// URL の判定条件の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UrlCondition {
+    CookieInUrl,
+    Parameter,
+}
+/// URL の判定条件の文（`cookie_in_url=<名前>`、`url_parameter=<名前>`）を、種類と名前に分ける。
+pub fn url_condition(text: &str) -> Option<(UrlCondition, &str)> {
+    let (key, name) = text.split_once('=')?;
+    let kind = match key {
+        "cookie_in_url" => UrlCondition::CookieInUrl,
+        "url_parameter" => UrlCondition::Parameter,
+        _ => return None,
+    };
+    cookie_name(name).then_some((kind, name))
+}
 /// Cookie の名前（RFC 6265 の token）。区切りの文字、空白、ASCII 以外を含まない。
 pub fn cookie_name(s: &str) -> bool {
     !s.is_empty()
@@ -913,7 +929,38 @@ pub fn evaluate(
         };
     }
     if check.method == CheckMethod::HttpExchange {
-        return (Observed::NotObserved, String::new());
+        let (Some(browser), Some((kind, name))) = (&phase.browser, url_condition(text)) else {
+            return missing();
+        };
+        // この項目を記録していない記録と、やり取りの無い試行では、無いとは言えない。
+        if !browser.url_observed || browser.exchanges.is_empty() {
+            return missing();
+        }
+        let found = browser.exchanges.iter().any(|e| {
+            let names = match kind {
+                UrlCondition::CookieInUrl => &e.cookies_in_url,
+                UrlCondition::Parameter => &e.url_parameters,
+            };
+            names.iter().any(|n| n == name)
+        });
+        if !found && browser.exchange_limit {
+            return (
+                Observed::NotObserved,
+                "HTTPのやり取りの記録が上限で切れていて、無いとは判定しない".into(),
+            );
+        }
+        return (
+            if found == (check.expect == Expectation::Contains) {
+                Observed::Pass
+            } else {
+                Observed::Fail
+            },
+            format!(
+                "試験操作中のHTTPのやり取り{}件のURLに、{text} に当たるものが{}",
+                browser.exchanges.len(),
+                if found { "ある" } else { "ない" }
+            ),
+        );
     }
     if check.method == CheckMethod::SentMail {
         return crate::mail_sink::judge(phase.mail.as_ref(), check.expect, text);

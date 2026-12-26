@@ -292,6 +292,18 @@ pub fn validate_exchanges(
                 "HTTPのやり取りの、値の出現の記録が上限を超えています",
             ));
         }
+        if exchange.url_parameters.len() > 64 || exchange.cookies_in_url.len() > 32 {
+            return Err(invalid(
+                "HTTPのやり取りの、URLの名前の記録が上限を超えています",
+            ));
+        }
+        for name in exchange
+            .url_parameters
+            .iter()
+            .chain(&exchange.cookies_in_url)
+        {
+            short(name, 128)?;
+        }
         for slot in exchange
             .request_slots
             .iter()

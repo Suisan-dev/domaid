@@ -205,6 +205,12 @@ pub fn validate_recipe(recipe: &Recipe) -> io::Result<()> {
             .as_ref()
             .ok_or_else(|| invalid("ブラウザ試験には操作の手順が必要です"))?;
         crate::browser::validate(spec, containers)?;
+        // 待つ時間の合計が待機上限に届く試行は、待つだけで時間切れになる。
+        if crate::browser::total_wait_ms(spec) >= recipe.timeout_ms {
+            return Err(invalid(
+                "待つ時間の合計は、試行の待機上限（timeout_ms）より短くしてください",
+            ));
+        }
         if recipe.http.is_some()
             || recipe.python.is_some()
             || recipe.server.is_some()

@@ -164,14 +164,21 @@ try {
     checks.push('Cookie の値を記録せず、値が変わったか・同じかを目印で比べられる');
 
     // URL に出た Cookie の値とパラメータの名前（007-R11）。
+    const urlsStarted = Date.now();
     const urls = await run('urls', {...spec, actions: [
+      {id: 'pause', action: 'wait', ms: 400},
       {id: 'clean', action: 'goto', path: '/leak/clean?page=2'},
       {id: 'query', action: 'goto', path: `/leak/query?sid=${forbidden.cookie}&page=3`},
       {id: 'matrix', action: 'goto', path: `/leak/matrix;jsessionid=${forbidden.cookie}`},
       {id: 'rotating', action: 'goto', path: `/leak/rotate?sid=${forbidden.cookie}`},
     ]});
+    const urlsElapsed = Date.now() - urlsStarted;
     assert.equal(urls.result.completed, true, urls.result.detail);
     assert.equal(urls.result.url_observed, true);
+    // 待つ手順（007-R12）。指定した時間だけ待ってから完了し、待った時間が記録に残る。
+    const pause = urls.result.steps.find(s => s.id === 'pause');
+    assert.equal(pause.completed, true); assert.ok(pause.detail.includes('400ミリ秒待った'), pause.detail);
+    assert.ok(urlsElapsed >= 400, '待つ手順が待っていない');
     const of = id => urls.result.exchanges.find(e => e.step === id && e.path.startsWith('/leak'));
     assert.deepEqual(of('clean').url_parameters, ['page']);
     assert.equal(of('clean').cookies_in_url ?? null, null);

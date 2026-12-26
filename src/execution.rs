@@ -1336,6 +1336,8 @@ pub fn execute_with_dependencies(
     }) && session.as_ref().is_none_or(|s| s.all_ready())
         && (recipe.runtime != Runtime::Browser || browser.as_ref().is_some_and(|b| b.prepared()));
     let mut http_result = None;
+    // 基盤のHTTP操作を対象へ送ろうとしたか。応答を読めなくても、対象は操作を受け取っているかもしれない。
+    let mut http_attempted = false;
     let mut http_exit = None;
     if proceed && let Some(session) = session.as_ref() {
         session.mark_relay_phase("action")?;
@@ -1351,6 +1353,7 @@ pub fn execute_with_dependencies(
             )?;
             (None, false, false)
         } else if let (Some(op), Some(session)) = (&recipe.http, session.as_ref()) {
+            http_attempted = true;
             match session.request(op, &snapshot, recipe.timeout_ms) {
                 Ok(result) => {
                     let code = result.status.unwrap_or(0);
@@ -1494,12 +1497,13 @@ pub fn execute_with_dependencies(
         _ => vec![],
     };
     // 操作（ブラウザの試験操作か、基盤のHTTP操作）をした試行だけ、受け口に届いたメールを読む。
+    // HTTP操作は、応答を読めなかった場合も読む（対象がメールを送った後に応答しなかった試行を取りこぼさない）。
     let mail = match (
         recipe.containers.as_ref().and_then(|c| c.mail.as_ref()),
         session.as_ref(),
     ) {
         (Some(sink), Some(session))
-            if http_result.is_some()
+            if http_attempted
                 || browser_report
                     .as_ref()
                     .is_some_and(|r| r.prepared && r.steps.iter().any(|s| s.phase == "action")) =>

@@ -2745,6 +2745,8 @@ fn process_faults_are_rejected_for_http_trials() {
 fn mail_sink(role: ServiceRole, expose: u16) -> Service {
     let mut sink = nginx("mail", role);
     sink.expose = expose;
+    sink.env
+        .insert("MP_UI_BIND_ADDR".into(), "127.0.0.1:8025".into());
     sink
 }
 
@@ -2835,6 +2837,18 @@ fn a_sent_mail_condition_needs_a_mail_sink_that_can_be_read() {
         sink.ready = ReadyCheck::Completed;
     }
     assert!(validate_recipe(&hidden).is_err());
+    // API の待ち受けを、受け口のコンテナの中に絞っていない受け口。
+    let mut open_api = mail_recipe(
+        "count=1",
+        Expectation::Equal,
+        Some(mail_sink(ServiceRole::Other, 1025)),
+        "mail",
+    );
+    open_api.containers.as_mut().unwrap().services[1]
+        .env
+        .clear();
+    let error = validate_recipe(&open_api).unwrap_err().to_string();
+    assert!(error.contains("MP_UI_BIND_ADDR"), "{error}");
 }
 
 const MAILPIT: &str =
@@ -2886,6 +2900,8 @@ fn notify_trial(env: &[(&str, &str)]) -> (RunResult, ContainerPhase) {
     mail.image = MAILPIT.into();
     mail.expose = 1025;
     mail.ready = ReadyCheck::Tcp;
+    mail.env
+        .insert("MP_UI_BIND_ADDR".into(), "127.0.0.1:8025".into());
     mail.ready_timeout_ms = 60000;
     let mut app = nginx("app", ServiceRole::App);
     app.image = PYTHON.into();

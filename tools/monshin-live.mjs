@@ -6,6 +6,10 @@
 // MONSHIN_DEMO_DIR（tools/monshin-demo.mjs のデータの保存先を残す指定）と組み合わせて、前もって進めた記録から続ける流れも試せる：
 // MONSHIN_STOP_AT=plan で、main の試験の案の画面まで進めて止める。同じ MONSHIN_DEMO_DIR でもう一度実行すると、
 // main を読み込んだ時点で試験の案の画面から始まるので、照合と試験の案をAIへ送らずに、了承・実行・修正用のプロンプト・再試験へ進む。
+// 比較実験（tools/experiments/trial-inheritance）のために、次の指定もできる：
+// MONSHIN_STOP_AT=result で、main の結果の画面まで進めて止める（修正前の記録を固定する）。同じ MONSHIN_DEMO_DIR で起動し直すと、
+// 結果の画面から始まり、修正用のプロンプトと再試験へ進む。MONSHIN_RETEST=scan で、再試験を「照合からやり直す」にする（既定は carry：
+// 了承した試験を引き継ぐ）。MONSHIN_OUTPUT で記録と写真の名前の先頭を変える（既定は monshin-live）。
 // 必要なもの: tools/monshin-demo.mjs と同じ（DOMAID_AI_DIR、DOMAID_AI_MODEL、認証）と、Playwrightのブラウザ。
 import './renamed-env.mjs';
 import { spawn } from 'node:child_process';
@@ -19,8 +23,14 @@ const REPO = 'example/monshin';
 const DESCRIPTION = process.env.MONSHIN_DESCRIPTION || '架空の診療所の問診システム。患者がコマンドで答え、医師が読む。受付の職員は、回答があるかどうかだけを確かめる。';
 // ヒアリングで選ぶ選択肢に含まれる語（先に書いた語を優先する）。説明文と同じく、デモで人が答える想定の内容。
 const ANSWERS = (process.env.MONSHIN_ANSWERS || '有無,医師だけ,医師のみ,医師にのみ,表示しない,読まない,読めない').split(',').map(w => w.trim()).filter(Boolean);
+const RETEST = process.env.MONSHIN_RETEST || 'carry';
+if (!['carry', 'scan'].includes(RETEST)) throw Error(`MONSHIN_RETEST は carry か scan にしてください（${RETEST}）`);
+const STOP_AT = process.env.MONSHIN_STOP_AT || '';
+if (!['', 'plan', 'result'].includes(STOP_AT)) throw Error(`MONSHIN_STOP_AT は plan か result にしてください（${STOP_AT}）`);
+const NAME = process.env.MONSHIN_OUTPUT || 'monshin-live';
+if (!/^[\w.-]+$/.test(NAME)) throw Error(`MONSHIN_OUTPUT は英数字・-・_・. だけにしてください（${NAME}）`);
 const output = join(root, 'test-results'); await mkdir(output, { recursive: true });
-const record = { started_at: new Date().toISOString(), model: process.env.DOMAID_AI_MODEL, repository: REPO, description: DESCRIPTION, answer_words: ANSWERS, runs: [] };
+const record = { started_at: new Date().toISOString(), model: process.env.DOMAID_AI_MODEL, repository: REPO, description: DESCRIPTION, answer_words: ANSWERS, retest_mode: RETEST, runs: [] };
 const demo = spawn(process.execPath, [join(root, 'tools/monshin-demo.mjs')], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 try {
@@ -58,7 +68,7 @@ try {
   // carried は、前のコミットで了承した試験を引き継いだ場合（照合と試験の案をAIへ送らず、試験の案の画面から始まる）。
   const run = async (/** @type {string} */ branch, /** @type {string} */ tag, carried = false) => {
     /** @type {any} */ const r = { branch, carried }; record.runs.push(r);
-    const shot = (/** @type {string} */ name) => page.screenshot({ path: join(output, `monshin-live-${tag}-${name}.png`), fullPage: true });
+    const shot = (/** @type {string} */ name) => page.screenshot({ path: join(output, `${NAME}-${tag}-${name}.png`), fullPage: true });
     if (!carried) {
       await page.locator('[data-screen=files]').waitFor({ timeout: 60000 });
       r.loaded_branch = await page.locator('[data-branch]').innerText();
@@ -102,13 +112,13 @@ try {
     await page.locator('[data-test]').first().waitFor({ timeout: 60000 });
     for (const s of await page.locator('[data-test] details summary').all()) await s.click();
     await shot('7-plan');
-    if (process.env.MONSHIN_STOP_AT === 'plan') { record.stopped_at = 'plan'; return null; }
+    if (STOP_AT === 'plan' && branch === 'main') { record.stopped_at = 'plan'; return null; }
     const approve = page.getByRole('button', { name: /^了承して(実行|登録)する$/ });
     r.approve_button = await approve.innerText();
-    const at = Date.now();
+    const executeStart = Date.now();
     await approve.click();
     await page.locator('[data-screen=result]').waitFor({ timeout: 600000 });
-    r.execute_seconds = Math.round((Date.now() - at) / 100) / 10;
+    r.execute_seconds = Math.round((Date.now() - executeStart) / 100) / 10;
     if (carried) r.agent_calls_during = agent.length - r.agent_calls_before;
     r.alert = await alertText();
     r.title = await page.locator('h1').innerText();
@@ -117,6 +127,7 @@ try {
     const view = await (await page.request.get(at('/api/v1/case'), { headers: { 'X-Review-Token': /** @type {string} */ (await token()) } })).json();
     r.checks = view.workspace.checks.filter((/** @type {any} */ c) => c.id.startsWith('flow-')).map((/** @type {any} */ c) => ({ id: c.id, text: c.text, aspects: c.aspects.map((/** @type {any} */ a) => ({ id: a.id, observation: a.observation, trial_checks: a.trial_checks.map((/** @type {any} */ x) => x.id) })) }));
     await shot('8-result');
+    if (STOP_AT === 'result' && branch === 'main') record.stopped_at = 'result';
     return r;
   };
 
@@ -126,46 +137,51 @@ try {
   await page.locator('#repo').fill(`https://github.com/${REPO}`);
   await page.locator('#branch:not([disabled])').waitFor();
   record.branches = await page.locator('#branch option').allInnerTexts();
-  await page.screenshot({ path: join(output, 'monshin-live-main-1-repo.png'), fullPage: true });
+  await page.screenshot({ path: join(output, `${NAME}-main-1-repo.png`), fullPage: true });
   await page.getByRole('button', { name: '読み込む' }).click();
-  // 前もって進めた記録があれば、読み込んだ時点で試験の案の画面から始まる。
-  await page.locator('[data-screen=files], [data-screen=plan]').waitFor({ timeout: 60000 });
+  // 前もって進めた記録があれば、読み込んだ時点で試験の案の画面（または結果の画面）から始まる。
+  await page.locator('[data-screen=files], [data-screen=plan], [data-screen=result]').waitFor({ timeout: 60000 });
   record.resumed_at_plan = await page.locator('[data-screen=plan]').count() > 0;
-  await run('main', 'main', record.resumed_at_plan);
+  record.resumed_at_result = await page.locator('[data-screen=result]').count() > 0;
+  if (!record.resumed_at_result) await run('main', 'main', record.resumed_at_plan);
 
   // 2. 修正用のプロンプトを作る（満たさない項目がある場合だけボタンが出る）。
   const promptButton = page.getByRole('button', { name: '修正用のプロンプトを作る' });
-  if (record.stopped_at) record.prompt_note = '試験の案の画面で止めた';
+  if (record.stopped_at) record.prompt_note = record.stopped_at === 'plan' ? '試験の案の画面で止めた' : '結果の画面で止めた';
   else if (await promptButton.count()) {
     await promptButton.click();
     record.prompt = await page.locator('[data-prompt]').innerText();
     await page.getByRole('button', { name: 'コピーする' }).click();
     await page.locator('.toast').waitFor();
-    await page.screenshot({ path: join(output, 'monshin-live-main-9-prompt.png'), fullPage: true });
+    await page.screenshot({ path: join(output, `${NAME}-main-9-prompt.png`), fullPage: true });
     // 3. 修正版のブランチで再試験し、前回との比較を記録する。
     await page.getByRole('link', { name: '再試験へ' }).click();
     await page.locator('#retest-branch option[value="fix/answer-access"]').waitFor({ state: 'attached' });
     await page.locator('#retest-branch').selectOption('fix/answer-access');
-    await page.screenshot({ path: join(output, 'monshin-live-main-10-retest.png'), fullPage: true });
-    await page.getByRole('button', { name: '了承した試験を、このブランチで実行し直す' }).click();
-    await run('fix/answer-access', 'fix', true);
+    await page.screenshot({ path: join(output, `${NAME}-main-10-retest.png`), fullPage: true });
+    // 再試験の範囲：再試験の操作を押してから、比較の表が出るまで。AIへの送信は、確認して送った呼び出しの数。
+    const retestStart = Date.now(), retestCalls = agent.filter(a => a.confirmed).length;
+    if (RETEST === 'scan') await page.getByRole('button', { name: '照合からやり直す', exact: true }).click();
+    else await page.getByRole('button', { name: '了承した試験を、このブランチで実行し直す' }).click();
+    await run('fix/answer-access', 'fix', RETEST === 'carry');
     await page.locator('.stepper button', { hasText: '修正用のプロンプト' }).click();
     await page.getByRole('link', { name: '再試験へ' }).click();
     await page.locator('[data-compare-table]').waitFor();
+    record.retest = { mode: RETEST, seconds: Math.round((Date.now() - retestStart) / 100) / 10, agent_sends: agent.filter(a => a.confirmed).length - retestCalls };
     record.compare = await page.locator('[data-compare]').evaluateAll(rows => rows.map(x => ({ change: x.getAttribute('data-compare'), cells: [...x.querySelectorAll('td')].map(td => /** @type {HTMLElement} */ (td).innerText) })));
-    await page.screenshot({ path: join(output, 'monshin-live-fix-9-retest.png'), fullPage: true });
+    await page.screenshot({ path: join(output, `${NAME}-fix-9-retest.png`), fullPage: true });
   } else record.prompt_note = '満たさない項目がなく、修正用のプロンプトを作るボタンが出なかった';
   record.page_errors = errors;
   record.completed = true;
 } catch (error) {
   record.completed = false; record.error = String(/** @type {any} */ (error).message || error).slice(0, 4000);
   const p = browser?.contexts()[0]?.pages()[0];
-  if (p) { await p.screenshot({ path: join(output, 'monshin-live-failure.png'), fullPage: true }).catch(() => {}); record.failure_screen = await p.locator('main').innerText().catch(() => ''); }
+  if (p) { await p.screenshot({ path: join(output, `${NAME}-failure.png`), fullPage: true }).catch(() => {}); record.failure_screen = await p.locator('main').innerText().catch(() => ''); }
   process.exitCode = 1;
 } finally {
   record.finished_at = new Date().toISOString();
-  await writeFile(join(output, 'monshin-live.json'), JSON.stringify(record, null, 2));
+  await writeFile(join(output, `${NAME}.json`), JSON.stringify(record, null, 2));
   await browser?.close();
   demo.kill('SIGTERM');
-  console.log(JSON.stringify({ completed: record.completed, error: record.error, output: relative(root, join(output, 'monshin-live.json')) }));
+  console.log(JSON.stringify({ completed: record.completed, error: record.error, output: relative(root, join(output, `${NAME}.json`)) }));
 }

@@ -28,9 +28,11 @@ if (!['carry', 'scan'].includes(RETEST)) throw Error(`MONSHIN_RETEST は carry �
 const STOP_AT = process.env.MONSHIN_STOP_AT || '';
 if (!['', 'plan', 'result'].includes(STOP_AT)) throw Error(`MONSHIN_STOP_AT は plan か result にしてください（${STOP_AT}）`);
 const NAME = process.env.MONSHIN_OUTPUT || 'monshin-live';
+// 再試験で読み込むブランチ。比較実験の「改善なし」では retest/unchanged（tools/monshin-demo.mjs の MONSHIN_UNCHANGED_BRANCH）。
+const RETEST_BRANCH = process.env.MONSHIN_RETEST_BRANCH || 'fix/answer-access';
 if (!/^[\w.-]+$/.test(NAME)) throw Error(`MONSHIN_OUTPUT は英数字・-・_・. だけにしてください（${NAME}）`);
 const output = join(root, 'test-results'); await mkdir(output, { recursive: true });
-const record = { started_at: new Date().toISOString(), model: process.env.DOMAID_AI_MODEL, repository: REPO, description: DESCRIPTION, answer_words: ANSWERS, retest_mode: RETEST, runs: [] };
+const record = { started_at: new Date().toISOString(), model: process.env.DOMAID_AI_MODEL, repository: REPO, description: DESCRIPTION, answer_words: ANSWERS, retest_mode: RETEST, retest_branch: RETEST_BRANCH, runs: [] };
 const demo = spawn(process.execPath, [join(root, 'tools/monshin-demo.mjs')], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 try {
@@ -156,14 +158,14 @@ try {
     await page.screenshot({ path: join(output, `${NAME}-main-9-prompt.png`), fullPage: true });
     // 3. 修正版のブランチで再試験し、前回との比較を記録する。
     await page.getByRole('link', { name: '再試験へ' }).click();
-    await page.locator('#retest-branch option[value="fix/answer-access"]').waitFor({ state: 'attached' });
-    await page.locator('#retest-branch').selectOption('fix/answer-access');
+    await page.locator(`#retest-branch option[value="${RETEST_BRANCH}"]`).waitFor({ state: 'attached' });
+    await page.locator('#retest-branch').selectOption(RETEST_BRANCH);
     await page.screenshot({ path: join(output, `${NAME}-main-10-retest.png`), fullPage: true });
     // 再試験の範囲：再試験の操作を押してから、比較の表が出るまで。AIへの送信は、確認して送った呼び出しの数。
     const retestStart = Date.now(), retestCalls = agent.filter(a => a.confirmed).length;
     if (RETEST === 'scan') await page.getByRole('button', { name: '照合からやり直す', exact: true }).click();
     else await page.getByRole('button', { name: '了承した試験を、このブランチで実行し直す' }).click();
-    await run('fix/answer-access', 'fix', RETEST === 'carry');
+    await run(RETEST_BRANCH, 'fix', RETEST === 'carry');
     await page.locator('.stepper button', { hasText: '修正用のプロンプト' }).click();
     await page.getByRole('link', { name: '再試験へ' }).click();
     await page.locator('[data-compare-table]').waitFor();

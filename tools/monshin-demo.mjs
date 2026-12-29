@@ -72,6 +72,29 @@ if (!resumed) {
   execFileSync('git', ['-C', join(data, 'repositories', REPO), 'remote', 'set-url', 'origin', `https://github.com/${REPO}.git`]);
 }
 
+// 比較実験の「改善なし」のために、MONSHIN_UNCHANGED_BRANCH=1 なら、main と同じコードのブランチ retest/unchanged を足す
+// （空のコミット。日時を固定するので、どのデータの保存先で足しても同じコミットになる）。前回のデータの続きでも足す。
+const UNCHANGED = 'retest/unchanged';
+if (process.env.MONSHIN_UNCHANGED_BRANCH === '1') {
+  const repo = join(temp, 'monshin'), bare = join(data, 'repositories', REPO);
+  const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' } }).trim();
+  const exists = execFileSync('git', ['-C', bare, 'branch', '--list', UNCHANGED], { encoding: 'utf8' }).trim();
+  if (!exists) {
+    git('branch', '-f', UNCHANGED, 'main');
+    git('checkout', '-q', UNCHANGED);
+    git('commit', '-q', '--allow-empty', '-m', '問診の回答の扱いを見直す（コードは変えていない）');
+    git('checkout', '-q', 'main');
+    const commit = git('rev-parse', UNCHANGED);
+    const files = {}, inventory = [];
+    for (const path of git('ls-tree', '-r', '--name-only', commit).split('\n')) {
+      const text = git('show', `${commit}:${path}`) + '\n';
+      files[path] = text; inventory.push({ path, mode: '100644', size: Buffer.byteLength(text) });
+    }
+    await writeFile(join(data, 'snapshots', REPO, commit + '.json'), JSON.stringify({ schema: 1, fullName: REPO, reference: commit, commit, inventory, files, omitted: [] }));
+    execFileSync('git', ['-C', repo, 'push', '-q', bare, `${UNCHANGED}:${UNCHANGED}`]);
+  }
+}
+
 // 3. domaid-ai と domaid（local方式で実行）を起動する。
 const token = randomBytes(24).toString('hex'), tokenFile = join(temp, 'agent-token');
 await writeFile(tokenFile, token, { mode: 0o600 });

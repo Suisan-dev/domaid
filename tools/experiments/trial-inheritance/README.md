@@ -1,6 +1,6 @@
 # 了承済みの試験を引き継ぐ再試験の比較実験
 
-Suisan-dev/domaid#390 の実験の計画と、結果の集計に使うコードを置く。2026-12-28 に P01 の1組（A と B を1回ずつ）だけ回した（[記録](../../../docs/validation-trial-inheritance-2026-12-28.md)、記入した CSV は `results/2026-12-28-p01.csv`）。2組目以降は本人の許可がなく、まだ行っていない。ここにあるのは計画（`plan.csv`）と集計（`score.py`）とその試験（`test_score.py`）と記入済みの結果で、集計は domaid 本体には接続しない。集計は[機能一覧](../../../docs/基本設計/機能一覧.md)の No.701 で、テスト設計は [No.701](../../../docs/テスト設計/比較実験/No.701_引き継ぎの比較実験の集計.md)。
+Suisan-dev/domaid#390 の実験の計画と、結果の集計に使うコードを置く。2026-12-28 に P01 の1組（A と B を1回ずつ）だけ回した（[記録](../../../docs/validation-trial-inheritance-2026-12-28.md)、記入した CSV は `results/2026-12-28-p01.csv`）。2026-12-29 に P02〜P15 を回し、P01〜P10 を集計した（[記録](../../../docs/validation-trial-inheritance-2026-12-29.md)、`results/2026-12-29-p01-p10.csv`）。P11〜P15（記録不足）は、観測を除いた記録を domaid が読み直す機能を作ってから判定・集計する（本人の判断、2026-12-29）。ここにあるのは計画（`plan.csv`）と集計（`score.py`）とその試験（`test_score.py`）と記入済みの結果で、集計は domaid 本体には接続しない。集計は[機能一覧](../../../docs/基本設計/機能一覧.md)の No.701 で、テスト設計は [No.701](../../../docs/テスト設計/比較実験/No.701_引き継ぎの比較実験の集計.md)。
 
 ## 出どころと、入れていないもの
 
@@ -21,7 +21,7 @@ Suisan-dev/domaid#390 の実験の計画と、結果の集計に使うコード�
 4. 群を伏せた記録で、評価者が対象者・操作・見える情報・期待の意味を照らし合わせる。システムによる対応づけを後から書き換えない。要求そのものを変える場合は、別の試験に分ける。
 5. 着手した行は全列を埋める。未着手の行は先頭の5列だけを残す。試験を作れなかった回も、根拠に理由を残す。
 
-1組の回し方（2026-12-28 に P01 で使った手順）：`tools/monshin-live.mjs` を、`MONSHIN_DEMO_DIR` と `MONSHIN_STOP_AT=result` で `main` の結果まで進めて止め、そのディレクトリと事例のデータベースを修正前の記録として固定する。群ごとに、ディレクトリを写し、データベースを `createdb -T <固定したデータベース>` で写してから、A は `MONSHIN_RETEST=scan`、B は `MONSHIN_RETEST=carry` で同じスクリプトを実行する（`MONSHIN_OUTPUT` で記録の名前を分ける）。記録の `retest` に、再試験の範囲の所要秒とAIへの送信回数が入る。
+1組の回し方（2026-12-28 に P01 で使った手順）：`tools/monshin-live.mjs` を、`MONSHIN_DEMO_DIR` と `MONSHIN_STOP_AT=result` で `main` の結果まで進めて止め、そのディレクトリと事例のデータベースを修正前の記録として固定する。群ごとに、ディレクトリを写し、データベースを `createdb -T <固定したデータベース>` で写してから、A は `MONSHIN_RETEST=scan`、B は `MONSHIN_RETEST=carry` で同じスクリプトを実行する（`MONSHIN_OUTPUT` で記録の名前を分ける）。改善なし（P06〜P10）は、`MONSHIN_UNCHANGED_BRANCH=1` で `main` と同じコードのブランチ `retest/unchanged` を足し、`MONSHIN_RETEST_BRANCH=retest/unchanged` でそこを再試験する。記録の `retest` に、再試験の範囲の所要秒とAIへの送信回数が入る。
 
 | 列 | 記入する値 |
 | :--- | :--- |

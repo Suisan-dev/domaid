@@ -118,22 +118,24 @@ pub fn statistics(requested: u32, values: &[String]) -> SampleRead {
 }
 
 /// 標本を集める。`fetch` は要求を1回送り、指定した名前の Cookie の値（無ければ `None`）を返す。
+/// `fetch` には待機上限までの残りの時間を渡し、1回の要求はその中で終える。
 /// 待機上限を過ぎたら、集めた分だけで統計を出す。値は統計を出した後に捨てる。
 pub fn collect(
     sample: &SessionSample,
     limit: Duration,
-    mut fetch: impl FnMut() -> io::Result<Option<String>>,
+    mut fetch: impl FnMut(Duration) -> io::Result<Option<String>>,
 ) -> SampleRead {
     let started = Instant::now();
     let mut values = Vec::with_capacity(sample.count as usize);
     let (mut requested, mut missing, mut failed, mut timed_out) = (0u32, 0u32, None, false);
     while requested < sample.count {
-        if started.elapsed() >= limit {
+        let remaining = limit.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
             timed_out = true;
             break;
         }
         requested += 1;
-        match fetch() {
+        match fetch(remaining) {
             Ok(Some(value)) => values.push(value),
             Ok(None) => missing += 1,
             Err(error) => {
@@ -163,18 +165,19 @@ pub fn collect(
 }
 
 /// 対象へ要求を1回送り、`Set-Cookie` から指定した名前の Cookie の値を読む。Cookie は持たずに送り、
-/// リダイレクトは追わない。
+/// リダイレクトは追わない。1回の要求は `remaining`（最大10秒）の中で終える。
 pub fn fetch_cookie(
     port: u16,
     op: &HttpOp,
     body: Option<&[u8]>,
     cookie: &str,
+    remaining: Duration,
 ) -> io::Result<Option<String>> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(10)))
+        .timeout_global(Some(remaining.min(Duration::from_secs(10))))
         .build()
         .into();
     let url = format!("http://127.0.0.1:{port}{}", op.path);
@@ -390,7 +393,7 @@ mod tests {
     #[test]
     fn failures_and_missing_cookies_are_recorded_without_values() {
         let mut n = 0;
-        let read = collect(&sample(100), Duration::from_secs(10), || {
+        let read = collect(&sample(100), Duration::from_secs(10), |_| {
             n += 1;
             if n % 2 == 0 {
                 Ok(None)
@@ -400,11 +403,27 @@ mod tests {
         });
         assert_eq!((read.requested, read.collected), (100, 50));
         assert!(read.detail.contains("50回の応答"), "{}", read.detail);
-        let read = collect(&sample(100), Duration::from_secs(10), || {
+        let read = collect(&sample(100), Duration::from_secs(10), |_| {
             Err(io::Error::other("接続できない"))
         });
         assert!(read.performed && read.collected == 0);
         assert!(read.detail.contains("接続できない"));
+        // 1回の要求に渡す時間は、待機上限の残りを超えない。上限を過ぎたら集めるのをやめる。
+        let mut given = vec![];
+        let limited = collect(&sample(100), Duration::from_millis(50), |remaining| {
+            given.push(remaining);
+            std::thread::sleep(Duration::from_millis(20));
+            Ok(Some(format!("eel-test-value-{}", given.len())))
+        });
+        assert!(
+            given.iter().all(|d| *d <= Duration::from_millis(50)),
+            "{given:?}"
+        );
+        assert!(
+            limited.requested < 100 && limited.detail.contains("待機上限"),
+            "{}",
+            limited.detail
+        );
         assert_eq!(
             judge(Some(&read), Expectation::Equal, "duplicates=0").0,
             Observed::NotObserved
@@ -415,7 +434,7 @@ mod tests {
     #[test]
     fn records_do_not_contain_cookie_values() {
         let mut n = 0;
-        let read = collect(&sample(100), Duration::from_secs(10), || {
+        let read = collect(&sample(100), Duration::from_secs(10), |_| {
             n += 1;
             Ok(Some(format!("EEL-SECRET-SESSION-{n:04}")))
         });

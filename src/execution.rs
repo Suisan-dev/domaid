@@ -279,6 +279,15 @@ pub fn validate_recipe(recipe: &Recipe) -> io::Result<()> {
             relative(file)?;
         }
     }
+    // セッションIDの標本の本文も、固定版の中の相対パスに限る（固定版の外のファイルを送らないため）。
+    if let Some(file) = recipe
+        .containers
+        .as_ref()
+        .and_then(|c| c.session_sample.as_ref())
+        .and_then(|s| s.request.body_file.as_ref())
+    {
+        relative(file)?;
+    }
     validate_criterion(&recipe.criterion)?;
     text(&recipe.check_id)?;
     if recipe.schema_version != 1
@@ -1069,12 +1078,20 @@ pub fn execute_with_dependencies(
     }
     let root = fs::canonicalize(repository_root)?;
     // コンテナへ置くファイルは、固定版に含めて、同じコミットの内容を渡す。
+    // セッションIDの標本の本文ファイルも、同じコミットの内容を送るために固定版に含める。
     let placed: Vec<&str> = recipe
         .containers
         .iter()
         .flat_map(|c| &c.services)
         .flat_map(|s| &s.files)
         .map(|f| f.from.as_str())
+        .chain(
+            recipe
+                .containers
+                .iter()
+                .filter_map(|c| c.session_sample.as_ref())
+                .filter_map(|s| s.request.body_file.as_deref()),
+        )
         .collect();
     let (tree, files) = inventory(
         &root,
@@ -2555,12 +2572,13 @@ fn collect_session_sample(
         Ok((port, body)) => crate::session_sample::collect(
             sample,
             std::time::Duration::from_millis(timeout_ms),
-            || {
+            |remaining| {
                 crate::session_sample::fetch_cookie(
                     port,
                     &sample.request,
                     body.as_deref(),
                     &sample.cookie,
+                    remaining,
                 )
             },
         ),

@@ -3233,6 +3233,17 @@ fn a_session_id_condition_needs_a_valid_sample_setting() {
             "{setting:?}"
         );
     }
+    // 本文ファイルが固定版の外を指す。
+    let mut outside = sample_setting("web", "session", 1000);
+    outside.request.body_file = Some("../../etc/passwd".into());
+    assert!(
+        validate_recipe(&sample_recipe(
+            "duplicates=0",
+            Expectation::Equal,
+            Some(outside)
+        ))
+        .is_err()
+    );
     // TLS の待ち受け。
     let mut tls = sample_recipe(
         "duplicates=0",

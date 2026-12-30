@@ -20,6 +20,7 @@ const HELP: &str = "domaid
   case own CASE_DIR --github-user LOGIN
   case compare CASE_DIR --before EVIDENCE_ID --after EVIDENCE_ID --condition CHECK_ID
   case draft CASE_DIR --evidence EVIDENCE_ID
+  case rejudge CASE_DIR --evidence EVIDENCE_ID --without METHOD[,METHOD...] --actor TEXT --reason TEXT
   repo prepare NEW_DIR RECIPE_JSON
   environment inspect|run|show|compare ...
   requirement-map DOCUMENT_ID [--json]

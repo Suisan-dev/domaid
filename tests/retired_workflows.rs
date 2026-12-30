@@ -59,6 +59,7 @@ fn retired_rules_remain_readable_but_cannot_supply_success_or_be_added() {
             detail: "過去の成功イベント".into(),
         }],
         adapter: None,
+        rejudge: None,
     });
     validate(&historical).unwrap();
     assert_eq!(view(historical.clone()).checks[0].verdict, Verdict::Unknown);

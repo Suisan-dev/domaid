@@ -721,6 +721,12 @@ fn handle_request(
                         "試行の取り込みはCLIから行ってください",
                     ));
                 }
+                if matches!(change.action, Change::Rejudge { .. }) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "観測を除いた再判定はCLI（case rejudge）から行ってください",
+                    ));
+                }
                 workspace::change(directory, change)
             });
             result_response(stream, result)

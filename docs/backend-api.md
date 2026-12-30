@@ -191,6 +191,14 @@ cargo run -- case restore NEW_CASE_DIR NEW_BACKUP.json
 
 元のrunsの作業領域、Gitのコピー、答え合わせ用のtruth、出力全文は含めない。取り込み時に保存した観測・出力の抜粋は含む。再試験には対象のGit固定版と実行環境を別途用意する。バックアップの内部整合性を確認しても、その報告の真正性や外部状態を証明したことにはならない。
 
+## 観測を除いた再判定
+
+`case rejudge` は、事例の根拠の写しから、指定した観測（`stdout`・`stderr`・`readback_output`・`stored_file`）を除いて判定し直し、印（`rejudge`：元の根拠のIDと除いた観測）を付けた新しい根拠として足す。除いた観測を読む判定条件は未観測になり、写しからその出力の抜粋を消す。元の根拠と `runs/` は書き換えない。事例の結果は最後の根拠から作るので、足した後の結果は写しの結果になり、新しい流れ（`/flow`）の結果の画面と比較の表に印を示す。HTTP の `POST /api/v1/change` では受け付けない（403）。比較実験 #390 の記録不足のための機能で、詳しくは[試行の詳細設計](詳細設計/API設計/試行.md#no518-観測を除いた再判定cli)。
+
+```bash
+cargo run -- case rejudge CASE_DIR --evidence evidence-3 --without readback_output --actor TEXT --reason TEXT
+```
+
 ## 再現と読む順番
 
 ```bash

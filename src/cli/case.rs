@@ -149,6 +149,38 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
                 },
             )?)
         }
+        "rejudge" => {
+            let opts = options(
+                &args[2..],
+                &["--evidence", "--without", "--actor", "--reason"],
+            )?;
+            // 観測の種類は、変更の JSON と同じ名前（snake_case）で受け、知らない名前はここで止める。
+            let without = required(&opts, "--without")?
+                .split(',')
+                .map(|name| {
+                    serde_json::from_value(serde_json::Value::String(name.trim().to_owned()))
+                        .map_err(|_| invalid(format!("知らない観測の種類です: {name}")))
+                })
+                .collect::<io::Result<Vec<_>>>()?;
+            // 引数の形を確かめてから事例を読む（設計書の「エラー」の順）。
+            let (evidence_id, actor, reason) = (
+                required(&opts, "--evidence")?,
+                required(&opts, "--actor")?,
+                required(&opts, "--reason")?,
+            );
+            print_json(&workspace::change(
+                &directory,
+                ChangeRequest {
+                    expected_revision: workspace::load(&directory)?.revision,
+                    actor,
+                    reason,
+                    action: Change::Rejudge {
+                        evidence_id,
+                        without,
+                    },
+                },
+            )?)
+        }
         "execute" if args.len() >= 3 => {
             let opts = options(
                 &args[3..],

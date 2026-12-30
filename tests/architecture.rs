@@ -271,6 +271,7 @@ fn synthetic_evidence() -> Evidence {
         manifest,
         events: vec![],
         adapter: None,
+        rejudge: None,
     }
 }
 #[test]

@@ -209,6 +209,17 @@ pub struct Evidence {
     pub events: Vec<Event>,
     /// 廃止したアダプターの保存済み情報。新規の実行や判定には使用しない。
     pub adapter: Option<serde_json::Value>,
+    /// 観測を除いて判定し直した写し（No.518）の印。元の記録の根拠には無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejudge: Option<Rejudge>,
+}
+
+/// 観測を除いた再判定（No.518、`docs/詳細設計/API設計/試行.md`）の印。元の根拠のIDと、除いた観測の種類。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rejudge {
+    pub from: String,
+    pub without: Vec<crate::trial::CheckMethod>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -279,6 +290,9 @@ pub struct EvidenceView {
     /// 試験案を使った試行の要約。旧形式の試行にはない。
     #[serde(default)]
     pub summary: Option<crate::trial::Summary>,
+    /// 観測を除いた再判定の写しなら、その印（No.518）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejudge: Option<Rejudge>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -457,6 +471,11 @@ pub enum Change {
         check_id: String,
         run_directory: String,
         use_run_context: bool,
+    },
+    /// 根拠の写しから観測を除いて判定し直し、印を付けて足す（No.518）。CLI からだけ受け付ける。
+    Rejudge {
+        evidence_id: String,
+        without: Vec<crate::trial::CheckMethod>,
     },
     Decide {
         role: Role,
@@ -1158,6 +1177,7 @@ pub fn view(workspace: Workspace) -> WorkspaceView {
                             .execution
                             .as_ref()
                             .and_then(|t| crate::trial::summarize(t, &e.manifest.command)),
+                        rejudge: e.rejudge.clone(),
                     }
                 })
                 .collect();
@@ -1461,6 +1481,7 @@ pub fn change(directory: &Path, request: ChangeRequest) -> io::Result<WorkspaceV
                 manifest,
                 events: vec![],
                 adapter: None,
+                rejudge: None,
             });
             workspace.context.insert(key, value);
             "import_reported"
@@ -1760,8 +1781,20 @@ pub fn change(directory: &Path, request: ChangeRequest) -> io::Result<WorkspaceV
                 manifest,
                 events,
                 adapter: None,
+                rejudge: None,
             });
             "import"
+        }
+        Change::Rejudge {
+            evidence_id,
+            without,
+        } => {
+            let copy = rejudged(&workspace.evidence, &evidence_id, &without)?;
+            workspace.evidence.push(Evidence {
+                id: format!("evidence-{}", workspace.evidence.len() + 1),
+                ..copy
+            });
+            "rejudge"
         }
         Change::Decide {
             role,
@@ -1828,6 +1861,118 @@ pub fn change(directory: &Path, request: ChangeRequest) -> io::Result<WorkspaceV
     });
     writer.save(&workspace)?;
     Ok(view(workspace))
+}
+
+/// 観測を除いた再判定（No.518）で除ける観測。出力の抜粋が実行の記録の決まった場所にあり、写しから消せるもの。
+const REJUDGE_METHODS: [crate::trial::CheckMethod; 4] = [
+    crate::trial::CheckMethod::Stdout,
+    crate::trial::CheckMethod::Stderr,
+    crate::trial::CheckMethod::ReadbackOutput,
+    crate::trial::CheckMethod::StoredFile,
+];
+
+/// 観測の方法の名前。利用者が `--without` に書く名前（変更の JSON と同じ snake_case）で示す。
+fn method_name(method: crate::trial::CheckMethod) -> String {
+    serde_json::to_value(method)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default()
+}
+
+/// 根拠の写しを作り、除く観測を読む判定条件を未観測にし、その観測の抜粋を消して印を付ける。
+/// 判定の順は `docs/詳細設計/API設計/試行.md` の No.518 の「エラー」2〜6。元の根拠は変えない。
+fn rejudged(
+    evidence: &[Evidence],
+    evidence_id: &str,
+    without: &[crate::trial::CheckMethod],
+) -> io::Result<Evidence> {
+    use crate::trial::{CheckMethod, Observed};
+    if without.is_empty() {
+        return Err(invalid("除く観測の種類を1つ以上指定してください"));
+    }
+    if let Some(m) = without.iter().find(|m| !REJUDGE_METHODS.contains(m)) {
+        return Err(invalid(format!(
+            "この観測は除けません（{}）。除けるのは stdout・stderr・readback_output・stored_file です",
+            method_name(*m)
+        )));
+    }
+    if without
+        .iter()
+        .enumerate()
+        .any(|(i, m)| without[..i].contains(m))
+    {
+        return Err(invalid("除く観測の種類が重なっています"));
+    }
+    let original = evidence
+        .iter()
+        .find(|e| e.id == evidence_id)
+        .ok_or_else(|| invalid(format!("根拠がありません: {evidence_id}")))?;
+    if original.rejudge.is_some() {
+        return Err(invalid(
+            "観測を除いた再判定の写しは、さらに判定し直せません。元の根拠から作り直してください",
+        ));
+    }
+    let mut copy = original.clone();
+    let trace = copy
+        .execution
+        .as_mut()
+        .filter(|t| t.trial.is_some())
+        .ok_or_else(|| invalid("試験の設定を使った実行の記録がある根拠だけを判定し直せます"))?;
+    let spec = trace
+        .recipe
+        .trial
+        .clone()
+        .ok_or_else(|| invalid("試験の設定を使った実行の記録がある根拠だけを判定し直せます"))?;
+    let removed: Vec<&str> = spec
+        .checks
+        .iter()
+        .filter(|c| without.contains(&c.method))
+        .map(|c| c.id.as_str())
+        .collect();
+    if removed.is_empty() {
+        return Err(invalid("除く観測を読む判定条件がありません"));
+    }
+    for m in without {
+        match m {
+            CheckMethod::Stdout => trace.stdout_excerpt.clear(),
+            CheckMethod::Stderr => trace.stderr_excerpt.clear(),
+            _ => {}
+        }
+    }
+    let outcome = trace.trial.as_mut().expect("上で確かめた");
+    for m in without {
+        match m {
+            CheckMethod::ReadbackOutput => {
+                if let Some(phase) = outcome.readback.as_mut() {
+                    phase.stdout_excerpt.clear();
+                    phase.stderr_excerpt.clear();
+                }
+            }
+            CheckMethod::StoredFile => {
+                if let Some(state) = outcome.state.as_mut() {
+                    state.excerpt.clear();
+                    state.contains_test_value = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    for result in &mut outcome.results {
+        if let Some(check) = spec.checks.iter().find(|c| c.id == result.id)
+            && without.contains(&check.method)
+        {
+            result.observed = Observed::NotObserved;
+            result.detail = format!(
+                "観測を除いた再判定のため、この観測（{}）を判定に使っていない",
+                method_name(check.method)
+            );
+        }
+    }
+    copy.rejudge = Some(Rejudge {
+        from: original.id.clone(),
+        without: without.to_vec(),
+    });
+    Ok(copy)
 }
 
 /// 明示的に指定したリポジトリを実行する。

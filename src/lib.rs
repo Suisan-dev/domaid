@@ -20,6 +20,7 @@ pub mod investigation;
 pub mod mail_sink;
 pub mod model;
 pub mod prepared_web;
+pub mod prepublish;
 mod process;
 pub mod profile;
 pub mod python_env;

@@ -8,7 +8,7 @@ domaid is an open verification framework with one rule: the AI proposes tests, b
 
 **Where it is going.** Applying domaid to research software is only the first level. The destination is a check that an individual can run before publishing, which catches dangerous initial states before an incident — so that software built with AI by a non-expert does not become a weapon by accident.
 
-**What exists today, and what does not.** Today domaid derives checks from ingested guidelines, runs the target in a test environment, and compares runs before and after a fix. It does not yet have the pre-publication check, a lightweight install for individuals (it needs a source build, PostgreSQL and Docker, and does not build on Windows), a non-Japanese interface, or learned retrieval. The gaps are listed in [docs/requirements.md](docs/requirements.md) (Japanese).
+**What exists today, and what does not.** Today domaid derives checks from ingested guidelines, runs the target in a test environment, and compares runs before and after a fix. A first pre-publication check exists: `domaid prepublish DIR [--url http://localhost:PORT]` covers five items (default credentials, admin pages/APIs/files reachable without authentication, databases published beyond loopback, secrets in the repository, internal details in error responses), runs without PostgreSQL, the AI agent or an API key, prints in English or Japanese, and never reports "safe"; it does not start the target itself and its false-positive rate has not been measured ([docs/prepublish-check.md](docs/prepublish-check.md), Japanese). domaid does not yet have a lightweight install for individuals (it needs a source build and does not build on Windows; the rest of domaid also needs PostgreSQL and Docker), a non-Japanese interface outside that one command, or learned retrieval. The gaps are listed in [docs/requirements.md](docs/requirements.md) (Japanese).
 
 Licensed under MIT. Documentation is currently in Japanese; an English getting-started guide is planned.
 
@@ -94,6 +94,8 @@ AIエージェントは別のリポジトリ（domaid-ai）にあります。AI�
 ## これから
 
 方針（2026年12月30日）：軸は、品質保証と、開発者がどこまでの責任を負うべきかを定義し直すことの2つです。研究ソフトウェアへの適用は最初の段で、到達点は、公開前に個人が実行できるチェックで、危険な初期状態を事故の前に捕まえることです。今の実装との差は [docs/requirements.md](docs/requirements.md) にあります。
+
+公開前チェックの最初の版があります。`domaid prepublish DIR [--url http://localhost:PORT]` は、既定の認証情報、認証なしで届く管理画面・API・ファイル、外から届くデータベース、リポジトリに入った秘密の値、エラー画面に出る内部の情報の5項目を確かめます。PostgreSQL・AIエージェント・APIキーが無くても動きます。対象の起動は利用者が行い、誤検出の割合はまだ測っていません（[公開前チェック](docs/prepublish-check.md)）。
 
 - **検証案から試験まで、全自動へ。** AIエージェントが組み立てた検証案を、そのまま試験の設定に落とし込み、ボタン一つで実測まで走らせます。
 - **直して、また確かめる。** 修正用プロンプトで直した版を同じ条件で試し直し、前回の結果と比べて、確かに直ったことを示せるようにします。

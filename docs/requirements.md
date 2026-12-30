@@ -22,7 +22,7 @@
 
 | 方針 | 今の実装 | 根拠 |
 | :--- | :--- | :--- |
-| 公開前に個人が実行できるチェックで、危険な初期状態を捕まえる | そのためのコマンドも判定条件も無い。確かめる項目は、取り込んだガイドラインとの照合と人の了承から作る | [機能一覧](基本設計/機能一覧.md)の No.501〜518、観測の種類29種（`tests/contract/agent/observation-kinds.json`） |
+| 公開前に個人が実行できるチェックで、危険な初期状態を捕まえる | そのためのコマンドも判定条件も無い。確かめる項目は、取り込んだガイドラインとの照合と人の了承から作る<br>【2026-12-30 追記】最初の版を足した（No.519、`domaid prepublish`）。5項目を確かめ、PostgreSQL・AIエージェント・APIキー無しで動く。対象の起動は利用者が行う。誤検出の割合は未測定（[prepublish-check.md](prepublish-check.md)） | [機能一覧](基本設計/機能一覧.md)の No.501〜518、観測の種類29種（`tests/contract/agent/observation-kinds.json`） |
 | 個人に提供する | ソースからのビルド、PostgreSQL、Docker、ブラウザの操作器、別に動かす domaid-ai とモデルの API キーが要る。Windows ではビルドできない。配布物（実行ファイル、インストーラー）は無い | [開発・実行の手引き](development-guide.md) |
 | 世界中で使える形 | 画面は `lang="ja"` の固定で、CLI の出力と文書も日本語。照合に使う文書は12本のうち8本が日本の省庁・機関のもの。法令の結びつけは日本の e-Gov 法令API だけ | `ui/*.html`、Suisan-dev/domaid-ai の `corpus/catalog.json`・`references.py` |
 | 開発者が負う責任の範囲を定義する | 決まりを「誰が負うか」で分ける項目が無い | Suisan-dev/domaid-ai の `corpus/requirements/*.json` の項目 |

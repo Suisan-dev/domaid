@@ -144,6 +144,6 @@ PRではRustの検査と、合成データ・固定フィクスチャによる�
 
 画面版の操作トークンはHTMLにも含まれ、別サイトからの操作を防ぐために使います。同じ端末の別プロセスや利用者を認証する仕組みではありません。API専用モードはトークン付きHTMLを配信せず、所有者だけが読めるトークンファイルで操作します。
 
-開発ビルドはUIをチェックアウト内のファイルから配信するため、JS・CSSの変更にRustの再ビルドは不要です。配布時は`cargo build --release --locked`を使い、UIを実行ファイルへ埋め込みます。試行の`source_fingerprint`は起動した実行ファイルのSHA-256です。ソースの署名ではありません。ソースのコミットも記録する場合は、ビルド時に`DOMAID_SOURCE_REVISION`へ40桁のSHAを設定します。未設定なら`unrecorded`と記録します。
+開発ビルドはUIをチェックアウト内のファイルから配信するため、JS・CSSの変更にRustの再ビルドは不要です。配布時は`cargo build --release --locked`を使い、UIを実行ファイルへ埋め込みます。配布用の実行ファイルは、CI の `release.yml` が Linux（x86_64）と macOS（Apple silicon）で組み立てます。手で動かす（`workflow_dispatch`）と成果物として14日残り、`v` で始まるタグを push すると GitHub のリリースの下書きに添付します。公開するかどうかは人が決めます。2026-12-30 時点で、タグもリリースもまだ作っていません。Windows は本体を組み立てられないので対象外です。試行の`source_fingerprint`は起動した実行ファイルのSHA-256です。ソースの署名ではありません。ソースのコミットも記録する場合は、ビルド時に`DOMAID_SOURCE_REVISION`へ40桁のSHAを設定します。未設定なら`unrecorded`と記録します。
 
 HTTP受付、処理ジョブ、UI資材、事例の永続化はそれぞれ`src/review/`・`src/workspace/storage.rs`へ分けています。UIのHTTP操作と画面部品も別モジュールにしています。`npm run lint`はUI全体、`npm run typecheck`は共通HTTPモジュールを検査します。従来の画面コード全体の型移行は完了していません。

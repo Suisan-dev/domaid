@@ -16,6 +16,7 @@ const version = launched.version(); await launched.close();
 // 記録に残ってはいけない値。入力欄の値、Cookieの値、クエリ文字列、対象外のヘッダー、本文。
 const forbidden = {hidden: 'HIDDEN-FIELD-VALUE-7731', cookie: 'COOKIE-VALUE-5520', rotated: 'ROTATED-COOKIE-VALUE-2296', query: 'QUERY-VALUE-9914', header: 'UNLISTED-HEADER-VALUE-3308', body: 'RESPONSE-BODY-VALUE-6642', prefilled: 'PREFILLED-VALUE-1187'};
 const stored = [];
+const idleSessions = new Map();
 const html = body => `<!doctype html><html lang="ja"><head><title>架空の受診記録</title></head><body>${body}</body></html>`;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -69,6 +70,21 @@ const server = createServer(async (req, res) => {
   if (url.pathname.startsWith('/leak')) { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html('<h1>URL</h1>')); return; }
   // ログインに当たる操作。セッションの Cookie を作り直す。
   if (url.pathname === '/rotate') { res.setHeader('Set-Cookie', `session=${forbidden.rotated}; HttpOnly; SameSite=Strict; Path=/`); res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html('<h1>ログインした</h1>')); return; }
+  // 無操作のタイムアウト（007-R15）。サーバーの側で最後の操作からの時間を見て、過ぎていればログインの画面を返す。
+  // mode=short は試験用に短くしたタイムアウト（300ミリ秒）、mode=none はタイムアウトの無い対象。
+  if (url.pathname.startsWith('/idle/')) {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (url.pathname === '/idle/login') {
+      const id = 'idle-' + Math.random().toString(36).slice(2);
+      idleSessions.set(id, {last: Date.now(), timeout: url.searchParams.get('mode') === 'short' ? 300 : null});
+      res.setHeader('Set-Cookie', `idle=${id}; HttpOnly; SameSite=Strict; Path=/idle`);
+      res.end(html('<h1>ログイン中の画面</h1>')); return;
+    }
+    const id = (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith('idle='))?.slice(5);
+    const session = idleSessions.get(id);
+    if (!session || (session.timeout != null && Date.now() - session.last > session.timeout)) { idleSessions.delete(id); res.end(html('<h1>ログインしてください</h1>')); return; }
+    session.last = Date.now(); res.end(html('<h1>ログイン中の画面</h1>')); return;
+  }
   if (url.pathname === '/echo') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({q: url.searchParams.get('q')})); return; }
   if (url.pathname === '/store') { stored.push(posted); res.setHeader('Content-Type', 'text/plain'); res.end('ok'); return; }
   // 記録の上限（512文字）を超えるヘッダー。確かめたい文字は、切り捨てられる後半にある。
@@ -199,6 +215,25 @@ try {
     assert.equal(urls.screens.screens.find(s => s.step === 'matrix').content.path, '/leak/matrix;jsessionid=[value]');
     assert.ok(!(JSON.stringify(urls.result) + JSON.stringify(urls.screens)).includes(forbidden.cookie), 'URL に出た Cookie の値が記録に残っている');
     checks.push('URL のパラメータの名前と、URL に出た Cookie の名前を記録し、値は残さない');
+  }
+
+  // 無操作のタイムアウト（007-R15、#385）。待つ手順の後の操作で、短いタイムアウトの対象だけがログインの画面に戻る。
+  {
+    const idle = async mode => {
+      const r = await run('idle-' + mode, {...spec, start_path: `/idle/login?mode=${mode}`,
+        preparation: [{id: 'logged-in', action: 'read_text', target: css('h1'), contains: 'ログイン中'}],
+        actions: [
+          {id: 'idle', action: 'wait', ms: 900},
+          {id: 'again', action: 'goto', path: '/idle/page'},
+          {id: 'shown', action: 'read_text', target: css('h1')},
+        ]});
+      assert.equal(r.result.completed, true, r.result.detail);
+      return r.result.steps.find(s => s.id === 'shown' && s.phase === 'action').text;
+    };
+    // 判定条件「browser_text の shown が『ログインしてください』を含む」に当たる。
+    assert.ok((await idle('short')).includes('ログインしてください'), '短いタイムアウトの対象で、待った後にログインの画面に戻っていない');
+    assert.ok(!(await idle('none')).includes('ログインしてください'), 'タイムアウトの無い対象が、ログインの画面に戻った');
+    checks.push('待つ手順の後の操作で、短いタイムアウトの対象だけが再び認証を求める');
   }
 
   // 画面の構造。入れ子のiframeと、欄の属性。

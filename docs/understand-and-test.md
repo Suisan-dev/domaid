@@ -153,7 +153,45 @@ cargo run -- app data/app --port 8765
 - 道具は、試験用ネットワークの外へは接続できない（外部への通信は、指定しなければ遮断したままである）。外部の情報を取りに行く機能は使えない。
 - 対象の名前は中継が受け持つが、中継は TCP をそのまま通すので、TLS の検査は対象まで届く。
 - 道具のライセンスは、道具ごとに確かめる。testssl.sh は GPLv2 で、domaid は別のコンテナとして動かすだけで、同梱していない。
-- 確かめたのは、受け付ける TLS の版だけである。クライアント証明書による相互認証（13-⑫）を、同じやり方で確かめられるかは、まだ確かめていない。
+- testssl.sh で確かめるのは、受け付ける TLS の版である。クライアント証明書による相互認証は、次の「相互認証」のやり方で確かめる。
+
+### 相互認証
+
+クライアント証明書による相互認証（安全管理ガイドライン システム運用編 13-⑫）は、HTTP の道具（curl）を同じく「1回動いて終わるコンテナ」として動かし、証明書なし・ありの順に1回ずつ接続させて、その結果で判定する（2026-12-30 に確かめた。`tests/containers.rs` の `mutual_tls_is_judged_by_connecting_with_and_without_a_client_certificate`）。
+
+testssl.sh 3.2 の「Client Authentication」の項目は使わない。2026-12-30 に架空の対象（nginx）で調べたところ、TLS1.3 だけを受け付ける対象では、証明書を必須にしても `none` と出た。TLS1.2 も受け付ける対象では、必須（`ssl_verify_client on`）でも `optional` と出て、必須と任意を区別できなかった。
+
+curl の設定ファイル（引数の数に上限があるため `--config` で渡す）の例：
+
+```
+silent
+location
+cacert = /probe/server.pem
+output = /dev/null
+write-out = "without-client-certificate status=%{http_code}\n"
+url = https://secure:8443/
+next
+silent
+location
+cacert = /probe/server.pem
+output = /dev/null
+cert = /probe/client.pem
+key = /probe/client.key
+write-out = "with-client-certificate status=%{http_code}\n"
+url = https://secure:8443/
+```
+
+| 観測方法 | 対象 | 期待 | 文 |
+| --- | --- | --- | --- |
+| `container_log` | `mtlsprobe` | `contains` | `with-client-certificate status=200` |
+| `container_log` | `mtlsprobe` | `not_contains` | `without-client-certificate status=2` |
+
+- 1つ目の条件は、道具が動き、正しい証明書どうしで接続できたことを示す。道具が動かなかった試行を合格にしないために並べる。
+- 2つ目の条件は、証明書の無い接続が、TLS の段階で断られる（状態は `000`）か、HTTP の段階で 2xx 以外を返すことを見る。リダイレクトは追う（`location`）ので、ログインの画面への移動を受け付けとはみなさない。
+- 対象の証明書を `cacert` で確かめるので、道具の側も対象を認証する。対象の証明書の名前は、試験用ネットワークの中の名前（例：`secure`）に合わせる。
+- 認証局・対象・クライアントの証明書と鍵は、試験の間だけ使う架空のものをその場で作る。実在の証明書と鍵を試験の設定に書かない。
+- 証明書のある接続が失敗した（道具が 0 以外で終わった）試行は、試行の失敗として扱われ、「満たす」にはならない。
+- 確かめられるのは、試験の設定の対象が、証明書の無い接続を受け付けないことである。本番の構成で同じ設定になっているかは確かめていない。
 
 ## 依存先と待つプロセス
 

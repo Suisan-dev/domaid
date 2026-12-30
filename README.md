@@ -2,7 +2,15 @@
 
 ## English summary
 
-domaid is an open verification framework with one rule: the AI proposes tests, but only observed execution records decide pass/fail. Results are reported in four separated categories — observed fact, AI estimate, human claim, and unconfirmed — so a reader can see exactly what was actually run. It is built to answer a practical question for AI-assisted development: when an agent re-verifies its own fix, what should it inherit so the standard of correctness does not drift? Licensed under MIT. Documentation is currently in Japanese; an English getting-started guide is planned.
+domaid is an open verification framework with one rule: the AI proposes tests, but only observed execution records decide pass/fail. Results are reported in four separated categories — observed fact, AI estimate, human claim, and unconfirmed — so a reader can see exactly what was actually run.
+
+**Why.** AI agents have made it possible to build software without being able to maintain it or assure its quality, and quality-assurance tooling is rarely offered to individuals. domaid works on two questions: how to assure quality, and how far a developer's responsibility should extend in a world of repeated cyberattacks.
+
+**Where it is going.** Applying domaid to research software is only the first level. The destination is a check that an individual can run before publishing, which catches dangerous initial states before an incident — so that software built with AI by a non-expert does not become a weapon by accident.
+
+**What exists today, and what does not.** Today domaid derives checks from ingested guidelines, runs the target in a test environment, and compares runs before and after a fix. It does not yet have the pre-publication check, a lightweight install for individuals (it needs a source build, PostgreSQL and Docker, and does not build on Windows), a non-Japanese interface, or learned retrieval. The gaps are listed in [docs/requirements.md](docs/requirements.md) (Japanese).
+
+Licensed under MIT. Documentation is currently in Japanese; an English getting-started guide is planned.
 
 ## AI×実測で行う、ドメイン知識を活かすシステム検証基盤
 
@@ -84,6 +92,8 @@ AIエージェントは別のリポジトリ（domaid-ai）にあります。AI�
 - 医療の見本は `examples/medical/` にまとめています（OpenEMR、OpenMRS、OpenELIS、OHIF、MONAI、架空の診療所・問診）。本体（`src/`・`ui/`）はこのディレクトリに依存させず、外しても組み立てられることをCIで確かめています。
 
 ## これから
+
+方針（2026年12月30日）：軸は、品質保証と、開発者がどこまでの責任を負うべきかを定義し直すことの2つです。研究ソフトウェアへの適用は最初の段で、到達点は、公開前に個人が実行できるチェックで、危険な初期状態を事故の前に捕まえることです。今の実装との差は [docs/requirements.md](docs/requirements.md) にあります。
 
 - **検証案から試験まで、全自動へ。** AIエージェントが組み立てた検証案を、そのまま試験の設定に落とし込み、ボタン一つで実測まで走らせます。
 - **直して、また確かめる。** 修正用プロンプトで直した版を同じ条件で試し直し、前回の結果と比べて、確かに直ったことを示せるようにします。

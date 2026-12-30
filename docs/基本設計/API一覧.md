@@ -63,6 +63,7 @@
 | 041 | ログアウト | POST | `/api/v1/logout` | セッション | ログインありのみ | [ログイン.md](../詳細設計/API設計/ログイン.md#no041-ログアウト) | 実装済み |
 | 042 | 自分の情報 | GET | `/api/v1/me` | 操作トークン・セッション | — | [ログイン.md](../詳細設計/API設計/ログイン.md#no042-自分の情報) | 実装済み |
 | 043 | 要求の地図 | GET | `/api/v1/requirement-map` | 操作トークン | 画面版のみ | [要求の地図.md](../詳細設計/API設計/要求の地図.md#no043-要求の地図) | 実装済み |
+| 044 | prepublish | GET・POST | `/api/v1/prepublish` | 操作トークン | `prepublish --serve` のサーバーのみ | [prepublish-check.md](../prepublish-check.md#経路no044) | 実装済み |
 
 状態：未着手 → スタブ（形だけ作った）→ 実装中 → 実装済み
 

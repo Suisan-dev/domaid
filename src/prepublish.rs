@@ -122,6 +122,9 @@ pub struct ItemResult {
     pub not_checked: Vec<&'static str>,
     /// 件数の上限で、載せなかった発見がある。
     pub truncated: bool,
+    /// 送ったが応答を受け取れなかった要求の数。その分は確かめていない。
+    pub requests_failed: usize,
+    pub requests_sent: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -410,6 +413,11 @@ fn scan_default_credentials(files: &[SourceFile]) -> Vec<Finding> {
             if line.trim_start().starts_with('#') {
                 continue;
             }
+            // compose の `- "NAME=value"` は、要素全体を囲む引用符を先に外す。
+            let line = match line.trim_start().strip_prefix("- ") {
+                Some(element) => unquote(element),
+                None => line,
+            };
             let kind = if open.is_match(line) {
                 Some("credentials_auth_disabled")
             } else if let Some(found) = password.captures(line) {
@@ -456,15 +464,25 @@ fn loopback(host: &str) -> bool {
     host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// compose の ports の1件から、(待ち受ける側のアドレス, コンテナの側のポート) を読む。
+/// compose の ports の1件から、(待ち受ける側のアドレス, コンテナの側のポートの範囲) を読む。
 /// 読めない書き方は None。
-fn published(port: &Value) -> Option<(Option<String>, u16)> {
+fn published(port: &Value) -> Option<(Option<String>, (u16, u16))> {
+    // `5430-5435` のような範囲も受け付ける。
+    fn range(text: &str) -> Option<(u16, u16)> {
+        let mut ends = text.splitn(2, '-');
+        let low: u16 = ends.next()?.trim().parse().ok()?;
+        let high = match ends.next() {
+            Some(end) => end.trim().parse().ok()?,
+            None => low,
+        };
+        (low <= high).then_some((low, high))
+    }
     match port {
         Value::String(text) => {
             let text = text.split('/').next().unwrap_or(text);
             let mut parts: Vec<&str> = text.rsplitn(3, ':').collect();
             parts.reverse();
-            let container = parts.last()?.split('-').next()?.parse().ok()?;
+            let container = range(parts.last()?)?;
             match parts.len() {
                 // コンテナのポートだけの書き方も、ホストの空いたポートに公開される。
                 1 | 2 => Some((None, container)),
@@ -475,18 +493,23 @@ fn published(port: &Value) -> Option<(Option<String>, u16)> {
         Value::Object(map) => {
             map.get("published")?;
             let target = map.get("target")?;
-            let container = target
-                .as_u64()
-                .or_else(|| target.as_str()?.parse().ok())?
-                .try_into()
-                .ok()?;
+            let container = match target {
+                Value::String(text) => range(text)?,
+                other => {
+                    let port = other.as_u64()?.try_into().ok()?;
+                    (port, port)
+                }
+            };
             let host = map
                 .get("host_ip")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             Some((host, container))
         }
-        Value::Number(number) => Some((None, number.as_u64()?.try_into().ok()?)),
+        Value::Number(number) => {
+            let port = number.as_u64()?.try_into().ok()?;
+            Some((None, (port, port)))
+        }
         _ => None,
     }
 }
@@ -510,23 +533,23 @@ fn scan_database_exposure(files: &[SourceFile]) -> (Vec<Finding>, bool) {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             for port in ports {
-                let Some((host, container)) = published(port) else {
-                    continue;
-                };
-                let Some((_, name)) = DATA_PORTS.iter().find(|(number, _)| *number == container)
-                else {
+                let Some((host, (low, high))) = published(port) else {
                     continue;
                 };
                 if host.as_deref().is_some_and(loopback) {
                     continue;
                 }
-                out.push(Finding {
-                    item: Item::DatabaseExposure,
-                    basis: Basis::File,
-                    kind: "database_port_published",
-                    location: format!("{} services.{service} ({name} {container})", file.path),
-                    needs_review: false,
-                });
+                for (number, name) in DATA_PORTS {
+                    if (low..=high).contains(number) {
+                        out.push(Finding {
+                            item: Item::DatabaseExposure,
+                            basis: Basis::File,
+                            kind: "database_port_published",
+                            location: format!("{} services.{service} ({name} {number})", file.path),
+                            needs_review: false,
+                        });
+                    }
+                }
             }
         }
     }
@@ -741,6 +764,9 @@ struct Observed {
     /// Basic 認証を求める場所があり、既定の認証情報を試した。
     tried_logins: bool,
     error_leak: Vec<Finding>,
+    /// 応答を受け取れなかった要求の数と、送った要求の数（認証なしで届く場所、エラーの応答）。
+    access_requests: (usize, usize),
+    error_requests: (usize, usize),
 }
 
 fn observe(base: &str) -> Observed {
@@ -751,6 +777,8 @@ fn observe(base: &str) -> Observed {
         default_credentials: Vec::new(),
         tried_logins: false,
         error_leak: Vec::new(),
+        access_requests: (0, 0),
+        error_requests: (0, 0),
     };
     let Some(home) = target.get("/", None) else {
         return observed;
@@ -759,8 +787,11 @@ fn observe(base: &str) -> Observed {
     // どのパスにも同じ画面を返す対象（1ページのアプリなど）を、場所ごとの応答と取り違えないための見本。
     let missing_path = "/domaid-prepublish-no-such-path-7f3a";
     let missing = target.get(missing_path, None);
+    // トップページと同じ本文というだけでは除かない（`/` と `/admin` が同じ管理画面のことがある）。
     let same_as_fallback = |answer: &Answer| {
-        answer.digest == home.digest || missing.as_ref().is_some_and(|m| m.digest == answer.digest)
+        missing
+            .as_ref()
+            .is_some_and(|m| m.status == 200 && m.digest == answer.digest)
     };
     let finding = |item, kind, location: String, needs_review| Finding {
         item,
@@ -772,7 +803,10 @@ fn observe(base: &str) -> Observed {
 
     let mut basic_paths = BTreeSet::new();
     for (path, kind, marker) in EXPOSED_FILES {
-        if let Some(answer) = target.get(path, None)
+        let answer = target.get(path, None);
+        observed.access_requests.1 += 1;
+        observed.access_requests.0 += usize::from(answer.is_none());
+        if let Some(answer) = answer
             && answer.status == 200
             && answer.body.contains(marker)
             && !same_as_fallback(&answer)
@@ -787,7 +821,9 @@ fn observe(base: &str) -> Observed {
         }
     }
     for path in SENSITIVE_PATHS {
+        observed.access_requests.1 += 1;
         let Some(answer) = target.get(path, None) else {
+            observed.access_requests.0 += 1;
             continue;
         };
         if answer.status == 401 && answer.basic_auth {
@@ -836,7 +872,9 @@ fn observe(base: &str) -> Observed {
     }
     probes.push(("POST / (JSON)".to_owned(), target.post_json("/", "{")));
     for (label, answer) in probes {
+        observed.error_requests.1 += 1;
         let Some(answer) = answer else {
+            observed.error_requests.0 += 1;
             continue;
         };
         if answer.status < 400 {
@@ -882,7 +920,26 @@ fn result(
         checked,
         not_checked,
         truncated,
+        requests_failed: 0,
+        requests_sent: 0,
     }
+}
+
+/// 動かして確かめる項目に、応答を受け取れなかった要求の数を付ける。1つも応答が無ければ「確かめていない」にする。
+fn with_requests(mut item: ItemResult, (failed, sent): (usize, usize)) -> ItemResult {
+    item.requests_failed = failed;
+    item.requests_sent = sent;
+    if failed > 0 {
+        item.not_checked.insert(0, "requests_failed");
+        if failed == sent {
+            item.checked.clear();
+        }
+        if item.findings.is_empty() {
+            // 応答の無かった要求があるのに「見つからなかった」とは出さない。
+            item.state = State::NotChecked;
+        }
+    }
+    item
 }
 
 /// 公開前チェックを実行する。`url` は [`local_url`] を通したもの。
@@ -946,6 +1003,12 @@ pub fn check(root: &Path, url: Option<&str>) -> io::Result<Report> {
         leak_not.push("not_checked_other_errors");
     }
 
+    let requests = |pick: fn(&Observed) -> (usize, usize)| {
+        observed
+            .as_ref()
+            .filter(|o| o.reachable)
+            .map_or((0, 0), pick)
+    };
     Ok(Report {
         root: root.display().to_string(),
         url: url.map(str::to_owned),
@@ -958,11 +1021,14 @@ pub fn check(root: &Path, url: Option<&str>) -> io::Result<Report> {
                 credential_checked,
                 credential_not,
             ),
-            result(
-                Item::UnauthenticatedAccess,
-                access,
-                access_checked,
-                access_not,
+            with_requests(
+                result(
+                    Item::UnauthenticatedAccess,
+                    access,
+                    access_checked,
+                    access_not,
+                ),
+                requests(|o| o.access_requests),
             ),
             result(
                 Item::DatabaseExposure,
@@ -976,7 +1042,10 @@ pub fn check(root: &Path, url: Option<&str>) -> io::Result<Report> {
                 vec!["checked_tracked_files"],
                 vec!["not_checked_history"],
             ),
-            result(Item::ErrorLeak, leak, leak_checked, leak_not),
+            with_requests(
+                result(Item::ErrorLeak, leak, leak_checked, leak_not),
+                requests(|o| o.error_requests),
+            ),
         ],
     })
 }
@@ -1123,6 +1192,10 @@ pub fn text(lang: Lang, key: &str) -> &str {
             "Basic 認証を求める場所が見つからなかったので、ログインは試していない",
             "no location asked for Basic authentication, so no logins were tried",
         ),
+        "requests_failed" => (
+            "送った要求の一部に応答が無かった（その分は確かめていない）",
+            "some requests got no response (those were not checked)",
+        ),
         "no_url" => (
             "--url が無いので、動かして確かめていない",
             "no --url was given, so nothing was checked on a running target",
@@ -1212,11 +1285,23 @@ pub fn render(report: &Report, lang: Lang) -> String {
         if item.truncated {
             out.push_str(&format!("  ({})\n", t("truncated")));
         }
+        if item.requests_failed > 0 {
+            out.push_str(&format!(
+                "  - {}: {} ({}/{})\n",
+                t("not_checked"),
+                t("requests_failed"),
+                item.requests_failed,
+                item.requests_sent
+            ));
+        }
         for (label, keys) in [
             ("checked", &item.checked),
             ("not_checked", &item.not_checked),
         ] {
-            for key in keys.iter().filter(|key| !key.is_empty()) {
+            for key in keys
+                .iter()
+                .filter(|key| !key.is_empty() && **key != "requests_failed")
+            {
                 out.push_str(&format!("  - {}: {}\n", t(label), t(key)));
             }
         }
@@ -1239,7 +1324,7 @@ mod tests {
     // spec: 519-B01
     #[test]
     fn only_data_ports_published_beyond_loopback_are_reported() {
-        let compose = "services:\n  db:\n    ports:\n      - \"5432:5432\"\n  cache:\n    ports:\n      - \"127.0.0.1:6379:6379\"\n      - \"[::1]:11211:11211\"\n  search:\n    ports:\n      - target: 9200\n        published: 9200\n  local:\n    ports:\n      - target: 27017\n        published: 27017\n        host_ip: 127.0.0.1\n  bare:\n    ports:\n      - 3306\n      - \"1433\"\n  web:\n    ports:\n      - \"8080:80\"\n  internal:\n    expose:\n      - \"5432\"\n";
+        let compose = "services:\n  db:\n    ports:\n      - \"5432:5432\"\n  cache:\n    ports:\n      - \"127.0.0.1:6379:6379\"\n      - \"[::1]:11211:11211\"\n  search:\n    ports:\n      - target: 9200\n        published: 9200\n  local:\n    ports:\n      - target: 27017\n        published: 27017\n        host_ip: 127.0.0.1\n  bare:\n    ports:\n      - 3306\n      - \"1433\"\n  ranged:\n    ports:\n      - \"5430-5435:5430-5435\"\n      - \"127.0.0.1:27010-27020:27010-27020\"\n  web:\n    ports:\n      - \"8080:80\"\n  internal:\n    expose:\n      - \"5432\"\n";
         let (found, read) = scan_database_exposure(&[file("docker-compose.yml", compose)]);
         assert!(read);
         let places: Vec<&str> = found.iter().map(|f| f.location.as_str()).collect();
@@ -1250,6 +1335,7 @@ mod tests {
                 "docker-compose.yml services.search (Elasticsearch 9200)",
                 "docker-compose.yml services.bare (MySQL 3306)",
                 "docker-compose.yml services.bare (SQL Server 1433)",
+                "docker-compose.yml services.ranged (PostgreSQL 5432)",
             ]
         );
         // compose でないファイルと、読めない YAML は「読めた」に数えない。
@@ -1278,7 +1364,7 @@ mod tests {
             file(
                 "compose.yml",
                 &format!(
-                    "services:\n  db:\n    environment:\n      - POSTGRES_PASSWORD\n      - MYSQL_ROOT_PASSWORD=${{ROOT_PW}}\n      - APP_PASSWORD={strong}\n      - MYSQL_ALLOW_EMPTY_PASSWORD=yes\n      # ADMIN_PASSWORD=admin\n"
+                    "services:\n  db:\n    environment:\n      - POSTGRES_PASSWORD\n      - MYSQL_ROOT_PASSWORD=${{ROOT_PW}}\n      - APP_PASSWORD={strong}\n      - MYSQL_ALLOW_EMPTY_PASSWORD=yes\n      # ADMIN_PASSWORD=admin\n      - \"REDIS_PASSWORD=redis\"\n      - 'ADMIN_PASSWORD=\"admin\"'\n"
                 ),
             ),
             file("src/app.py", &format!("token = \"{example_token}\"\n")),
@@ -1298,6 +1384,8 @@ mod tests {
                 ("credentials_weak_value", ".env:2".to_owned()),
                 ("credentials_weak_value", ".env.example:2".to_owned()),
                 ("credentials_auth_disabled", "compose.yml:7".to_owned()),
+                ("credentials_weak_value", "compose.yml:9".to_owned()),
+                ("credentials_weak_value", "compose.yml:10".to_owned()),
             ]
         );
     }

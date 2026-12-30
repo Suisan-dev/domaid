@@ -310,6 +310,62 @@ fn an_unreachable_target_is_reported_as_not_checked_not_as_clean() {
     assert_eq!(report["items"][4]["state"], "not_checked");
 }
 
+// spec: 519-B06
+#[test]
+fn an_admin_page_identical_to_the_top_page_is_still_reported() {
+    let dir = repository("b06", &[("README.md", "synthetic\n")]);
+    // `/` と `/admin` が同じ管理画面を返し、存在しない場所は 404。
+    let url = serve(Arc::new(|_, path, _| match path {
+        "/" | "/admin" => (200, "", "synthetic admin console".to_owned()),
+        _ => (404, "", "not found".to_owned()),
+    }));
+    let output = domaid(&dir, &["--url", &url, "--json"]);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        kinds(&report, "unauthenticated_access"),
+        ["unauthenticated_response"]
+    );
+    assert_eq!(
+        report["items"][1]["findings"][0]["location"],
+        "GET /admin -> 200"
+    );
+}
+
+// spec: 519-E02
+#[test]
+fn requests_without_a_response_are_reported_as_not_checked() {
+    let dir = repository("e02", &[("README.md", "synthetic\n")]);
+    // `/` には応答するが、ほかの要求には応答せずに接続を切る。
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            if first.starts_with("GET / ") {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 X\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            }
+        }
+    });
+    let output = domaid(
+        &dir,
+        &["--url", &format!("http://127.0.0.1:{port}"), "--json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    for index in [1, 4] {
+        let item = &report["items"][index];
+        assert_eq!(item["state"], "not_checked", "{item}");
+        assert_eq!(item["not_checked"][0], "requests_failed");
+        assert_eq!(item["requests_failed"], item["requests_sent"]);
+        assert_eq!(item["checked"], serde_json::json!([]));
+    }
+}
+
 // spec: 519-V02
 // spec: 519-S02
 #[test]

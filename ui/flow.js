@@ -969,7 +969,13 @@ function resultOf(/** @type {any} */ f) {
   const ids = new Set((a?.trial_checks || []).map((/** @type {any} */ l) => l.id));
   const observed = (ev?.summary?.items || []).filter((/** @type {any} */ i) => ids.has(i.id));
   const value = testValuesOf(ev?.run_id).find(v => observed.some((/** @type {any} */ i) => (i.detail || '').includes(v)));
-  return { state: st, checkId, test, aspect: a, linked, boundCommit: bound, observed, runId: ev?.run_id, record: ev ? `試行 ${ev.run_id}${value ? `（試験で入力した値：${value}）` : ''}` : '—' };
+  return { state: st, checkId, test, aspect: a, linked, boundCommit: bound, observed, runId: ev?.run_id, rejudge: ev?.rejudge || null, record: ev ? `試行 ${ev.run_id}${value ? `（試験で入力した値：${value}）` : ''}` : '—' };
+}
+// 観測を除いた再判定（No.518、CLI の case rejudge）で除いた観測の呼び方。
+const REJUDGE_METHOD = { stdout: '標準出力', stderr: '標準エラー', readback_output: '読み出しの出力', stored_file: '保存先' };
+/** 観測を除いた再判定の写しから来た結果の印。元の結果と取り違えないように、結果の画面と比較の表に示す。 */
+function rejudgeText(/** @type {any} */ r) {
+  return r ? `観測を除いた再判定（元の根拠 ${r.from}、除いた観測：${(r.without || []).map((/** @type {string} */ m) => /** @type {any} */ (REJUDGE_METHOD)[m] || m).join('・')}）` : '';
 }
 /** 試行で使った試験の値。domaidは試行のIDから作る（src/execution.rs：「eel-test-」か「EEL-TEST-」に、試行のIDの「run-」より後ろを続ける）。 */
 function testValuesOf(/** @type {string | undefined} */ runId) {
@@ -1014,7 +1020,7 @@ async function resultScreen() {
   await loadCase();
   const r = state.record;
   const items = resultItems().map((/** @type {any} */ f) => ({ ...f, res: resultOf(f) })).filter((/** @type {any} */ f) => f.res.state !== 'none');
-  r.results = Object.fromEntries(items.map((/** @type {any} */ f) => [f.id, { requirement: f.requirement, state: f.res.state, ...(f.concern ? { kind: 'concern' } : {}) }]));
+  r.results = Object.fromEntries(items.map((/** @type {any} */ f) => [f.id, { requirement: f.requirement, state: f.res.state, ...(f.concern ? { kind: 'concern' } : {}), ...(f.res.rejudge ? { rejudge: f.res.rejudge } : {}) }]));
   await saveRecord();
   const n = (/** @type {string} */ s) => items.filter((/** @type {any} */ f) => f.res.state === s).length;
   const ng = n('ng');
@@ -1025,7 +1031,7 @@ async function resultScreen() {
     const c = f.citations?.[0] || {};
     const k = f.concern;
     return h('div', { class: `result-row is-${f.res.state}`, 'data-result': f.res.state, 'data-finding': f.id },
-      h('div', { class: 'result-head' }, badge(label, tone), h('div', {}, h('p', { class: 'item-title' }, f.requirement), h('p', {}, stateLine(f)))),
+      h('div', { class: 'result-head' }, badge(label, tone), h('div', {}, h('p', { class: 'item-title' }, f.requirement), h('p', {}, stateLine(f)), f.res.rejudge ? h('p', { class: 'note', 'data-rejudge': '' }, rejudgeText(f.res.rejudge)) : null)),
       h('details', { class: 'more' }, h('summary', {}, '詳細'), h('div', { class: 'two' },
         k ? h('div', { class: 'full' }, H3('コードから出た懸念'), h('blockquote', { 'data-detail-concern': '' }, k.concern), h('p', { class: 'note' }, `コードからの推定：${k.estimate}。根拠の行：${evidenceText(k)}`))
           : c.excerpt ? h('div', { class: 'full' }, H3('根拠'), h('blockquote', {}, plain(c.excerpt)), h('p', { class: 'note' }, docOf(c))) : null,
@@ -1116,7 +1122,7 @@ async function retestScreen() {
     const a = /** @type {any} */ (Object.values(current).find((/** @type {any} */ x) => x.requirement === req));
     const change = b?.state === 'ng' && a?.state === 'ok' ? '解消' : b?.state === 'ok' && a?.state === 'ng' ? '新たに満たさない' : a?.state === 'ng' ? '変わらず満たさない' : '—';
     const concern = (a || b)?.kind === 'concern';
-    return h('tr', { 'data-compare': change, 'data-kind': concern ? 'concern' : 'guideline' }, h('td', {}, req, concern ? h('div', { class: 'note' }, 'コードから出た懸念') : null), h('td', {}, /** @type {any} */ (label)[b?.state] || '—'), h('td', {}, /** @type {any} */ (label)[a?.state] || '—'), h('td', { class: change === '解消' ? 'ok-text' : change.includes('満たさない') ? 'ng-text' : '' }, change));
+    return h('tr', { 'data-compare': change, 'data-kind': concern ? 'concern' : 'guideline' }, h('td', {}, req, concern ? h('div', { class: 'note' }, 'コードから出た懸念') : null), h('td', {}, /** @type {any} */ (label)[b?.state] || '—', b?.rejudge ? h('div', { class: 'note', 'data-rejudge': '' }, rejudgeText(b.rejudge)) : null), h('td', {}, /** @type {any} */ (label)[a?.state] || '—', a?.rejudge ? h('div', { class: 'note', 'data-rejudge': '' }, rejudgeText(a.rejudge)) : null), h('td', { class: change === '解消' ? 'ok-text' : change.includes('満たさない') ? 'ng-text' : '' }, change));
   }) : [];
   const select = h('select', { id: 'retest-branch', class: 'field' }, h('option', {}, '読み込んでいます…'));
   /** @type {any} */ let list = null;

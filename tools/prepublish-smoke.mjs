@@ -1,6 +1,6 @@
 // 公開前チェックの画面（No.606）を、実際の domaid とブラウザで確かめる。
 // 対象は、この試験の中で作る架空のリポジトリと、架空の応答を返す手元のサーバー。PostgreSQL も AI エージェントも使わない。
-// spec: 606-N01 606-N02 606-N03 606-V03 606-S03 606-D01
+// spec: 606-N01 606-N02 606-N03 606-N06 606-V03 606-S03 606-D01
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -22,7 +22,8 @@ const filesBefore = (await readdir(temporary)).sort();
 const target = createServer((request, response) => {
   const send = (status, body, headers = {}) => { response.writeHead(status, { 'Content-Type': 'text/plain', ...headers }); response.end(body); };
   const path = (request.url || '/').split('?')[0];
-  if (path === '/') return send(200, 'synthetic clinic');
+  // 最初の要求だけ少し待たせ、実行中の画面の状態を確かめられるようにする。
+  if (path === '/') return setTimeout(() => send(200, 'synthetic clinic'), 800);
   if (path === '/.env') return send(200, 'SESSION_SECRET=synthetic\n');
   if (path === '/api/users') return send(200, '[{"name":"synthetic user"}]');
   if (path === '/admin') {
@@ -86,12 +87,17 @@ try {
   // 606-N03：手元の対象の URL を入れて実行すると、5項目とも「見つけた」になり、根拠の種類が出る。
   await page.locator('#target-url').fill(targetUrl);
   await run.click();
+  // 606-N06：実行中は、実行のボタンと言語の選択を使えなくする。終わると戻る。
+  await page.locator('#status').getByText('確かめています', { exact: false }).waitFor();
+  assert.equal(await page.locator('#language').isDisabled(), true);
+  assert.equal(await run.isDisabled(), true);
   await page.locator('.prepublish-item[data-item="error_leak"][data-state="found"]').waitFor();
   for (const item of ['default_credentials', 'unauthenticated_access', 'database_exposure', 'secrets_in_repository', 'error_leak']) assert.equal(await state(item), 'found', item);
   await page.getByText('動かして観測した').first().waitFor();
   await page.getByText('ファイルを読んだ').first().waitFor();
   await page.getByText('GET /.env -> 200').waitFor();
   assert.equal(await page.locator('#alert').innerText(), '');
+  assert.equal(await page.locator('#language').isDisabled(), false);
   assert.equal(await page.locator('#verdict').getAttribute('data-found'), 'true');
   // 606-D01：「安全」とは出さず、見つからなかったことは安全を意味しないと書く。
   await page.getByText('見つからなかったことは、安全であることを意味しません。', { exact: false }).waitFor();

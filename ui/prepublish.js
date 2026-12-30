@@ -107,6 +107,8 @@ function show(result) {
 async function check(url, focus) {
   running = true;
   button.disabled = true;
+  // 実行中に言語を変えると、結果だけが前の言語で出てしまうので、終わるまで選べなくする。
+  language.disabled = true;
   element('alert').textContent = '';
   element('status').textContent = text.ui_running;
   try {
@@ -120,6 +122,7 @@ async function check(url, focus) {
   } finally {
     running = false;
     button.disabled = false;
+    language.disabled = false;
   }
 }
 

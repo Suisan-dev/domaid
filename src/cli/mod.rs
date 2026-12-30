@@ -24,8 +24,10 @@ const HELP: &str = "domaid
   repo prepare NEW_DIR RECIPE_JSON
   environment inspect|run|show|compare ...
   requirement-map DOCUMENT_ID [--json]
+  prepublish DIR [--url http://localhost:PORT] [--lang ja|en] [--json]
 
 事例は DOMAID_DATABASE_URL の PostgreSQL に保存します。古い保存形式（SQLite・JSON）の事例は case migrate で移します。
+prepublish（公開前チェック）は、PostgreSQL・AIエージェント・APIキーが無くても動きます。危険な状態を見つけたら終了コード3で終わります。
 引数なしで現在のアプリを起動します。local方式はOSによる隔離を行いません。";
 
 fn print_json(value: &impl serde::Serialize) -> io::Result<()> {
@@ -120,6 +122,31 @@ pub fn run(args: &[String]) -> io::Result<()> {
                 print_json(&map)?;
             } else {
                 print!("{}", domaid::requirement_map::text(&map));
+            }
+        }
+        // No.519 公開前チェック。データベースにも AI にも接続しない。
+        "prepublish" if args.len() >= 2 && !args[1].starts_with("--") => {
+            let (flags, rest): (Vec<&String>, Vec<&String>) =
+                args[2..].iter().partition(|arg| arg.as_str() == "--json");
+            let rest: Vec<String> = rest.into_iter().cloned().collect();
+            let opts = options(&rest, &["--url", "--lang"])?;
+            let lang = match opts.get("--lang") {
+                Some(value) => domaid::prepublish::Lang::parse(value)
+                    .ok_or_else(|| invalid("--lang は ja か en を指定してください"))?,
+                None => domaid::prepublish::Lang::from_env(),
+            };
+            let url = opts
+                .get("--url")
+                .map(|value| domaid::prepublish::local_url(value))
+                .transpose()?;
+            let report = domaid::prepublish::check(std::path::Path::new(&args[1]), url.as_deref())?;
+            if flags.is_empty() {
+                print!("{}", domaid::prepublish::render(&report, lang));
+            } else {
+                print_json(&report)?;
+            }
+            if report.found() {
+                std::process::exit(3);
             }
         }
         "api" if args.len() >= 2 => {

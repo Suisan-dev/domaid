@@ -366,6 +366,69 @@ fn requests_without_a_response_are_reported_as_not_checked() {
     }
 }
 
+// spec: 519-E03
+#[test]
+fn failed_logins_and_unreadable_bodies_are_reported_as_not_checked() {
+    let dir = repository("e03", &[("README.md", "synthetic\n")]);
+    // `/admin` は Basic 認証を求め、認証情報つきの要求には応答せずに切る。
+    // `/docs` は本文の長さを 100 と名乗って 2 バイトで切る。ほかは 404。
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut first, mut authorized) = (String::new(), false);
+            let _ = reader.read_line(&mut first);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+                authorized |= line.to_ascii_lowercase().starts_with("authorization:");
+            }
+            let head = "Connection: close\r\n";
+            let reply = if first.starts_with("GET /admin ") && authorized {
+                continue;
+            } else if first.starts_with("GET /admin ") {
+                format!(
+                    "HTTP/1.1 401 X\r\nWWW-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\n{head}\r\n"
+                )
+            } else if first.starts_with("GET /docs ") {
+                format!("HTTP/1.1 200 X\r\nContent-Length: 100\r\n{head}\r\nok")
+            } else if first.starts_with("GET / ") {
+                format!("HTTP/1.1 200 X\r\nContent-Length: 2\r\n{head}\r\nok")
+            } else {
+                format!("HTTP/1.1 404 X\r\nContent-Length: 2\r\n{head}\r\nno")
+            };
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    let output = domaid(
+        &dir,
+        &["--url", &format!("http://127.0.0.1:{port}"), "--json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let credentials = &report["items"][0];
+    assert_eq!(credentials["state"], "not_checked", "{credentials}");
+    assert_eq!(credentials["not_checked"][0], "requests_failed");
+    assert_eq!(
+        (
+            &credentials["requests_failed"],
+            &credentials["requests_sent"]
+        ),
+        (&serde_json::json!(8), &serde_json::json!(8))
+    );
+    // ファイルを読んで確かめたことは残し、送っても応答の無かったログインは「確かめたこと」から外す。
+    assert_eq!(
+        credentials["checked"],
+        serde_json::json!(["checked_config_files"])
+    );
+    let access = &report["items"][1];
+    assert_eq!(access["state"], "not_checked", "{access}");
+    assert_eq!(access["requests_failed"], 1);
+}
+
 // spec: 519-V02
 // spec: 519-S02
 #[test]

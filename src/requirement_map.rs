@@ -140,6 +140,9 @@ struct AgentRequirement {
     processes: Vec<String>,
     #[serde(default)]
     test_levels: Vec<String>,
+    // その決まりを負う側（要求の地図.md#no043-要求の地図 の `by_axis.owners`）。人が書くまでは空。
+    #[serde(default)]
+    owners: Vec<String>,
 }
 
 fn malformed() -> io::Error {
@@ -271,6 +274,7 @@ pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
     let mut by_rasis: BTreeMap<String, AxisCell> = BTreeMap::new();
     let mut by_process: BTreeMap<String, AxisCell> = BTreeMap::new();
     let mut by_level: BTreeMap<String, AxisCell> = BTreeMap::new();
+    let mut by_owner: BTreeMap<String, AxisCell> = BTreeMap::new();
     let mut requirements = vec![];
     for r in &list.requirements {
         // AIエージェントの側でも確かめている組み合わせを、区分を決める前にもう一度確かめる（地図を一部だけ返さない）。
@@ -301,6 +305,7 @@ pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
         add_to_axis(&mut by_rasis, &r.rasis, key, c.category, r.reviewed);
         add_to_axis(&mut by_process, &r.processes, key, c.category, r.reviewed);
         add_to_axis(&mut by_level, &r.test_levels, key, c.category, r.reviewed);
+        add_to_axis(&mut by_owner, &r.owners, key, c.category, r.reviewed);
         if let Some(kind) = &c.missing_observation {
             *missing_observations.entry(kind.clone()).or_default() += 1;
         }
@@ -320,6 +325,7 @@ pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
             "rasis": r.rasis,
             "processes": r.processes,
             "test_levels": r.test_levels,
+            "owners": r.owners,
         }));
     }
     Ok(json!({
@@ -337,6 +343,7 @@ pub fn read(config: Option<&agent::Config>, query: &str) -> io::Result<Value> {
             "rasis": axis_json(&by_rasis),
             "processes": axis_json(&by_process),
             "test_levels": axis_json(&by_level),
+            "owners": axis_json(&by_owner),
         },
         "requirements": requirements,
     }))
@@ -968,6 +975,49 @@ mod tests {
             json!(["integrity", "security"])
         );
         assert_eq!(map["requirements"][2]["test_levels"], json!([]));
+    }
+
+    // spec: 043-N08
+    #[test]
+    fn owners_are_counted_as_written_and_unassigned_when_missing() {
+        let n = Value::Null;
+        let mut list = nine(false);
+        let mut tested = requirement("a", json!("database_rows"), n.clone(), n.clone(), true);
+        tested["owners"] = json!(["developer", "operator"]);
+        let mut outside = requirement("b", json!("network_payload"), n.clone(), n.clone(), true);
+        outside["owners"] = json!(["developer"]);
+        let asked = requirement("c", n.clone(), n.clone(), json!("interview"), true);
+        list["requirements"] = json!([tested, outside, asked]);
+        let (config, server) = fake_agent(200, list);
+        let map = read(Some(&config), query()).unwrap();
+        server.join().unwrap();
+        let owners = &map["by_axis"]["owners"];
+        assert_eq!(
+            (
+                owners["developer"]["test"].as_u64(),
+                owners["developer"]["outside"].as_u64()
+            ),
+            (Some(1), Some(1))
+        );
+        assert_eq!(owners["operator"]["test"], 1);
+        assert_eq!(owners["none"]["interview"], 1);
+        assert_eq!(
+            map["requirements"][0]["owners"],
+            json!(["developer", "operator"])
+        );
+        assert_eq!(map["requirements"][2]["owners"], json!([]));
+
+        // `owners` を返さない一覧では、すべての要求が未分類に数えられる。
+        let (config, server) = fake_agent(200, nine(false));
+        let map = read(Some(&config), query()).unwrap();
+        server.join().unwrap();
+        let none = &map["by_axis"]["owners"]["none"];
+        let sum: u64 = ["test", "examine", "interview", "outside"]
+            .iter()
+            .map(|k| none[*k].as_u64().unwrap())
+            .sum();
+        assert_eq!(sum, 9);
+        assert_eq!(map["by_axis"]["owners"].as_object().unwrap().len(), 1);
     }
 
     // spec: 043-N07

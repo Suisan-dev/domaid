@@ -25,9 +25,10 @@ const HELP: &str = "domaid
   environment inspect|run|show|compare ...
   requirement-map DOCUMENT_ID [--json]
   prepublish DIR [--url http://localhost:PORT] [--lang ja|en] [--json]
+  prepublish DIR --serve [--port 8766] [--lang ja|en]
 
 事例は DOMAID_DATABASE_URL の PostgreSQL に保存します。古い保存形式（SQLite・JSON）の事例は case migrate で移します。
-prepublish（公開前チェック）は、PostgreSQL・AIエージェント・APIキーが無くても動きます。危険な状態を見つけたら終了コード3で終わります。
+prepublish（公開前チェック）は、PostgreSQL・AIエージェント・APIキーが無くても動きます。危険な状態を見つけたら終了コード3で終わります。--serve を付けると、同じチェックをブラウザの画面から実行できます。
 引数なしで現在のアプリを起動します。local方式はOSによる隔離を行いません。";
 
 fn print_json(value: &impl serde::Serialize) -> io::Result<()> {
@@ -126,21 +127,41 @@ pub fn run(args: &[String]) -> io::Result<()> {
         }
         // No.519 公開前チェック。データベースにも AI にも接続しない。
         "prepublish" if args.len() >= 2 && !args[1].starts_with("--") => {
-            let (flags, rest): (Vec<&String>, Vec<&String>) =
-                args[2..].iter().partition(|arg| arg.as_str() == "--json");
+            let (flags, rest): (Vec<&String>, Vec<&String>) = args[2..]
+                .iter()
+                .partition(|arg| matches!(arg.as_str(), "--json" | "--serve"));
             let rest: Vec<String> = rest.into_iter().cloned().collect();
-            let opts = options(&rest, &["--url", "--lang"])?;
+            let serve = flags.iter().any(|flag| flag.as_str() == "--serve");
+            let json = flags.iter().any(|flag| flag.as_str() == "--json");
+            if flags.len() > usize::from(serve) + usize::from(json) || (serve && json) {
+                return Err(invalid(
+                    "--json と --serve は一度ずつ、どちらか一方だけ指定できます",
+                ));
+            }
+            let allowed: &[&str] = if serve {
+                &["--port", "--lang"]
+            } else {
+                &["--url", "--lang"]
+            };
+            let opts = options(&rest, allowed)?;
             let lang = match opts.get("--lang") {
                 Some(value) => domaid::prepublish::Lang::parse(value)
                     .ok_or_else(|| invalid("--lang は ja か en を指定してください"))?,
                 None => domaid::prepublish::Lang::from_env(),
             };
+            if serve {
+                // No.606 公開前チェックの画面。事例の画面（8765）と重ならないよう、既定のポートを分ける。
+                let port = opts.get("--port").map_or(Ok(8766), |value| {
+                    value.parse().map_err(|_| invalid("ポートは0〜65535です"))
+                })?;
+                return review::prepublish::serve(std::path::Path::new(&args[1]), port, lang);
+            }
             let url = opts
                 .get("--url")
                 .map(|value| domaid::prepublish::local_url(value))
                 .transpose()?;
             let report = domaid::prepublish::check(std::path::Path::new(&args[1]), url.as_deref())?;
-            if flags.is_empty() {
+            if !json {
                 print!("{}", domaid::prepublish::render(&report, lang));
             } else {
                 print_json(&report)?;

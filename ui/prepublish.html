@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="review-token" content="__REVIEW_TOKEN__">
+<title>domaid｜公開前チェック</title>
+<link rel="stylesheet" href="/ui/styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">本文へ移動</a>
+<header class="site-header"><div class="container prepublish-header"><p class="site-title">domaid</p><div class="prepublish-language"><label id="language-label" for="language">表示の言語</label><select id="language"><option value="ja">日本語</option><option value="en">English</option></select></div></div></header>
+<main id="main" class="container prepublish" tabindex="-1">
+  <h1 id="title">公開前チェック</h1>
+  <p id="lead" class="entry-lead"></p>
+  <dl class="prepublish-target"><dt id="root-label"></dt><dd id="root"></dd></dl>
+  <p id="scope-note" class="note"></p>
+  <form id="check-form" novalidate>
+    <label id="url-label" class="system-label" for="target-url"></label>
+    <input id="target-url" class="system-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://localhost:3000" aria-describedby="url-help">
+    <p id="url-help" class="note"></p>
+    <button id="run" class="dads-button" data-type="solid-fill" data-size="lg" type="submit" disabled></button>
+  </form>
+  <div id="status" class="status-line" role="status" aria-live="polite"></div>
+  <div id="alert" class="input-error" role="alert"></div>
+  <section id="result" aria-labelledby="result-heading" hidden>
+    <h2 id="result-heading" tabindex="-1"></h2>
+    <p id="verdict" class="prepublish-verdict"></p>
+    <ul id="summary" class="prepublish-summary"></ul>
+    <div id="items"></div>
+    <p id="closing" class="prepublish-closing"></p>
+  </section>
+</main>
+<script type="module" src="/ui/prepublish.js"></script>
+</body>
+</html>

@@ -15,6 +15,7 @@ mod assets;
 mod cases;
 mod jobs;
 pub mod login;
+pub mod prepublish;
 mod transport;
 use axum::response::Response;
 const MAX_BODY: usize = 1024 * 1024;
@@ -825,6 +826,13 @@ pub fn serve_api(
     serve_mode(data, port, controller, Some(token_file), None, None)
 }
 
+/// 起動ごとに作る操作トークン。
+fn new_token() -> io::Result<String> {
+    let mut bytes = [0; 24];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn serve_mode(
     data: PathBuf,
     port: u16,
@@ -833,9 +841,7 @@ fn serve_mode(
     app: Option<App>,
     login: Option<login::Login>,
 ) -> io::Result<()> {
-    let mut bytes = [0; 24];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    let token = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let token = new_token()?;
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     if let Some(path) = token_file {
         use std::os::unix::fs::OpenOptionsExt;

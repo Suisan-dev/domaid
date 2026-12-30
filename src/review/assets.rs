@@ -11,6 +11,8 @@ pub(super) fn text(path: &str) -> io::Result<String> {
         "ui/workbench.html" => include_str!("../../ui/workbench.html"),
         "ui/web-trial.html" => include_str!("../../ui/web-trial.html"),
         "ui/flow.html" => include_str!("../../ui/flow.html"),
+        "ui/prepublish.html" => include_str!("../../ui/prepublish.html"),
+        "ui/prepublish.js" => include_str!("../../ui/prepublish.js"),
         "ui/flow.js" => include_str!("../../ui/flow.js"),
         "ui/flow-record.js" => include_str!("../../ui/flow-record.js"),
         "ui/flow.css" => include_str!("../../ui/flow.css"),

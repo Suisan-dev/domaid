@@ -307,10 +307,10 @@ fn token_kind(line: &str) -> Option<&'static str> {
         |(?P<stripe>\b[sr]k_live_[0-9A-Za-z]{20,})
         ",
     );
-    let found = pattern.captures(line)?;
-    if is_placeholder(found.get(0)?.as_str()) {
-        return None;
-    }
+    // 見本の値に当たっても、同じ行の後ろにある値を続けて調べる。
+    let found = pattern
+        .captures_iter(line)
+        .find(|found| !is_placeholder(&found[0]))?;
     [
         ("aws", "secret_aws_key"),
         ("github", "secret_github_token"),
@@ -402,7 +402,7 @@ fn scan_default_credentials(files: &[SourceFile]) -> Vec<Finding> {
     );
     let open = regex(
         &OPEN_SETTING,
-        r#"(?i)^\s*-?\s*["']?(MYSQL_ALLOW_EMPTY_PASSWORD|POSTGRES_HOST_AUTH_METHOD|ALLOW_EMPTY_PASSWORD)["']?\s*[:=]\s*["']?(yes|true|1|trust)["']?\s*$"#,
+        r#"(?i)^\s*-?\s*["']?(MYSQL_ALLOW_EMPTY_PASSWORD|POSTGRES_HOST_AUTH_METHOD|ALLOW_EMPTY_PASSWORD)["']?\s*[:=]\s*["']?(yes|true|1|trust)["']?\s*(?:#.*)?$"#,
     );
     let mut out = Vec::new();
     for file in files {
@@ -624,12 +624,13 @@ impl Target {
             .to_ascii_lowercase()
             .starts_with("basic");
         let status = response.status().as_u16();
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_BODY_BYTES)
-            .read_to_vec()
-            .unwrap_or_default();
+        // 本文は上限まで読む（超えた分は見ない）。読み取りに失敗した応答は、応答が無かったものとして扱う。
+        let mut bytes = Vec::new();
+        io::Read::read_to_end(
+            &mut io::Read::take(response.body_mut().as_reader(), MAX_BODY_BYTES),
+            &mut bytes,
+        )
+        .ok()?;
         Some(Answer {
             status,
             content_type,
@@ -767,6 +768,7 @@ struct Observed {
     /// 応答を受け取れなかった要求の数と、送った要求の数（認証なしで届く場所、エラーの応答）。
     access_requests: (usize, usize),
     error_requests: (usize, usize),
+    login_requests: (usize, usize),
 }
 
 fn observe(base: &str) -> Observed {
@@ -779,6 +781,7 @@ fn observe(base: &str) -> Observed {
         error_leak: Vec::new(),
         access_requests: (0, 0),
         error_requests: (0, 0),
+        login_requests: (0, 0),
     };
     let Some(home) = target.get("/", None) else {
         return observed;
@@ -850,7 +853,9 @@ fn observe(base: &str) -> Observed {
     for path in basic_paths.into_iter().take(3) {
         observed.tried_logins = true;
         for (user, password) in DEFAULT_LOGINS {
+            observed.login_requests.1 += 1;
             let Some(answer) = target.get(path, Some(&basic(user, password))) else {
+                observed.login_requests.0 += 1;
                 continue;
             };
             if (200..300).contains(&answer.status) {
@@ -925,14 +930,19 @@ fn result(
     }
 }
 
-/// 動かして確かめる項目に、応答を受け取れなかった要求の数を付ける。1つも応答が無ければ「確かめていない」にする。
-fn with_requests(mut item: ItemResult, (failed, sent): (usize, usize)) -> ItemResult {
+/// 動かして確かめる項目に、応答を受け取れなかった要求の数を付ける。1つも応答が無ければ、
+/// 動かして確かめたこと（`observed_check`）を「確かめたこと」から外す。
+fn with_requests(
+    mut item: ItemResult,
+    (failed, sent): (usize, usize),
+    observed_check: &str,
+) -> ItemResult {
     item.requests_failed = failed;
     item.requests_sent = sent;
     if failed > 0 {
         item.not_checked.insert(0, "requests_failed");
         if failed == sent {
-            item.checked.clear();
+            item.checked.retain(|key| *key != observed_check);
         }
         if item.findings.is_empty() {
             // 応答の無かった要求があるのに「見つからなかった」とは出さない。
@@ -1015,11 +1025,15 @@ pub fn check(root: &Path, url: Option<&str>) -> io::Result<Report> {
         files_read: files.len(),
         files_skipped,
         items: vec![
-            result(
-                Item::DefaultCredentials,
-                credentials,
-                credential_checked,
-                credential_not,
+            with_requests(
+                result(
+                    Item::DefaultCredentials,
+                    credentials,
+                    credential_checked,
+                    credential_not,
+                ),
+                requests(|o| o.login_requests),
+                "checked_basic_logins",
             ),
             with_requests(
                 result(
@@ -1029,6 +1043,7 @@ pub fn check(root: &Path, url: Option<&str>) -> io::Result<Report> {
                     access_not,
                 ),
                 requests(|o| o.access_requests),
+                "checked_common_paths",
             ),
             result(
                 Item::DatabaseExposure,
@@ -1045,6 +1060,7 @@ pub fn check(root: &Path, url: Option<&str>) -> io::Result<Report> {
             with_requests(
                 result(Item::ErrorLeak, leak, leak_checked, leak_not),
                 requests(|o| o.error_requests),
+                "checked_error_responses",
             ),
         ],
     })
@@ -1364,16 +1380,30 @@ mod tests {
             file(
                 "compose.yml",
                 &format!(
-                    "services:\n  db:\n    environment:\n      - POSTGRES_PASSWORD\n      - MYSQL_ROOT_PASSWORD=${{ROOT_PW}}\n      - APP_PASSWORD={strong}\n      - MYSQL_ALLOW_EMPTY_PASSWORD=yes\n      # ADMIN_PASSWORD=admin\n      - \"REDIS_PASSWORD=redis\"\n      - 'ADMIN_PASSWORD=\"admin\"'\n"
+                    "services:\n  db:\n    environment:\n      - POSTGRES_PASSWORD\n      - MYSQL_ROOT_PASSWORD=${{ROOT_PW}}\n      - APP_PASSWORD={strong}\n      - MYSQL_ALLOW_EMPTY_PASSWORD=yes\n      # ADMIN_PASSWORD=admin\n      - \"REDIS_PASSWORD=redis\"\n      - 'ADMIN_PASSWORD=\"admin\"'\n      POSTGRES_HOST_AUTH_METHOD: trust # development only\n"
                 ),
             ),
             file("src/app.py", &format!("token = \"{example_token}\"\n")),
+            // 見本のトークンの後ろに、鍵の形の値がある1行。
+            file(
+                "bundle.js",
+                &format!(
+                    "a=\"{example_token}\";b=\"{}\"\n",
+                    ["AKIA", "Q7Z3M5N8", "P2R4T6VW"].concat()
+                ),
+            ),
         ];
         let secrets: Vec<_> = scan_secrets(&files)
             .into_iter()
             .map(|f| (f.kind, f.location))
             .collect();
-        assert_eq!(secrets, [("secret_env_value", ".env:1".to_owned())]);
+        assert_eq!(
+            secrets,
+            [
+                ("secret_env_value", ".env:1".to_owned()),
+                ("secret_aws_key", "bundle.js:1".to_owned()),
+            ]
+        );
         let credentials: Vec<_> = scan_default_credentials(&files)
             .into_iter()
             .map(|f| (f.kind, f.location))
@@ -1386,6 +1416,7 @@ mod tests {
                 ("credentials_auth_disabled", "compose.yml:7".to_owned()),
                 ("credentials_weak_value", "compose.yml:9".to_owned()),
                 ("credentials_weak_value", "compose.yml:10".to_owned()),
+                ("credentials_auth_disabled", "compose.yml:11".to_owned()),
             ]
         );
     }

@@ -7,6 +7,7 @@
 
 | 日付 | 概要 | 更新者 |
 | :--- | :--- | :--- |
+| 2026-12-30 | 決まりを負う側（`by_axis.owners`）の N08 を足した | Claude |
 | 2026-12-24 | 軸ごとの件数と割合（`by_axis`）の N06・N07 を足した（#362・#367・#368） | Claude |
 | 2026-12-21 | 決めごと（D-013 と【設計判断】）を設計書に書いたのに合わせて、N05（割合）を足し、V04・E02・E03 の期待する結果をエラーの判定順にそろえた | Claude |
 | 2026-12-21 | 新規作成 | Claude |
@@ -44,6 +45,7 @@
 | 043-N05 | N01 と同じ（`reviewed: false` の1件は、デシジョンテーブルの1に当たる「試す」の要求） | 要求の地図を読む | `share.all` は `test` 1・`denominator` 5・`ratio` 0.2。`share.reviewed` は `test` 0・`denominator` 4・`ratio` 0。試すと基盤の外が0件の一覧では `ratio` が `null` | 単体 | 高 |
 | 043-N06 | 偽のAIエージェントが、`rasis`・`processes`・`test_levels` を持つ要求を返す（試すの要求に `integrity` と `security`、基盤の外の要求に `integrity`、聞くの要求に値なし） | 要求の地図を読む | `by_axis.rasis.integrity` は試す1・基盤の外1・`share.all.ratio` 0.5、`by_axis.rasis.security` は試す1、値の無い要求は `by_axis.rasis.none` に数える。`requirements[]` に3つの値が写る | 単体 | 高 |
 | 043-N07 | 偽のAIエージェントが、3つの項目を返さない（domaid-ai#48 より前の形） | 要求の地図を読む | 地図を返し、すべての要求が各軸の `none` に数えられ、`requirements[]` の3つは空の配列 | 単体 | 中 |
+| 043-N08 | 偽のAIエージェントが、`owners` を持つ要求を返す（試すの要求に `developer` と `operator`、基盤の外の要求に `developer`、聞くの要求に値なし）。別に、`owners` を返さない一覧 | 要求の地図を読む | `by_axis.owners.developer` は試す1・基盤の外1、`by_axis.owners.operator` は試す1、値の無い要求は `by_axis.owners.none` に数える。`requirements[]` に `owners` を写す。`owners` を返さない一覧では、すべての要求が `none` に数えられる | 単体 | 高 |
 | 043-V01 | AIエージェントを設定しないサーバー | `document_id` を付けずに `GET /api/v1/requirement-map` | 400 | 結合 | 中 |
 | 043-V02 | 偽のAIエージェント | `document_id` を `../x`、`A`、空、65文字にして読む | どれも、AIエージェントに要求を送らずに入力の誤り | 単体 | 高 |
 | 043-V03 | AIエージェントを設定しないサーバー | 知らないクエリの項目 `x=1` を付け、`document_id=abc&document_id=def` も送る | どちらも 400 | 結合 | 低 |

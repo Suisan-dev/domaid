@@ -3140,3 +3140,216 @@ fn an_existing_tls_tool_runs_inside_the_trial_network_and_its_output_is_judged()
         with12.assessment.reason
     );
 }
+
+const CURL: &str = "curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69";
+
+/// 既存の HTTP の道具（curl）を試験用ネットワークの中で1回動かし、クライアント証明書の無い接続と
+/// ある接続の結果を出力させて、相互認証を判定条件にする。`verify_client` は架空の対象（nginx）の
+/// `ssl_verify_client` の値（`on`・`optional`・`off`）。
+fn mutual_tls_trial(verify_client: &str) -> Option<(RunResult, ContainerPhase)> {
+    let (directory, root, _) = fixture();
+    // 試験の間だけ使う、架空の認証局・対象の証明書・クライアントの証明書を、その場で作る（リポジトリには置かない）。
+    let openssl = |args: &[&str]| {
+        Command::new("openssl")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    let made = openssl(&[
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=eel-test-ca",
+        "-keyout",
+        "ca.key",
+        "-out",
+        "ca.pem",
+    ]) && openssl(&[
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=secure",
+        "-addext",
+        "subjectAltName=DNS:secure",
+        "-keyout",
+        "key.pem",
+        "-out",
+        "cert.pem",
+    ]) && openssl(&[
+        "req",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-subj",
+        "/CN=eel-test-client",
+        "-keyout",
+        "client.key",
+        "-out",
+        "client.csr",
+    ]) && openssl(&[
+        "x509",
+        "-req",
+        "-in",
+        "client.csr",
+        "-CA",
+        "ca.pem",
+        "-CAkey",
+        "ca.key",
+        "-CAcreateserial",
+        "-days",
+        "1",
+        "-out",
+        "client.pem",
+    ]);
+    if !made {
+        eprintln!("openssl が無いため、相互認証の試験を省略");
+        return None;
+    }
+    // 道具のコンテナは root でない利用者で動くので、架空の鍵を読めるようにする。
+    for name in ["key.pem", "client.key"] {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    fs::write(
+        root.join("tls.conf"),
+        format!(
+            "server {{ listen 8443 ssl; ssl_certificate /tls/cert.pem; ssl_certificate_key /tls/key.pem; ssl_protocols TLSv1.3; ssl_client_certificate /tls/ca.pem; ssl_verify_client {verify_client}; location / {{ return 200 \"ok\"; }} }}\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("probe.conf"),
+        concat!(
+            "silent\nlocation\ncacert = /probe/server.pem\noutput = /dev/null\n",
+            "write-out = \"without-client-certificate status=%{http_code}\\n\"\n",
+            "url = https://secure:8443/\nnext\n",
+            "silent\nlocation\ncacert = /probe/server.pem\noutput = /dev/null\n",
+            "cert = /probe/client.pem\nkey = /probe/client.key\n",
+            "write-out = \"with-client-certificate status=%{http_code}\\n\"\n",
+            "url = https://secure:8443/\n",
+        ),
+    )
+    .unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "mtls"]);
+    let commit = git(&root, &["rev-parse", "HEAD"]);
+    let mount = |from: &str, to: &str| FileMount {
+        from: from.into(),
+        to: to.into(),
+    };
+    let mut secure = nginx("secure", ServiceRole::Other);
+    secure.expose = 8443;
+    secure.ready = ReadyCheck::Tcp;
+    secure.files = vec![
+        mount("ca.pem", "/tls/ca.pem"),
+        mount("cert.pem", "/tls/cert.pem"),
+        mount("key.pem", "/tls/key.pem"),
+        mount("tls.conf", "/etc/nginx/conf.d/tls.conf"),
+    ];
+    // 道具。対象の証明書を確かめたうえで、証明書なし・ありの順に1回ずつ接続し、応答の状態を出力する。
+    // 接続が TLS の段階で断られたときの状態は 000。リダイレクトは追う（ログインの画面への移動を受け付けとみなさないため）。
+    let mut probe = nginx("mtlsprobe", ServiceRole::Other);
+    probe.image = CURL.into();
+    probe.expose = 0;
+    probe.ready = ReadyCheck::Completed;
+    probe.ready_timeout_ms = 60000;
+    probe.start_after = vec!["secure".into()];
+    probe.files = vec![
+        mount("cert.pem", "/probe/server.pem"),
+        mount("client.pem", "/probe/client.pem"),
+        mount("client.key", "/probe/client.key"),
+    ];
+    // 引数の数には上限（16）があるので、道具の設定はファイルに書いて渡す（curl の `--config`）。
+    probe.files.push(mount("probe.conf", "/probe/probe.conf"));
+    probe.command = ["--config", "/probe/probe.conf"].map(String::from).to_vec();
+    let log = |id: &str, expect, text: &str| {
+        let mut c = check(
+            id,
+            &format!("相互認証（{id}）"),
+            CheckMethod::ContainerLog,
+            expect,
+            text,
+        );
+        c.target = Some("mtlsprobe".into());
+        c
+    };
+    let mut recipe = recipe(
+        &commit,
+        vec![nginx("web", ServiceRole::App), secure, probe],
+        TrialFault::Normal,
+        vec![
+            // 道具が動き、正しい証明書どうしでは接続できたこと（道具が動かなかった試行を合格にしないため）。
+            log(
+                "with-cert",
+                Expectation::Contains,
+                "with-client-certificate status=200",
+            ),
+            // 証明書の無い接続が、TLS の段階でも HTTP の段階でも受け付けられないこと（2xx を返さない）。
+            log(
+                "without-cert",
+                Expectation::NotContains,
+                "without-client-certificate status=2",
+            ),
+        ],
+    );
+    recipe.timeout_ms = 60000;
+    let result = execute(
+        &root,
+        &directory.join("runs"),
+        recipe,
+        Condition {
+            id: "web".into(),
+            version: 1,
+            text: "正当な通信の相手であることを確認するための相互認証を行う".into(),
+            origin: "試験".into(),
+            kind: ConditionKind::Custom,
+        },
+        None,
+    )
+    .unwrap();
+    let trace: ExecutionTrace =
+        serde_json::from_str(&fs::read_to_string(result.directory.join("execution.json")).unwrap())
+            .unwrap();
+    let phase = trace.containers.expect("containers");
+    assert!(phase.leftovers.is_empty(), "{:?}", phase.leftovers);
+    Some((result, phase))
+}
+
+// spec: 007-R14
+#[test]
+#[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
+fn mutual_tls_is_judged_by_connecting_with_and_without_a_client_certificate() {
+    if !docker_available() {
+        return;
+    }
+    let Some((required, _)) = mutual_tls_trial("on") else {
+        return;
+    };
+    assert_eq!(
+        required.assessment.verdict,
+        Verdict::Satisfied,
+        "{}",
+        required.assessment.reason
+    );
+    // 証明書を求めるが無くても受け付ける対象と、求めない対象は「満たさない」。
+    for mode in ["optional", "off"] {
+        let (run, _) = mutual_tls_trial(mode).expect("openssl");
+        assert_eq!(
+            run.assessment.verdict,
+            Verdict::NotSatisfied,
+            "{mode}: {}",
+            run.assessment.reason
+        );
+    }
+}

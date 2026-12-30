@@ -110,6 +110,8 @@ pub enum CheckMethod {
     SentMail,
     HttpExchange,
     ScreenField,
+    /// セッションIDの標本の統計（#381）。値は記録しない。
+    SessionIdRandomness,
 }
 impl CheckMethod {
     /// 誰の観測かを示す。対象の報告と基盤の読み出しを同じ扱いにしない。
@@ -127,6 +129,7 @@ impl CheckMethod {
             Self::BrowserHeader => "試験操作中にブラウザが受け取ったHTTP応答のヘッダー",
             Self::BrowserCookieChange => "2つの手順の時点の Cookie の値が同じか（値は記録しない）",
             Self::SentMail => "対象が試験用の受け口へ送ったメール",
+            Self::SessionIdRandomness => "基盤が集めたセッションIDの標本の統計（値は記録しない）",
             Self::HttpExchange => {
                 "試験操作中のHTTPのやり取りのURL（Cookie の値とパラメータの名前）"
             }
@@ -467,6 +470,19 @@ pub fn validate(
                     && check.target.is_none()
                     && check.relation.is_none()
                     && crate::mail_sink::accepts(check.text.as_deref().unwrap_or(""), expect) => {}
+            (CheckMethod::SessionIdRandomness, expect)
+                if text_ok
+                    && check.target.is_none()
+                    && check.relation.is_none()
+                    && crate::session_sample::accepts(
+                        check.text.as_deref().unwrap_or(""),
+                        expect,
+                    ) => {}
+            (CheckMethod::SessionIdRandomness, _) => {
+                return Err(invalid(
+                    "セッションIDの標本の条件は、collected>=・duplicates=・entropy_bits>= の形と、等しい・等しくないで指定してください",
+                ));
+            }
             (CheckMethod::SentMail, _) => {
                 return Err(invalid(
                     "メールの条件は、count=・to=・header=・headers=・body= の形と、合う期待で指定してください",
@@ -520,6 +536,7 @@ pub fn validate(
                 | CheckMethod::BrowserHeader
                 | CheckMethod::BrowserCookieChange
                 | CheckMethod::SentMail
+                | CheckMethod::SessionIdRandomness
                 | CheckMethod::HttpExchange
                 | CheckMethod::ScreenField
                 | CheckMethod::DatabaseRows
@@ -934,7 +951,7 @@ pub fn evaluate(spec: &TrialSpec, test_value: &str, out: &Outputs) -> Vec<CheckR
                     }
                     None => (Observed::NotObserved, "コンテナの記録がない".into()),
                 },
-                CheckMethod::BrowserCanvas | CheckMethod::ServerHttp | CheckMethod::BrowserText | CheckMethod::BrowserResponse | CheckMethod::BrowserAttribute | CheckMethod::BrowserHeader | CheckMethod::BrowserCookieChange | CheckMethod::SentMail | CheckMethod::HttpExchange | CheckMethod::ScreenField | CheckMethod::DatabaseRows | CheckMethod::DatabaseRelation =>
+                CheckMethod::BrowserCanvas | CheckMethod::ServerHttp | CheckMethod::BrowserText | CheckMethod::BrowserResponse | CheckMethod::BrowserAttribute | CheckMethod::BrowserHeader | CheckMethod::BrowserCookieChange | CheckMethod::SentMail | CheckMethod::SessionIdRandomness | CheckMethod::HttpExchange | CheckMethod::ScreenField | CheckMethod::DatabaseRows | CheckMethod::DatabaseRelation =>
                     crate::browser::evaluate(check, out.containers, &text),
                 CheckMethod::DatabaseQuery => {
                     match out.containers.and_then(|c| c.database_query.as_deref()) {
@@ -1186,6 +1203,14 @@ pub fn describe(check: &TrialCheck, spec: &TrialSpec) -> String {
             match check.expect {
                 Expectation::Equal | Expectation::Contains => "合う",
                 _ => "合わない",
+            }
+        ),
+        CheckMethod::SessionIdRandomness => format!(
+            "基盤が集めたセッションIDの標本の統計が、条件 {text} に{}",
+            if check.expect == Expectation::Equal {
+                "当てはまる"
+            } else {
+                "当てはまらない"
             }
         ),
         CheckMethod::BrowserCookieChange => format!(

@@ -3,7 +3,7 @@
 - 詳細設計：[docs/understand-and-test.md](../../understand-and-test.md) の「故障の与え方」「故障を受け付ける条件」と、判定の順番。`relay_cut` は [browser-trials.md](../../browser-trials.md) の「途中での切断」、`http_rejected` は [ohif-browser.md](../../ohif-browser.md) の「画像要求を拒否する」
 - テストコード（書く場所）：結合 `tests/trial.rs`（1つのプロセスの試行）、`tests/multi_process.rs`（待つプロセスのある試行）、`tests/containers.rs`（コンテナの試行）。どれも HTTP を通さず、execute が呼ぶ実行の関数（`execute_with_dependencies`、`validate_recipe`、`trial::validate`）を直接呼ぶ
 
-**この版の範囲は、execute が受け取る故障の種類（`TrialFault`）と、Cookie の値の変化の判定条件（`browser_cookie_change`、#378）、対象が送ったメールの判定条件（`sent_mail`、#379）、URL に出た Cookie の値とパラメータの名前の判定条件（`http_exchange`、#380）、画面の入力欄の判定条件（`screen_field`、#380）、待つ手順（`wait`、#385）だけである。** execute の HTTP の入口（ジョブ、事例の版、認証）と、判定条件・復旧後の読み直し・依存先の扱いは、まだテスト設計に入れていない。そこに手を入れるときに、このファイルへ足す。
+**この版の範囲は、execute が受け取る故障の種類（`TrialFault`）と、Cookie の値の変化の判定条件（`browser_cookie_change`、#378）、対象が送ったメールの判定条件（`sent_mail`、#379）、URL に出た Cookie の値とパラメータの名前の判定条件（`http_exchange`、#380）、画面の入力欄の判定条件（`screen_field`、#380）、待つ手順（`wait`、#385）、セッションIDの標本の判定条件（`session_id_randomness`、#381）だけである。** execute の HTTP の入口（ジョブ、事例の版、認証）と、判定条件・復旧後の読み直し・依存先の扱いは、まだテスト設計に入れていない。そこに手を入れるときに、このファイルへ足す。
 
 ## 更新履歴
 
@@ -16,6 +16,7 @@
 | 2026-12-27 | 画面の入力欄の判定条件（#380）のパターン（B19〜B21、V14、D03）を足した。根拠は [browser-trials.md](../../browser-trials.md) | Claude |
 | 2026-12-27 | 待つ手順（#385）のパターン（V15、D04）と R12 を足した。根拠は [browser-trials.md](../../browser-trials.md) | Claude |
 | 2026-12-30 | 相互認証（#386）の R14 と、無操作のタイムアウトの架空の対象（#385）の R15 を足した。根拠は [understand-and-test.md](../../understand-and-test.md) の「既存の検査の道具をコンテナで動かす」と [browser-trials.md](../../browser-trials.md) の「待つ手順」 | Claude |
+| 2026-12-30 | セッションIDの標本の判定条件（#381）のパターン（B22〜B25、V16・V17、E02、S02、D05）と R16 を足した。根拠は [understand-and-test.md](../../understand-and-test.md) の「セッションIDの標本」 | Claude |
 
 ## 1. 観点表
 
@@ -124,6 +125,22 @@
 | 007-V15 | 待つ時間が0・120001ミリ秒。待つ時間の合計が試行の待機上限と同じ・超える。上限より短い合計 | 試験の設定を検査する | 0・120001・上限以上の合計は受け付けない。上限より短い合計は受け付ける。準備の手順の待つ時間も合計に入れる | 結合 | 高 |
 | 007-D04 | 待つ手順を使わないレシピ | 保存の形を見る | 新しい項目が出ない | 結合 | 低 |
 
+### セッションIDの標本の判定条件（#381）
+
+テストコードは `src/session_sample.rs` の単体テストと `tests/containers.rs`（試験の設定の検査）。根拠は [understand-and-test.md](../../understand-and-test.md) の「セッションIDの標本」。
+
+| ID | 前提 | 操作 | 期待する結果 | レベル | 優先度 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 007-B22 | 32文字の16進の乱数の値を1000個 | 統計を出す | 重複0、長さ32、`entropy_bits` が64以上 | 単体 | 高 |
+| 007-B23 | 連番の値（`sess-000001` の形）を1000個。同じ値だけの1000個 | 統計を出す | 連番は `entropy_bits` が64未満（10ビット前後）。同じ値だけは重複999、`entropy_bits` 0 | 単体 | 高 |
+| 007-B24 | 統計（集めた1000、重複0、70ビット） | `collected>=1000`・`duplicates=0`・`entropy_bits>=64` と、当てはまらない数の文を `equal`・`not_equal` で判定する | 当てはまる文の `equal` は満たし `not_equal` は満たさない。当てはまらない文はその逆 | 単体 | 高 |
+| 007-B25 | 標本を集めていない。集めた値が1個 | どの文も判定する | 「観測できなかった」 | 単体 | 高 |
+| 007-V16 | 文が決まった形でない（知らない名前、数でない値、`duplicates>=0`、空の値）。期待が `contains` | 試験の設定を検査する | どれも受け付けない | 結合 | 高 |
+| 007-V17 | 判定条件があるのに `session_sample` が無い。`session_sample` の要求の先が無いコンテナ・TLS の待ち受け。`count` が99・2001。Cookie の名前が空・空白を含む。本文ファイルが固定版の外（`../`）を指す | 試験の設定を検査する | どれも受け付けない | 結合 | 高 |
+| 007-E02 | 対象が応答しない。応答に指定した名前の Cookie が無い。待機上限が短い | 標本を集める | 集めた数と、集められなかったことを記録し、値は記録しない。1回の要求に渡す時間は待機上限の残りを超えず、上限を過ぎたら集めるのをやめる | 単体 | 高 |
+| 007-S02 | 架空の対象が出した値を集める | 標本を集めて記録を作る | 記録に Cookie の値が含まれない | 単体 | 高 |
+| 007-D05 | `session_sample` を使わないコンテナの設定 | 保存の形を見る | 新しい項目が出ない | 結合 | 低 |
+
 ## 3. 実環境で確かめること
 
 Docker・bubblewrap・管理者権限が要るものは、決定的なテストと分ける（`AGENTS.md` の「記録と検証」）。Docker の試験は `#[ignore]` を付けてあり、手動・週次の統合試験で動かす。
@@ -145,6 +162,7 @@ Docker・bubblewrap・管理者権限が要るものは、決定的なテスト�
 | 007-R13 | 既存の TLS の検査の道具（testssl.sh）を試験用ネットワークの中で1回動かし、TLS1.3 だけを受け付ける架空の対象と、TLS1.2 も受け付ける対象の判定が分かれる | `tests/containers.rs` の `an_existing_tls_tool_runs_inside_the_trial_network_and_its_output_is_judged`（Docker と openssl が要る） |
 | 007-R14 | 既存の HTTP の道具（curl）を試験用ネットワークの中で1回動かし、クライアント証明書なし・ありの順に接続させる。証明書を必須にした架空の対象は「満たす」、証明書を求めるが無くても受け付ける対象と、求めない対象は「満たさない」になる | `tests/containers.rs` の `mutual_tls_is_judged_by_connecting_with_and_without_a_client_certificate`（Docker と openssl が要る） |
 | 007-R15 | 実際のブラウザで、待つ手順の後のページの移動で、サーバーの側で短いタイムアウト（300ミリ秒）を強制する架空の対象はログインの画面に戻り、タイムアウトの無い対象は戻らない | `tools/screen-smoke.mjs`（CI の e2e） |
+| 007-R16 | 実際のコンテナで、乱数のセッションIDを出す架空の対象は `entropy_bits>=64` と `duplicates=0` を満たし、連番の値を出す対象は満たさない | `tests/containers.rs` の `session_ids_are_sampled_and_judged_by_statistics`（Docker が要る） |
 
 ## 4. テストしないこと
 

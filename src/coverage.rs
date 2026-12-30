@@ -40,6 +40,8 @@ pub enum ObservationKind {
     BrowserCookie,
     /// 対象が試験用の受け口へ送ったメール（件数・宛先・ヘッダーの名前・指定した文字列の有無）。
     SentMail,
+    /// 基盤が集めたセッションIDの標本の統計（重複・長さ・見積もったエントロピー）。値は記録しない。
+    SessionIdRandomness,
     /// 手順ごとの画面の構造（入力欄の属性、ボタン、リンク、iframe）。記録は残るが、判定条件には使えない。
     ScreenStructure,
     /// 操作中のHTTPのやり取りの全件（メソッド、パス、状態、一部のヘッダー）。本文は含まない。
@@ -85,7 +87,7 @@ pub struct KindInfo {
 }
 
 impl ObservationKind {
-    pub const ALL: [ObservationKind; 28] = [
+    pub const ALL: [ObservationKind; 29] = [
         Self::ExitCode,
         Self::Stdout,
         Self::Stderr,
@@ -104,6 +106,7 @@ impl ObservationKind {
         Self::BrowserHeader,
         Self::BrowserCookie,
         Self::SentMail,
+        Self::SessionIdRandomness,
         Self::ScreenStructure,
         Self::HttpExchanges,
         Self::ProgramObservation,
@@ -135,6 +138,7 @@ impl ObservationKind {
             CheckMethod::BrowserHeader => Self::BrowserHeader,
             CheckMethod::BrowserCookieChange => Self::BrowserCookie,
             CheckMethod::SentMail => Self::SentMail,
+            CheckMethod::SessionIdRandomness => Self::SessionIdRandomness,
             CheckMethod::HttpExchange => Self::HttpExchanges,
             CheckMethod::ScreenField => Self::ScreenStructure,
         }
@@ -159,6 +163,7 @@ impl ObservationKind {
             | Self::BrowserHeader
             | Self::BrowserCookie
             | Self::SentMail
+            | Self::SessionIdRandomness
             | Self::ProgramObservation
             | Self::ReportedObservation => Support::Judged,
             // やり取りのURL（Cookie の値とパラメータの名前）は判定条件に使える。ヘッダーの全件は記録だけ。
@@ -196,6 +201,7 @@ impl ObservationKind {
             Self::SentMail => {
                 "対象が試験用の受け口へ送ったメール（本文とヘッダーの値は記録しない）"
             }
+            Self::SessionIdRandomness => "基盤が集めたセッションIDの標本の統計（値は記録しない）",
             Self::ScreenStructure => "手順ごとの画面の構造（入力欄の属性・ボタン・リンク・iframe）",
             Self::HttpExchanges => {
                 "操作中のHTTPのやり取りの全件（メソッド・パス・状態・一部のヘッダー・URLのパラメータの名前）"

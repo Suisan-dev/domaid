@@ -126,6 +126,7 @@ fn recipe(
             egress: Default::default(),
             relay: None,
             mail: None,
+            session_sample: None,
         }),
         browser: None,
         http: Some(HttpOp {
@@ -195,6 +196,7 @@ fn blocked_egress_keeps_the_target_from_reaching_outside() {
         egress: Egress::Blocked,
         relay: None,
         mail: None,
+        session_sample: None,
     };
     let mut session = Session::start("egress-blocked", &spec).unwrap();
     assert!(session.all_ready());
@@ -261,6 +263,7 @@ fn traffic_between_targets_and_failures_are_recorded() {
         egress: Egress::Blocked,
         relay: None,
         mail: None,
+        session_sample: None,
     };
     let mut session = Session::start("traffic", &spec).unwrap();
     assert!(session.all_ready());
@@ -305,6 +308,7 @@ fn tag_without_digest_is_rejected() {
         egress: Default::default(),
         relay: None,
         mail: None,
+        session_sample: None,
     };
     spec.services[0].image = "nginx:1.27.4-alpine".into();
     assert!(validate_spec(&spec).is_err());
@@ -1241,6 +1245,7 @@ fn postgres(engine: domaid::database::DatabaseEngine) -> ContainerSpec {
         egress: Egress::Blocked,
         relay: None,
         mail: None,
+        session_sample: None,
     }
 }
 
@@ -1551,6 +1556,7 @@ fn mariadb_scan_finds_where_a_value_went_without_being_told_the_schema() {
         egress: Egress::Blocked,
         relay: None,
         mail: None,
+        session_sample: None,
     };
     let mut session = Session::start("maria-scan", &spec).unwrap();
     assert!(session.all_ready());
@@ -1644,6 +1650,7 @@ fn mariadb_alone() -> ContainerSpec {
         egress: Egress::Blocked,
         relay: None,
         mail: None,
+        session_sample: None,
     }
 }
 
@@ -1918,6 +1925,7 @@ fn mariadb_with_relay(cut: Option<domaid::relay::CutPoint>) -> ContainerSpec {
             cut,
         }),
         mail: None,
+        session_sample: None,
     }
 }
 
@@ -2248,6 +2256,7 @@ fn a_service_that_never_becomes_ready_leaves_its_last_log_lines() {
             egress: Egress::Blocked,
             relay: None,
             mail: None,
+            session_sample: None,
         };
         let mut session = Session::start("log-tail", &spec).unwrap();
         let phase = session.snapshot();
@@ -2301,6 +2310,7 @@ fn a_service_starts_after_the_one_it_waits_for() {
         egress: Egress::Blocked,
         relay: None,
         mail: None,
+        session_sample: None,
     };
     // 指定がなければ、役割の順で入口が先に起動し、準備の前に終了する。アプリは起動しない。
     let mut early = Session::start("order-early", &spec(&[])).unwrap();
@@ -2396,6 +2406,7 @@ fn files_aliases_and_a_completed_service_work_together() {
             egress,
             relay: None,
             mail: None,
+            session_sample: None,
         };
         let mut session =
             Session::start_tracking("files-aliases", &spec, vec![], Some(&source)).unwrap();
@@ -2465,6 +2476,7 @@ fn a_completed_service_that_fails_stops_the_start_and_leaves_its_log() {
         egress: Egress::Blocked,
         relay: None,
         mail: None,
+        session_sample: None,
     };
     let mut session = Session::start("completed-failed", &spec).unwrap();
     let ready = session.all_ready();
@@ -3139,6 +3151,242 @@ fn an_existing_tls_tool_runs_inside_the_trial_network_and_its_output_is_judged()
         "{}",
         with12.assessment.reason
     );
+}
+
+fn sample_recipe(text: &str, expect: Expectation, sample: Option<SessionSampleSetting>) -> Recipe {
+    let mut recipe = recipe(
+        &"0".repeat(40),
+        vec![nginx("web", ServiceRole::App)],
+        TrialFault::Normal,
+        vec![check(
+            "sid",
+            "セッションID",
+            CheckMethod::SessionIdRandomness,
+            expect,
+            text,
+        )],
+    );
+    recipe.trial.as_mut().expect("試験").checks[0].target = None;
+    recipe.containers.as_mut().expect("コンテナ").session_sample = sample;
+    recipe
+}
+
+type SessionSampleSetting = domaid::session_sample::SessionSample;
+
+fn sample_setting(service: &str, cookie: &str, count: u32) -> SessionSampleSetting {
+    SessionSampleSetting {
+        request: HttpOp {
+            service: service.into(),
+            method: "POST".into(),
+            path: "/login".into(),
+            body_file: None,
+            content_type: None,
+        },
+        cookie: cookie.into(),
+        count,
+    }
+}
+
+// spec: 007-V16
+#[test]
+fn a_session_id_condition_must_have_a_known_form() {
+    let ok = || Some(sample_setting("web", "session", 1000));
+    for text in ["collected>=1000", "duplicates=0", "entropy_bits>=64"] {
+        validate_recipe(&sample_recipe(text, Expectation::Equal, ok()))
+            .unwrap_or_else(|e| panic!("{text}: {e}"));
+    }
+    for (text, expect) in [
+        ("entropy=64", Expectation::Equal),
+        ("entropy_bits>=x", Expectation::Equal),
+        ("duplicates>=0", Expectation::Equal),
+        ("duplicates=", Expectation::Equal),
+        ("duplicates=0", Expectation::Contains),
+    ] {
+        assert!(
+            validate_recipe(&sample_recipe(text, expect, ok())).is_err(),
+            "{text}"
+        );
+    }
+}
+
+// spec: 007-V17
+#[test]
+fn a_session_id_condition_needs_a_valid_sample_setting() {
+    let error = validate_recipe(&sample_recipe("duplicates=0", Expectation::Equal, None))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("session_sample"), "{error}");
+    for setting in [
+        sample_setting("absent", "session", 1000),
+        sample_setting("web", "session", 99),
+        sample_setting("web", "session", 2001),
+        sample_setting("web", "", 1000),
+        sample_setting("web", "a b", 1000),
+    ] {
+        assert!(
+            validate_recipe(&sample_recipe(
+                "duplicates=0",
+                Expectation::Equal,
+                Some(setting.clone())
+            ))
+            .is_err(),
+            "{setting:?}"
+        );
+    }
+    // 本文ファイルが固定版の外を指す。
+    let mut outside = sample_setting("web", "session", 1000);
+    outside.request.body_file = Some("../../etc/passwd".into());
+    assert!(
+        validate_recipe(&sample_recipe(
+            "duplicates=0",
+            Expectation::Equal,
+            Some(outside)
+        ))
+        .is_err()
+    );
+    // TLS の待ち受け。
+    let mut tls = sample_recipe(
+        "duplicates=0",
+        Expectation::Equal,
+        Some(sample_setting("web", "session", 1000)),
+    );
+    tls.containers.as_mut().unwrap().services[0].ready = ReadyCheck::Http {
+        path: "/".into(),
+        tls: true,
+    };
+    let error = validate_recipe(&tls).unwrap_err().to_string();
+    assert!(error.contains("平文"), "{error}");
+}
+
+// spec: 007-D05
+#[test]
+fn container_settings_without_a_session_sample_keep_their_shape() {
+    let recipe = sample_recipe("duplicates=0", Expectation::Equal, None);
+    let saved = serde_json::to_string(recipe.containers.as_ref().unwrap()).unwrap();
+    assert!(!saved.contains("session_sample"), "{saved}");
+}
+
+/// 架空の対象。POST /login のたびにセッションの Cookie を出す。`SEQUENTIAL=1` のときは連番、
+/// それ以外は乱数（secrets）で作る。
+const SESSION_APP: &str = r#"import os, secrets
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+SEQUENTIAL = os.environ.get("SEQUENTIAL") == "1"
+counter = 0
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+
+    def do_POST(self):
+        global counter
+        counter += 1
+        value = f"sess-{counter:06}" if SEQUENTIAL else secrets.token_hex(16)
+        self.send_response(200)
+        self.send_header("Set-Cookie", f"theme=eel-test; Path=/")
+        self.send_header("Set-Cookie", f"session={value}; HttpOnly; Path=/")
+        self.end_headers(); self.wfile.write(b"logged in")
+
+HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+"#;
+
+fn session_trial(sequential: bool) -> (RunResult, ContainerPhase) {
+    let (directory, root, _) = fixture();
+    fs::write(root.join("session.py"), SESSION_APP).unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "session"]);
+    let commit = git(&root, &["rev-parse", "HEAD"]);
+    let mut app = nginx("app", ServiceRole::App);
+    app.image = PYTHON.into();
+    app.expose = 8080;
+    app.command = vec!["python".into(), "/app/session.py".into()];
+    app.files = vec![FileMount {
+        from: "session.py".into(),
+        to: "/app/session.py".into(),
+    }];
+    if sequential {
+        app.env.insert("SEQUENTIAL".into(), "1".into());
+    }
+    app.ready_timeout_ms = 60000;
+    let stat = |id: &str, text: &str| {
+        let mut c = check(
+            id,
+            &format!("セッションID（{id}）"),
+            CheckMethod::SessionIdRandomness,
+            Expectation::Equal,
+            text,
+        );
+        c.target = None;
+        c
+    };
+    let mut recipe = recipe(
+        &commit,
+        vec![app],
+        TrialFault::Normal,
+        vec![
+            stat("collected", "collected>=1000"),
+            stat("unique", "duplicates=0"),
+            stat("entropy", "entropy_bits>=64"),
+        ],
+    );
+    recipe.containers.as_mut().unwrap().session_sample =
+        Some(sample_setting("app", "session", 1000));
+    recipe.timeout_ms = 60000;
+    let result = execute(
+        &root,
+        &directory.join("runs"),
+        recipe,
+        Condition {
+            id: "web".into(),
+            version: 1,
+            text: "セッションIDを推測が困難なものにする".into(),
+            origin: "試験".into(),
+            kind: ConditionKind::Custom,
+        },
+        None,
+    )
+    .unwrap();
+    let recorded = fs::read_to_string(result.directory.join("execution.json")).unwrap();
+    let trace: ExecutionTrace = serde_json::from_str(&recorded).unwrap();
+    let phase = trace.containers.expect("containers");
+    assert!(phase.leftovers.is_empty(), "{:?}", phase.leftovers);
+    // 記録に、連番の値が残らない。
+    assert!(
+        !recorded.contains("sess-000"),
+        "セッションIDの値が記録に残っている"
+    );
+    (result, phase)
+}
+
+// spec: 007-R16
+#[test]
+#[ignore = "Dockerと固定イメージを使うため、手動・週次の統合試験で実行"]
+fn session_ids_are_sampled_and_judged_by_statistics() {
+    if !docker_available() {
+        return;
+    }
+    let (random, phase) = session_trial(false);
+    let sample = phase.session_sample.expect("標本");
+    assert_eq!(
+        (sample.collected, sample.duplicates),
+        (1000, 0),
+        "{}",
+        sample.detail
+    );
+    assert_eq!(
+        random.assessment.verdict,
+        Verdict::Satisfied,
+        "{} {:?}",
+        random.assessment.reason,
+        sample
+    );
+    let (sequential, phase) = session_trial(true);
+    let sample = phase.session_sample.expect("標本");
+    assert!(sample.entropy_bits < 64.0, "{sample:?}");
+    assert_eq!(sequential.assessment.verdict, Verdict::NotSatisfied);
 }
 
 const CURL: &str = "curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69";

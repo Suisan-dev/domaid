@@ -279,6 +279,15 @@ pub fn validate_recipe(recipe: &Recipe) -> io::Result<()> {
             relative(file)?;
         }
     }
+    // セッションIDの標本の本文も、固定版の中の相対パスに限る（固定版の外のファイルを送らないため）。
+    if let Some(file) = recipe
+        .containers
+        .as_ref()
+        .and_then(|c| c.session_sample.as_ref())
+        .and_then(|s| s.request.body_file.as_ref())
+    {
+        relative(file)?;
+    }
     validate_criterion(&recipe.criterion)?;
     text(&recipe.check_id)?;
     if recipe.schema_version != 1
@@ -364,6 +373,20 @@ pub fn validate_recipe(recipe: &Recipe) -> io::Result<()> {
         {
             return Err(invalid(
                 "メールの判定条件には、コンテナの設定にメールの受け口（mail）が必要です",
+            ));
+        }
+        // セッションIDの標本の判定条件は、標本を集める設定をした試行でだけ観測できる。
+        if trial
+            .checks
+            .iter()
+            .any(|c| c.method == crate::trial::CheckMethod::SessionIdRandomness)
+            && !recipe
+                .containers
+                .as_ref()
+                .is_some_and(|c| c.session_sample.is_some())
+        {
+            return Err(invalid(
+                "セッションIDの標本の判定条件には、コンテナの設定に標本の集め方（session_sample）が必要です",
             ));
         }
         for check in &trial.checks {
@@ -1055,12 +1078,20 @@ pub fn execute_with_dependencies(
     }
     let root = fs::canonicalize(repository_root)?;
     // コンテナへ置くファイルは、固定版に含めて、同じコミットの内容を渡す。
+    // セッションIDの標本の本文ファイルも、同じコミットの内容を送るために固定版に含める。
     let placed: Vec<&str> = recipe
         .containers
         .iter()
         .flat_map(|c| &c.services)
         .flat_map(|s| &s.files)
         .map(|f| f.from.as_str())
+        .chain(
+            recipe
+                .containers
+                .iter()
+                .filter_map(|c| c.session_sample.as_ref())
+                .filter_map(|s| s.request.body_file.as_deref()),
+        )
         .collect();
     let (tree, files) = inventory(
         &root,
@@ -1534,6 +1565,22 @@ pub fn execute_with_dependencies(
         }
         _ => None,
     };
+    // 準備ができた試行だけ、操作の後にセッションIDの標本を集める（#381）。値は統計を出した後に捨てる。
+    let session_sample = match (
+        recipe
+            .containers
+            .as_ref()
+            .and_then(|c| c.session_sample.as_ref()),
+        session.as_ref(),
+    ) {
+        (Some(sample), Some(session)) if proceed => Some(collect_session_sample(
+            sample,
+            session,
+            &snapshot,
+            recipe.timeout_ms,
+        )),
+        _ => None,
+    };
     let database_query = session.as_ref().and_then(|s| s.query_database());
     // 操作した試行だけ、操作の後のDBを調べる。操作していない試行の探索は意味を持たない。
     let scan_after = match session.as_ref() {
@@ -1567,6 +1614,7 @@ pub fn execute_with_dependencies(
         phase.database_reads_before = database_reads_before;
         phase.http_reads = http_reads;
         phase.mail = mail;
+        phase.session_sample = session_sample;
         if !tracked.is_empty() {
             phase.value_trace = Some(crate::tracking::trace(
                 &tracked,
@@ -2504,4 +2552,40 @@ fn recover_and_compare(
     };
     outcome.changes = crate::trial::compare_state(before.0, &database_after, before.1, &http_after);
     Some(outcome)
+}
+
+fn collect_session_sample(
+    sample: &crate::session_sample::SessionSample,
+    session: &crate::container::Session,
+    snapshot: &Path,
+    timeout_ms: u64,
+) -> crate::session_sample::SampleRead {
+    let prepared = (|| -> io::Result<(u16, Option<Vec<u8>>)> {
+        let port = session.port_of(&sample.request.service)?;
+        let body = match &sample.request.body_file {
+            Some(path) => Some(fs::read(snapshot.join(path))?),
+            None => None,
+        };
+        Ok((port, body))
+    })();
+    match prepared {
+        Ok((port, body)) => crate::session_sample::collect(
+            sample,
+            std::time::Duration::from_millis(timeout_ms),
+            |remaining| {
+                crate::session_sample::fetch_cookie(
+                    port,
+                    &sample.request,
+                    body.as_deref(),
+                    &sample.cookie,
+                    remaining,
+                )
+            },
+        ),
+        Err(error) => crate::session_sample::SampleRead {
+            performed: false,
+            detail: format!("セッションIDの標本を集める準備に失敗した: {error}"),
+            ..crate::session_sample::statistics(0, &[])
+        },
+    }
 }

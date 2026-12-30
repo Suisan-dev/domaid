@@ -35,6 +35,7 @@ pub mod run_record;
 pub mod runnable;
 pub mod screen;
 pub mod server;
+pub mod session_sample;
 pub mod shutdown;
 pub mod system_diagram;
 pub mod tracking;

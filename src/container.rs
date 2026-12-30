@@ -139,6 +139,9 @@ pub struct ContainerSpec {
     /// 対象が送ったメールの受け口にするコンテナ。操作の後に、基盤が受け口の API を読む。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mail: Option<crate::mail_sink::MailSink>,
+    /// セッションIDの標本の集め方（#381）。操作の後に、基盤が同じ要求を決めた回数だけ送る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_sample: Option<crate::session_sample::SessionSample>,
 }
 
 /// プロトコルを解釈する中継を置く対象と、その中継に行わせること。
@@ -274,6 +277,9 @@ pub struct ContainerPhase {
     /// 受け口から読んだ、対象が送ったメール。受け口を置いた試行だけにある。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mail: Option<crate::mail_sink::MailRead>,
+    /// セッションIDの標本の統計。標本を集める設定をした試行だけにある。値は含まない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_sample: Option<crate::session_sample::SampleRead>,
     pub detail: String,
     /// 追跡する値を、操作の前後にDBの文字列型の列から探した結果。記録のみで、判定には使わない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -714,6 +720,9 @@ pub fn validate_spec(spec: &ContainerSpec) -> io::Result<()> {
         return Err(invalid(
             "メールの受け口（mail）は、ポートを公開する「その他」の役割のコンテナで、環境変数 MP_UI_BIND_ADDR を 127.0.0.1:8025 にしたものを指定してください",
         ));
+    }
+    if let Some(sample) = &spec.session_sample {
+        crate::session_sample::validate(sample, spec)?;
     }
     if let Some(relay) = &spec.relay {
         if spec.egress != Egress::Blocked
@@ -2234,6 +2243,7 @@ impl Session {
             database_reads_before: vec![],
             http_reads: vec![],
             mail: None,
+            session_sample: None,
             database_scan_before: None,
             database_scan: None,
             value_trace: None,
@@ -3012,6 +3022,7 @@ mod tests {
             egress: Egress::default(),
             relay: None,
             mail: None,
+            session_sample: None,
         };
         assert!(validate_spec(&spec).is_err());
     }
@@ -3310,6 +3321,7 @@ mod tests {
             egress: Egress::default(),
             relay: None,
             mail: None,
+            session_sample: None,
         };
         assert!(validate_spec(&spec).is_ok());
         assert!(

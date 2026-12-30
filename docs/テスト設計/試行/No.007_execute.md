@@ -127,7 +127,7 @@
 
 ### セッションIDの標本の判定条件（#381）
 
-テストコードは `src/session_sample.rs` の単体テストと `tests/browser.rs`（試験の設定の検査）。根拠は [understand-and-test.md](../../understand-and-test.md) の「セッションIDの標本」。
+テストコードは `src/session_sample.rs` の単体テストと `tests/containers.rs`（試験の設定の検査）。根拠は [understand-and-test.md](../../understand-and-test.md) の「セッションIDの標本」。
 
 | ID | 前提 | 操作 | 期待する結果 | レベル | 優先度 |
 | :--- | :--- | :--- | :--- | :--- | :--- |

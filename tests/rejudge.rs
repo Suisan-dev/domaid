@@ -4,7 +4,6 @@ mod support;
 use domaid::{
     coverage::{Aspect, AspectStatus, LinkDefinition, ObservationKind, TrialLink},
     execution::*,
-    model::*,
     recording::*,
     review,
     trial::*,
@@ -94,10 +93,7 @@ impl Fixture {
                 line: 1,
                 end_line: 1,
             }),
-            observation: Some(Criterion {
-                assertion: "eel.trial".into(),
-                subject: "notes".into(),
-            }),
+            observation: None,
             rule: Rule::ManualOnly,
             dependencies: vec![],
             questions: vec![],
@@ -107,12 +103,22 @@ impl Fixture {
         let data = directory.join("data");
         let (id, _) = create_case(&data, workspace, "合成の記入者", "再判定の試験").unwrap();
         let case = cases_root(&data).join(id);
-        Self {
+        let fixture = Self {
             directory,
             root,
             case,
             commit,
-        }
+        };
+        fixture
+            .apply(Change::ConfigureObservation {
+                check_id: "notes".into(),
+                criterion: Criterion {
+                    assertion: "eel.trial".into(),
+                    subject: "notes".into(),
+                },
+            })
+            .unwrap();
+        fixture
     }
     fn recipe(&self) -> Recipe {
         Recipe {
@@ -347,7 +353,20 @@ fn removing_the_readback_output_leaves_only_that_check_unobserved() {
         ]
     );
     assert_eq!(status(&view, "stored"), AspectStatus::Observed);
-    assert_ne!(status(&view, "later"), AspectStatus::Observed);
+    assert_eq!(status(&view, "later"), AspectStatus::NotObserved);
+    let detail = &copy
+        .execution
+        .as_ref()
+        .unwrap()
+        .trial
+        .as_ref()
+        .unwrap()
+        .results[2]
+        .detail;
+    assert_eq!(
+        detail,
+        "観測を除いた再判定のため、この観測（readback_output）を判定に使っていない"
+    );
     let shown = &view.checks[0].evidence;
     assert_eq!(shown.len(), 2);
     assert!(shown[0].rejudge.is_none());
@@ -449,6 +468,41 @@ fn unsupported_or_repeated_observations_are_refused() {
     assert!(unknown.is_err());
 }
 
+fn cli_rejudge(f: &Fixture, without: &str) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_domaid"))
+        .args([
+            "case",
+            "rejudge",
+            f.case.to_str().unwrap(),
+            "--evidence",
+            "evidence-1",
+            "--without",
+            without,
+            "--actor",
+            "合成の確認者",
+            "--reason",
+            "記録不足の確認",
+        ])
+        .output()
+        .unwrap()
+}
+
+// spec: 518-V03
+#[test]
+fn the_cli_refuses_unknown_or_empty_observations() {
+    let f = Fixture::with_evidence();
+    let before = load(&f.case).unwrap();
+    for without in ["unknown", "", "exit_code"] {
+        let output = cli_rejudge(&f, without);
+        assert!(!output.status.success(), "{without:?}");
+        let after = load(&f.case).unwrap();
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(after.evidence.len(), 1);
+    }
+    let named = String::from_utf8_lossy(&cli_rejudge(&f, "exit_code").stderr).into_owned();
+    assert!(named.contains("exit_code"), "{named}");
+}
+
 // spec: 518-V02
 #[test]
 fn the_cli_requires_the_observations_to_remove() {
@@ -542,15 +596,33 @@ fn a_copy_is_not_rejudged_again() {
 // spec: 518-B03
 #[test]
 fn evidence_without_a_trial_is_refused() {
-    let f = Fixture::new();
-    support::import(&f.case, support::trace(&[ObservationOutcome::Pass]));
-    let before = load(&f.case).unwrap();
+    // 報告の取り込み（試験の設定を使った実行の記録が無い根拠）だけを持つ事例。
+    let directory = new_run_directory(&std::env::temp_dir().join("rejudge-tests"))
+        .unwrap()
+        .0;
+    let data = directory.join("data");
+    let (id, _) = create_case(&data, support::workspace(), "合成の記入者", "報告の試験").unwrap();
+    let case = cases_root(&data).join(id);
+    support::import_pass(&case);
+    let before = load(&case).unwrap();
     assert_eq!(before.evidence.len(), 1);
-    unchanged(
-        &f,
-        f.rejudge("evidence-1", &[CheckMethod::ReadbackOutput]),
-        &before,
+    let result = change(
+        &case,
+        ChangeRequest {
+            expected_revision: before.revision,
+            actor: "合成の確認者".into(),
+            reason: "報告の根拠から".into(),
+            action: Change::Rejudge {
+                evidence_id: "evidence-1".into(),
+                without: vec![CheckMethod::ReadbackOutput],
+            },
+        },
     );
+    assert!(result.is_err());
+    let after = load(&case).unwrap();
+    assert_eq!(after.evidence.len(), 1);
+    assert_eq!(after.revision, before.revision);
+    let _ = fs::remove_dir_all(&directory);
 }
 
 // spec: 518-B04
@@ -602,6 +674,34 @@ fn the_copy_no_longer_holds_the_removed_output() {
     assert!(!serde_json::to_string(readback).unwrap().contains(&value));
 }
 
+// spec: 518-S02
+#[test]
+fn removing_the_standard_output_clears_its_excerpt() {
+    let f = Fixture::with_evidence();
+    let before = load(&f.case).unwrap();
+    let value = test_value(&before.evidence[0]);
+    assert!(
+        before.evidence[0]
+            .execution
+            .as_ref()
+            .unwrap()
+            .stdout_excerpt
+            .contains(&value)
+    );
+    f.rejudge("evidence-1", &[CheckMethod::Stdout]).unwrap();
+    let w = load(&f.case).unwrap();
+    let trace = w.evidence[1].execution.as_ref().unwrap();
+    assert!(trace.stdout_excerpt.is_empty());
+    assert_eq!(
+        results(&w.evidence[1]),
+        vec![
+            ("accepted".into(), Observed::NotObserved),
+            ("written".into(), Observed::Pass),
+            ("readback".into(), Observed::Pass),
+        ]
+    );
+}
+
 // spec: 518-D01
 #[test]
 fn the_original_evidence_is_left_as_it_was() {
@@ -624,12 +724,14 @@ fn the_original_evidence_is_left_as_it_was() {
 fn evidence_saved_before_the_mark_reads_without_it() {
     let f = Fixture::with_evidence();
     let w = load(&f.case).unwrap();
-    let mut json = serde_json::to_value(&w.evidence[0]).unwrap();
-    json.as_object_mut().unwrap().remove("rejudge");
+    // 以前の版の形：印の項目そのものが無い根拠。
+    let json = serde_json::to_value(&w.evidence[0]).unwrap();
+    assert!(
+        json.get("rejudge").is_none(),
+        "印の無い根拠に rejudge を書かない"
+    );
     let old: Evidence = serde_json::from_value(json).unwrap();
     assert!(old.rejudge.is_none());
-    assert!(
-        !serde_json::to_string(&old).unwrap().contains("\"rejudge\""),
-        "印の無い根拠に rejudge を書き足さない"
-    );
+    let shown = serde_json::to_value(view(w)).unwrap();
+    assert!(shown["checks"][0]["evidence"][0].get("rejudge").is_none());
 }

@@ -252,3 +252,33 @@ body:has(.diagram-dialog[open]) { overflow:hidden; }
 .link-changes code { overflow-wrap: anywhere; white-space: pre-wrap; }
 .link-change { margin-block: .5rem; }
 .agent-payload { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
+
+/* 公開前チェックの画面（ui/prepublish.html）。状態は色だけでなく文字でも示す。 */
+.prepublish { max-width: 60rem; padding-bottom: 4rem; }
+.prepublish-header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
+.prepublish-language { display: flex; gap: .5rem; align-items: center; font-size: .9375rem; }
+.prepublish-language select { font: inherit; padding: .35rem .5rem; border: 1px solid var(--color-neutral-solid-gray-600); border-radius: .4rem; background: var(--color-neutral-white); color: inherit; }
+.prepublish-target { margin: 1.5rem 0 .5rem; }
+.prepublish-target dt { font-weight: bold; }
+.prepublish-target dd { margin: .25rem 0 0; font-family: var(--font-family-mono, monospace); }
+.prepublish form .dads-button { margin-top: 1.25rem; }
+.prepublish-verdict { font-weight: bold; padding: .75rem 1rem; border-left: .375rem solid var(--color-neutral-solid-gray-600); background: var(--color-neutral-solid-gray-50); }
+.prepublish-verdict[data-found="true"] { border-left-color: var(--color-semantic-error-1); }
+.prepublish-summary { padding-left: 1.25rem; color: var(--color-neutral-solid-gray-800); font-size: .9375rem; }
+.prepublish-item { border-top: 1px solid var(--color-neutral-solid-gray-420); padding: 1rem 0 1.25rem; }
+.prepublish-item h3 { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: baseline; margin-top: 0; font-size: 1.125rem; }
+.prepublish-item h4 { margin: .75rem 0 .25rem; font-size: .9375rem; }
+.prepublish-state { font-size: .875rem; font-weight: bold; padding: .125rem .625rem; border: 1px solid currentColor; border-radius: 999rem; color: var(--color-neutral-solid-gray-800); white-space: nowrap; }
+.prepublish-item[data-state="found"] .prepublish-state { color: var(--color-semantic-error-1); }
+.prepublish-item[data-state="found_review"] .prepublish-state { color: var(--color-semantic-warning-orange-2); }
+.prepublish-item[data-state="not_found"] .prepublish-state { color: var(--color-semantic-success-2); }
+.prepublish-findings { padding-left: 1.25rem; }
+.prepublish-findings li { margin: .5rem 0; }
+.prepublish-findings code { font-family: var(--font-family-mono, monospace); font-size: .9375rem; background: var(--color-neutral-solid-gray-50); padding: .0625rem .375rem; border-radius: .25rem; }
+.prepublish-basis { font-size: .875rem; color: var(--color-neutral-solid-gray-800); }
+.prepublish-basis::before { content: "["; }
+.prepublish-basis::after { content: "]"; }
+.prepublish-review { display: block; font-size: .9375rem; color: var(--color-neutral-solid-gray-800); }
+.prepublish-item details { font-size: .9375rem; }
+.prepublish-item details ul { margin: .25rem 0; padding-left: 1.25rem; }
+.prepublish-closing { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--color-neutral-solid-gray-420); font-weight: bold; }

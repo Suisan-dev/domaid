@@ -1117,6 +1117,44 @@ pub fn text(lang: Lang, key: &str) -> &str {
             "公開してよい内容かを確かめてください",
             "confirm that this is meant to be public",
         ),
+        "serve_screen" => ("公開前チェックの画面", "Pre-publication check screen"),
+        "serve_stop" => ("終了: Ctrl+C。", "Stop: Ctrl+C."),
+        // 画面の文（`screen_text` が画面へ渡す）
+        "ui_lead" => (
+            "公開する前に、危険な初期状態を5項目だけ確かめます。分野の文書も、AIも、データベースも使いません。",
+            "Checks five dangerous default states before you publish. No domain documents, AI or database are used.",
+        ),
+        "ui_scope_note" => (
+            "対象のディレクトリは、起動したときに決まります。この画面からは変えられません。domaid はそこへ何も書きません。",
+            "The directory is fixed when the server starts and cannot be changed from this screen. domaid writes nothing into it.",
+        ),
+        "ui_url_label" => (
+            "手元で起動した対象のURL（省略できます）",
+            "URL of the target running on this machine (optional)",
+        ),
+        "ui_url_help" => (
+            "既定の設定のまま起動した対象を指定すると、要求を送って観測します。受け付けるのは localhost、127.0.0.1、::1 だけです。空のままなら、ファイルで分かる項目だけを確かめます。",
+            "Give the target started with its default settings to send requests and observe the responses. Only localhost, 127.0.0.1 and ::1 are accepted. Leave it empty to check only what the files show.",
+        ),
+        "ui_run" => ("チェックを実行する", "Run the check"),
+        "ui_running" => (
+            "確かめています。対象の応答が遅いと数分かかることがあります。",
+            "Checking. This can take a few minutes when the target responds slowly.",
+        ),
+        "ui_done_found" => (
+            "危険な状態、または人の確認が要る状態を見つけました。",
+            "Found a dangerous state, or one that needs your review.",
+        ),
+        "ui_done_not_found" => (
+            "確かめた範囲では見つかりませんでした。確かめていない項目は下に書いてあります。",
+            "Nothing was found in what was checked. Items that were not checked are listed below.",
+        ),
+        "ui_result_heading" => ("結果", "Result"),
+        "ui_lang_label" => ("表示の言語", "Display language"),
+        "ui_details" => (
+            "確かめたこと・確かめていないこと",
+            "What was and was not checked",
+        ),
         "closing" => (
             "このチェックが見るのは上の5項目だけです。見つからなかったことは、安全であることを意味しません。",
             "This check covers only the five items above. Finding nothing does not mean the software is safe.",
@@ -1324,6 +1362,108 @@ pub fn render(report: &Report, lang: Lang) -> String {
     }
     out.push_str(&format!("\n{}\n", t("closing")));
     out
+}
+
+/// 画面が使う文の鍵。
+const SCREEN_KEYS: &[&str] = &[
+    "title",
+    "target_dir",
+    "ui_lead",
+    "ui_scope_note",
+    "ui_url_label",
+    "ui_url_help",
+    "ui_run",
+    "ui_running",
+    "ui_done_found",
+    "ui_done_not_found",
+    "ui_result_heading",
+    "ui_lang_label",
+    "ui_details",
+];
+
+/// 画面の文（鍵 → その言語の文）。
+pub fn screen_text(lang: Lang) -> Value {
+    SCREEN_KEYS
+        .iter()
+        .map(|key| ((*key).to_owned(), Value::from(text(lang, key))))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// 画面が文字としてそのまま置ける形の報告。文は [`text`] から引き、[`render`] と同じ内容を項目ごとに分ける。
+pub fn display(report: &Report, lang: Lang) -> Value {
+    let t = |key: &str| text(lang, key).to_owned();
+    let items: Vec<Value> = report
+        .items
+        .iter()
+        .map(|item| {
+            let state = match item.state {
+                State::Found if item.findings.iter().all(|f| f.needs_review) => "found_review",
+                State::Found => "found",
+                State::NotFound => "not_found",
+                State::NotChecked => "not_checked",
+            };
+            let findings: Vec<Value> = item
+                .findings
+                .iter()
+                .map(|finding| {
+                    serde_json::json!({
+                        "text": t(finding.kind),
+                        "basis": t(match finding.basis {
+                            Basis::File => "basis_file",
+                            Basis::Observed => "basis_observed",
+                        }),
+                        "location": finding.location,
+                        "review_note": finding.needs_review.then(|| t("review_note")),
+                    })
+                })
+                .collect();
+            let lines = |keys: &[&'static str]| -> Vec<String> {
+                keys.iter()
+                    .filter(|key| !key.is_empty())
+                    .map(|key| {
+                        if *key == "requests_failed" {
+                            format!(
+                                "{} ({}/{})",
+                                t(key),
+                                item.requests_failed,
+                                item.requests_sent
+                            )
+                        } else {
+                            t(key)
+                        }
+                    })
+                    .collect()
+            };
+            serde_json::json!({
+                "item": item.item,
+                "title": t(item_key(item.item)),
+                "state": state,
+                "state_label": t(&format!("state_{state}")),
+                "findings": findings,
+                "truncated": item.truncated.then(|| t("truncated")),
+                "checked_label": t("checked"),
+                "checked": lines(&item.checked),
+                "not_checked_label": t("not_checked"),
+                "not_checked": lines(&item.not_checked),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "lang": match lang { Lang::Ja => "ja", Lang::En => "en" },
+        "summary": [
+            format!("{}: {}", t("target_dir"), report.root),
+            report.url.as_ref().map_or_else(
+                || t("no_url"),
+                |url| format!("{}: {url}", t("target_url")),
+            ),
+            format!("{}: {}", t("files_read"), report.files_read),
+        ],
+        "files_skipped": (report.files_skipped > 0)
+            .then(|| format!("{}: {}", t("files_skipped"), report.files_skipped)),
+        "items": items,
+        "closing": t("closing"),
+    })
 }
 
 #[cfg(test)]

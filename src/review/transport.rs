@@ -24,6 +24,8 @@ struct Server {
     /// ログインの戻り先で GitHub を同時に呼ぶ数の枠（ログイン.md の No.040 の【設計判断】）。
     logins: Arc<tokio::sync::Semaphore>,
     jobs: super::jobs::Queue,
+    /// 公開前チェックの画面として起動したときの対象（`prepublish --serve`）。あれば、ほかの経路は返さない。
+    prepublish: Option<Arc<super::prepublish::Target>>,
 }
 /// ログインの戻り先で GitHub を同時に呼ぶ上限。1回の呼び出しは最大10秒で、ログインは人の操作なので、
 /// 数人が同時にログインする程度を超えたら 503 にして、GitHub への呼び出しを積み上げない。
@@ -439,6 +441,9 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         Ok(Ok(body)) => body.to_vec(),
         _ => return failure(400, "本文のサイズまたは待機上限を超えています"),
     };
+    if let Some(target) = server.prepublish.clone() {
+        return prepublish(server, target, parts, body, asynchronous).await;
+    }
     if let Some(login) = server.login.clone()
         && parts.method == axum::http::Method::GET
         && parts.uri.path() == "/auth/github/callback"
@@ -600,6 +605,76 @@ async fn handle(server: Server, request: HttpRequest) -> Response {
         Err(_) => failure(500, "処理を完了できませんでした"),
     }
 }
+/// 公開前チェックの画面のサーバー（No.606）。共通の検査は `gate` が通した後で、事例の経路と保存先には触れない。
+async fn prepublish(
+    server: Server,
+    target: Arc<super::prepublish::Target>,
+    parts: axum::http::request::Parts,
+    body: Vec<u8>,
+    asynchronous: bool,
+) -> Response {
+    let request = Request {
+        method: parts.method.to_string(),
+        path: parts
+            .uri
+            .path_and_query()
+            .map_or("/", |p| p.as_str())
+            .to_owned(),
+        body,
+    };
+    if let Some(id) = request
+        .path
+        .strip_prefix("/api/v1/jobs/")
+        .and_then(|id| id.parse::<u64>().ok())
+    {
+        let result = match request.method.as_str() {
+            "GET" => server.jobs.get(id, None),
+            "DELETE" => server.jobs.cancel(id, None),
+            _ => return failure(404, "この操作はありません"),
+        };
+        let mut response = Response::new(Body::empty());
+        let _ = result_response(&mut response, result);
+        return response;
+    }
+    let slow = super::prepublish::slow(&request.method, &request.path);
+    let token = server.token.clone();
+    let answer = move || {
+        let mut response = Response::new(Body::empty());
+        match super::prepublish::handle_request(&request, &mut response, &target, &token) {
+            Ok(()) => response,
+            Err(_) => failure(500, "操作を完了できませんでした"),
+        }
+    };
+    if slow && asynchronous {
+        let mut response = Response::new(Body::empty());
+        match server.jobs.start(None, answer) {
+            Ok(job) => {
+                let _ = json(&mut response, 202, &job);
+            }
+            Err(error) => {
+                let _ = result_response::<()>(&mut response, Err(error));
+            }
+        }
+        return response;
+    }
+    let permit = if slow {
+        match server.slow.clone().try_acquire_owned() {
+            Ok(permit) => Some(permit),
+            Err(_) => return failure(503, "公開前チェックが進行中です。後で再試行してください"),
+        }
+    } else {
+        None
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        answer()
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(_) => failure(500, "処理を完了できませんでした"),
+    }
+}
 fn dispatch(
     server: &Server,
     request: Request,
@@ -652,6 +727,7 @@ fn state(
         jobs: super::jobs::Queue::new(slow.clone()),
         slow,
         logins: Arc::new(tokio::sync::Semaphore::new(LOGINS_AT_ONCE)),
+        prepublish: None,
     })
 }
 pub(super) fn serve(
@@ -663,6 +739,24 @@ pub(super) fn serve(
     login: Option<super::login::Login>,
 ) -> io::Result<()> {
     let server = state(&listener, data, token, controller, app, login)?;
+    run(listener, server)
+}
+
+/// 公開前チェックの画面だけを返すサーバーを起動する。事例の保存先（PostgreSQL）は使わない。
+pub(super) fn serve_prepublish(
+    listener: TcpListener,
+    token: String,
+    target: super::prepublish::Target,
+) -> io::Result<()> {
+    // 読取記録の置き場は使わないが、サーバーの型が持つので、一時ディレクトリの下に空で作る。
+    // 対象のディレクトリには何も書かない。
+    let scratch = std::env::temp_dir().join(format!("domaid-prepublish-{}", std::process::id()));
+    let mut server = state(&listener, scratch, token, None, None, None)?;
+    server.prepublish = Some(Arc::new(target));
+    run(listener, server)
+}
+
+fn run(listener: TcpListener, server: Server) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -701,6 +795,7 @@ pub(super) fn connection(
         jobs: super::jobs::Queue::new(slow.clone()),
         slow,
         logins: Arc::new(tokio::sync::Semaphore::new(LOGINS_AT_ONCE)),
+        prepublish: None,
     };
     stream.set_nonblocking(true)?;
     let runtime = tokio::runtime::Builder::new_current_thread()

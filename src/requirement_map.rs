@@ -970,6 +970,49 @@ mod tests {
         assert_eq!(map["requirements"][2]["test_levels"], json!([]));
     }
 
+    // spec: 043-N08
+    #[test]
+    fn owners_are_counted_as_written_and_unassigned_when_missing() {
+        let n = Value::Null;
+        let mut list = nine(false);
+        let mut tested = requirement("a", json!("database_rows"), n.clone(), n.clone(), true);
+        tested["owners"] = json!(["developer", "operator"]);
+        let mut outside = requirement("b", json!("network_payload"), n.clone(), n.clone(), true);
+        outside["owners"] = json!(["developer"]);
+        let asked = requirement("c", n.clone(), n.clone(), json!("interview"), true);
+        list["requirements"] = json!([tested, outside, asked]);
+        let (config, server) = fake_agent(200, list);
+        let map = read(Some(&config), query()).unwrap();
+        server.join().unwrap();
+        let owners = &map["by_axis"]["owners"];
+        assert_eq!(
+            (
+                owners["developer"]["test"].as_u64(),
+                owners["developer"]["outside"].as_u64()
+            ),
+            (Some(1), Some(1))
+        );
+        assert_eq!(owners["operator"]["test"], 1);
+        assert_eq!(owners["none"]["interview"], 1);
+        assert_eq!(
+            map["requirements"][0]["owners"],
+            json!(["developer", "operator"])
+        );
+        assert_eq!(map["requirements"][2]["owners"], json!([]));
+
+        // `owners` を返さない一覧では、すべての要求が未分類に数えられる。
+        let (config, server) = fake_agent(200, nine(false));
+        let map = read(Some(&config), query()).unwrap();
+        server.join().unwrap();
+        let none = &map["by_axis"]["owners"]["none"];
+        let sum: u64 = ["test", "examine", "interview", "outside"]
+            .iter()
+            .map(|k| none[*k].as_u64().unwrap())
+            .sum();
+        assert_eq!(sum, 9);
+        assert_eq!(map["by_axis"]["owners"].as_object().unwrap().len(), 1);
+    }
+
     // spec: 043-N07
     #[test]
     fn lists_without_axes_are_counted_as_unassigned() {

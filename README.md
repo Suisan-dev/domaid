@@ -1,5 +1,9 @@
 # domaid
 
+## English summary
+
+domaid is an open verification framework with one rule: the AI proposes tests, but only observed execution records decide pass/fail. Results are reported in four separated categories — observed fact, AI estimate, human claim, and unconfirmed — so a reader can see exactly what was actually run. It is built to answer a practical question for AI-assisted development: when an agent re-verifies its own fix, what should it inherit so the standard of correctness does not drift? Licensed under MIT. Documentation is currently in Japanese; an English getting-started guide is planned.
+
 ## AI×実測で行う、ドメイン知識を活かすシステム検証基盤
 
 **分野ごとのガイドライン・規制・公開基準を基に検証を組み立て、対象のアプリを実際に動かして確かめる基盤です。**
